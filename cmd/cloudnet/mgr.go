@@ -14,6 +14,7 @@ import (
 	clientv3 "go.etcd.io/etcd/client/v3"
 
 	"github.com/yourorg/cloudnet/internal/config"
+	"github.com/yourorg/cloudnet/internal/etcdutil"
 	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/mgr"
 	"github.com/yourorg/cloudnet/internal/pki"
@@ -28,6 +29,9 @@ func newMgrCmd() *cobra.Command {
 		tokenNode  string
 		collector  bool
 		stateDir   string
+		etcdCA     string
+		etcdCert   string
+		etcdKey    string
 	)
 	cmd := &cobra.Command{
 		Use:   "mgr",
@@ -47,13 +51,15 @@ func newMgrCmd() *cobra.Command {
 				endpoints = strings.Split(etcd, ",")
 			}
 			var store registry.Store = registry.NewMemory()
+			var etcdCli *clientv3.Client
 			if len(endpoints) > 0 {
-				es, err := registry.NewEtcd(endpoints, "/cloudnet")
+				var err error
+				etcdCli, err = etcdutil.New(endpoints, etcdCA, etcdCert, etcdKey)
 				if err != nil {
 					return err
 				}
-				defer es.Close()
-				store = es
+				defer etcdCli.Close()
+				store = registry.NewEtcdClient(etcdCli, "/cloudnet")
 			}
 			srv := mgr.NewServer(store, adminToken, ca, tokens, endpoints)
 
@@ -68,17 +74,11 @@ func newMgrCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
-			if len(endpoints) > 0 {
-				cli, err := clientv3.New(clientv3.Config{Endpoints: endpoints, DialTimeout: 5 * time.Second})
-				if err != nil {
-					log.Printf("etcd: %v", err)
-				} else {
-					defer cli.Close()
-					srv.SetConfig(config.New(matrix.NewEtcdKV(cli), "/cloudnet"))
-					if collector {
-						go matrix.NewEtcdCollector(cli, "/cloudnet", 10*time.Second, nil).Run(ctx)
-						log.Printf("matrix collector started (leader-elected)")
-					}
+			if etcdCli != nil {
+				srv.SetConfig(config.New(matrix.NewEtcdKV(etcdCli), "/cloudnet"))
+				if collector {
+					go matrix.NewEtcdCollector(etcdCli, "/cloudnet", 10*time.Second, nil).Run(ctx)
+					log.Printf("matrix collector started (leader-elected)")
 				}
 			}
 
@@ -102,5 +102,8 @@ func newMgrCmd() *cobra.Command {
 	cmd.Flags().StringVar(&tokenNode, "issue-token-for", "proxy-1", "print a one-hour join token for this node at startup")
 	cmd.Flags().BoolVar(&collector, "collector", true, "run the leader-elected matrix collector when --etcd is set")
 	cmd.Flags().StringVar(&stateDir, "state-dir", "./var/mgr", "directory for the persisted CA")
+	cmd.Flags().StringVar(&etcdCA, "etcd-ca", "", "etcd CA certificate PEM")
+	cmd.Flags().StringVar(&etcdCert, "etcd-cert", "", "etcd client certificate PEM")
+	cmd.Flags().StringVar(&etcdKey, "etcd-key", "", "etcd client key PEM")
 	return cmd
 }

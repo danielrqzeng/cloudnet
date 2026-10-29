@@ -28,6 +28,11 @@ func NewEtcd(endpoints []string, prefix string) (*Etcd, error) {
 	return &Etcd{cli: cli, prefix: prefix}, nil
 }
 
+// NewEtcdClient wraps an existing client. The caller owns the client.
+func NewEtcdClient(cli *clientv3.Client, prefix string) *Etcd {
+	return &Etcd{cli: cli, prefix: prefix}
+}
+
 func (e *Etcd) Close() error { return e.cli.Close() }
 
 func (e *Etcd) key(id string) string { return e.prefix + "/nodes/" + id }

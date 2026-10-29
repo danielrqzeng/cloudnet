@@ -13,6 +13,7 @@ import (
 	clientv3 "go.etcd.io/etcd/client/v3"
 
 	"github.com/yourorg/cloudnet/internal/config"
+	"github.com/yourorg/cloudnet/internal/etcdutil"
 	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/node"
@@ -34,6 +35,9 @@ func newProxyCmd() *cobra.Command {
 		nodeName       string
 		transport      string
 		passive        bool
+		etcdCA         string
+		etcdCert       string
+		etcdKey        string
 	)
 	cmd := &cobra.Command{
 		Use:   "proxy",
@@ -70,10 +74,7 @@ func newProxyCmd() *cobra.Command {
 
 			var etcdCli *clientv3.Client
 			if etcdEndpoints != "" {
-				cli, err := clientv3.New(clientv3.Config{
-					Endpoints:   strings.Split(etcdEndpoints, ","),
-					DialTimeout: 5 * time.Second,
-				})
+				cli, err := etcdutil.New(strings.Split(etcdEndpoints, ","), etcdCA, etcdCert, etcdKey)
 				if err != nil {
 					log.Printf("etcd: %v (data plane continues)", err)
 				} else {
@@ -120,5 +121,8 @@ func newProxyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&nodeName, "node-name", "proxy-1", "node id written to etcd")
 	cmd.Flags().StringVar(&transport, "transport", "quic", "transport: quic or tcp")
 	cmd.Flags().BoolVar(&passive, "passive", false, "do not listen; only dial peers (QUIC)")
+	cmd.Flags().StringVar(&etcdCA, "etcd-ca", "", "etcd CA certificate PEM")
+	cmd.Flags().StringVar(&etcdCert, "etcd-cert", "", "etcd client certificate PEM")
+	cmd.Flags().StringVar(&etcdKey, "etcd-key", "", "etcd client key PEM")
 	return cmd
 }
