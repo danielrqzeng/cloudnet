@@ -1,3 +1,5 @@
+export GOCACHE := $(CURDIR)/.gocache
+
 .PHONY: proto test race lint build demo
 
 proto:
