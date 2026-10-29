@@ -27,12 +27,13 @@ func newMgrCmd() *cobra.Command {
 		etcd       string
 		tokenNode  string
 		collector  bool
+		stateDir   string
 	)
 	cmd := &cobra.Command{
 		Use:   "mgr",
 		Short: "Run the management API and certificate issuer",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ca, err := pki.NewCA("cloudnet-mgr")
+			ca, err := pki.LoadOrCreateCA(stateDir)
 			if err != nil {
 				return err
 			}
@@ -100,5 +101,6 @@ func newMgrCmd() *cobra.Command {
 	cmd.Flags().StringVar(&etcd, "etcd", "", "comma-separated etcd endpoints advertised to nodes")
 	cmd.Flags().StringVar(&tokenNode, "issue-token-for", "proxy-1", "print a one-hour join token for this node at startup")
 	cmd.Flags().BoolVar(&collector, "collector", true, "run the leader-elected matrix collector when --etcd is set")
+	cmd.Flags().StringVar(&stateDir, "state-dir", "./var/mgr", "directory for the persisted CA")
 	return cmd
 }

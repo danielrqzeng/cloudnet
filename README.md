@@ -69,7 +69,8 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ etcd 节点发现：`nodes/*` → 自动建链（`node.Discovery`）
 - ✅ 配置中心：`/config/*` 读写 + proxy 启动读取
 - ✅ mgr 最小 Web UI（节点/拓扑/配置只读页）
-- ⬜ HA/CRL、etcd 真实集群联调
+- ✅ CA 持久化：mgr 重启不再换 CA（`pki.LoadOrCreateCA`）
+- ⬜ HA 多副本/CRL、etcd 真实集群联调
 
 ## 目录
 
