@@ -1,37 +1,149 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 
 	"github.com/spf13/cobra"
 )
 
 func newCtlCmd() *cobra.Command {
-	var mgrURL string
+	var (
+		mgrURL string
+		token  string
+	)
 	cmd := &cobra.Command{
 		Use:   "ctl",
-		Short: "Query the management API",
+		Short: "Query and administer the management API",
 	}
-	nodes := &cobra.Command{
+	cmd.PersistentFlags().StringVar(&mgrURL, "mgr", "http://127.0.0.1:8443", "mgr base URL")
+	cmd.PersistentFlags().StringVar(&token, "token", "", "admin bearer token")
+
+	get := func(path string) error {
+		resp, err := http.Get(mgrURL + path)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			return fmt.Errorf("%s: %s", resp.Status, msg)
+		}
+		_, err = io.Copy(os.Stdout, resp.Body)
+		if err == nil {
+			fmt.Println()
+		}
+		return err
+	}
+	admin := func(method, path string, body any, out io.Writer) error {
+		var buf bytes.Buffer
+		if body != nil {
+			if err := json.NewEncoder(&buf).Encode(body); err != nil {
+				return err
+			}
+		}
+		req, err := http.NewRequest(method, mgrURL+path, &buf)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			return fmt.Errorf("%s: %s", resp.Status, msg)
+		}
+		_, err = io.Copy(out, resp.Body)
+		return err
+	}
+
+	cmd.AddCommand(&cobra.Command{
 		Use:   "nodes",
 		Short: "List registered nodes",
+		RunE:  func(cmd *cobra.Command, args []string) error { return get("/api/v1/nodes") },
+	})
+	cmd.AddCommand(&cobra.Command{
+		Use:   "topology",
+		Short: "Show the topology matrix",
+		RunE:  func(cmd *cobra.Command, args []string) error { return get("/api/v1/topology") },
+	})
+
+	configCmd := &cobra.Command{Use: "config", Short: "Get or set configuration"}
+	configCmd.AddCommand(&cobra.Command{
+		Use:   "get KEY",
+		Short: "Read a config value",
+		Args:  cobra.ExactArgs(1),
+		RunE:  func(cmd *cobra.Command, args []string) error { return get("/api/v1/config/" + args[0]) },
+	})
+	configCmd.AddCommand(&cobra.Command{
+		Use:   "set KEY VALUE",
+		Short: "Write a config value",
+		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			resp, err := http.Get(mgrURL + "/api/v1/nodes")
+			return admin(http.MethodPut, "/api/v1/config/"+args[0], map[string]string{"value": args[1]}, cmd.OutOrStdout())
+		},
+	})
+	cmd.AddCommand(configCmd)
+
+	var ttl int
+	issue := &cobra.Command{
+		Use:   "issue-token NODE_ID",
+		Short: "Issue a one-time join token",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return admin(http.MethodPost, "/api/v1/join-tokens",
+				map[string]any{"node_id": args[0], "ttl_seconds": ttl}, cmd.OutOrStdout())
+		},
+	}
+	issue.Flags().IntVar(&ttl, "ttl", 3600, "token TTL seconds")
+	cmd.AddCommand(issue)
+
+	cmd.AddCommand(&cobra.Command{
+		Use:   "revoke SERIAL",
+		Short: "Revoke a certificate serial (hex)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return admin(http.MethodPost, "/api/v1/revoke", map[string]string{"serial": args[0]}, cmd.OutOrStdout())
+		},
+	})
+
+	var crlOut string
+	crl := &cobra.Command{
+		Use:   "crl",
+		Short: "Download the CRL",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			resp, err := http.Get(mgrURL + "/api/v1/crl")
 			if err != nil {
 				return err
 			}
 			defer resp.Body.Close()
-			_, err = io.Copy(cmd.OutOrStdout(), resp.Body)
+			if resp.StatusCode != http.StatusOK {
+				msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+				return fmt.Errorf("%s: %s", resp.Status, msg)
+			}
+			if crlOut == "" {
+				_, err = io.Copy(cmd.OutOrStdout(), resp.Body)
+				return err
+			}
+			data, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout())
-			return nil
+			return os.WriteFile(crlOut, data, 0o644)
 		},
 	}
-	cmd.PersistentFlags().StringVar(&mgrURL, "mgr", "http://127.0.0.1:8443", "mgr base URL")
-	cmd.AddCommand(nodes)
+	crl.Flags().StringVar(&crlOut, "out", "", "write CRL to this file")
+	cmd.AddCommand(crl)
+
 	return cmd
 }
