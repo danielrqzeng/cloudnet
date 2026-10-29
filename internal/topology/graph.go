@@ -58,6 +58,22 @@ func (g *Graph) Metrics(from, to uint32) (Metrics, bool) {
 	return m, ok
 }
 
+// Nodes returns all node ids that appear in the current edges.
+func (g *Graph) Nodes() []uint32 {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	set := make(map[uint32]struct{})
+	for e := range g.links {
+		set[e.From] = struct{}{}
+		set[e.To] = struct{}{}
+	}
+	out := make([]uint32, 0, len(set))
+	for n := range set {
+		out = append(out, n)
+	}
+	return out
+}
+
 func (g *Graph) adjacency() map[uint32][]struct {
 	to uint32
 	w  float64

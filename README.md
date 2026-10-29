@@ -58,7 +58,8 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ 端口租约 + `embed.Listen`（`TestListenViaEndpoint`）
 - ✅ passive（Hello 映射，`TestPassiveNodeDialedOut`）
 - ✅ TCP 回退（`TestTCPTransportFallback`）
-- ◐ 进程内 collector + 全对最短路径矩阵；etcd 分发留 M2
+- ✅ 全对路径探测：PING 走源路由，目标回 PONG（`TestAllPairsPathProbes`）
+- ✅ 进程内 collector + 全对最短路径矩阵；etcd 分发留 M2
 
 ## 目录
 

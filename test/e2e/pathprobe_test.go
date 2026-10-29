@@ -1,0 +1,91 @@
+package e2e
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/yourorg/cloudnet/internal/matrix"
+	"github.com/yourorg/cloudnet/internal/pki"
+	"github.com/yourorg/cloudnet/internal/proxy"
+	"github.com/yourorg/cloudnet/internal/topology"
+	"github.com/yourorg/cloudnet/internal/tunnel"
+)
+
+func TestAllPairsPathProbes(t *testing.T) {
+	ca, err := pki.NewCA("cloudnet-pathprobe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1Cert, p1Key := certFor(t, ca, "proxy-1")
+	p2Cert, p2Key := certFor(t, ca, "proxy-2")
+	p3Cert, p3Key := certFor(t, ca, "proxy-3")
+	p1Server, _ := tunnel.ServerTLS(p1Cert, p1Key, ca.CertPEM)
+	p1Client, _ := tunnel.ClientTLS(p1Cert, p1Key, ca.CertPEM)
+	p2Server, _ := tunnel.ServerTLS(p2Cert, p2Key, ca.CertPEM)
+	p2Client, _ := tunnel.ClientTLS(p2Cert, p2Key, ca.CertPEM)
+	p3Server, _ := tunnel.ServerTLS(p3Cert, p3Key, ca.CertPEM)
+	p3Client, _ := tunnel.ClientTLS(p3Cert, p3Key, ca.CertPEM)
+
+	store := matrix.New()
+	for _, e := range []struct {
+		from, to uint32
+		cost     float64
+	}{
+		{1, 2, 100}, {2, 1, 100},
+		{1, 3, 0}, {3, 1, 0},
+		{3, 2, 0}, {2, 3, 0},
+	} {
+		store.Seed(e.from, e.to, topology.Metrics{Cost: e.cost})
+	}
+	paths := matrix.NewPathStore()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pB := proxy.New(proxy.Config{
+		NodeID: 2, ListenAddr: "127.0.0.1:0",
+		EndpointSocket: "/tmp/unused-b.sock",
+		Matrix:         store, Paths: paths,
+		ProbeInterval: 20 * time.Millisecond, PathProbeInterval: 20 * time.Millisecond,
+		ServerTLS: p2Server, ClientTLS: p2Client,
+	})
+	go func() { _ = pB.Run(ctx) }()
+	waitFor(t, "proxy B listen", func() bool { return pB.Addr() != "" })
+
+	pR := proxy.New(proxy.Config{
+		NodeID: 3, ListenAddr: "127.0.0.1:0",
+		EndpointSocket: "/tmp/unused-r.sock",
+		Peers:          map[uint32]string{2: pB.Addr()},
+		Matrix:         store, Paths: paths,
+		ProbeInterval: 20 * time.Millisecond, PathProbeInterval: 20 * time.Millisecond,
+		ServerTLS: p3Server, ClientTLS: p3Client,
+	})
+	go func() { _ = pR.Run(ctx) }()
+	waitFor(t, "proxy R listen", func() bool { return pR.Addr() != "" })
+	waitFor(t, "R->B link", func() bool { return pR.PeerReadyFor(2) })
+
+	pA := proxy.New(proxy.Config{
+		NodeID: 1, ListenAddr: "127.0.0.1:0",
+		EndpointSocket: "/tmp/unused-a.sock",
+		Peers:          map[uint32]string{2: pB.Addr(), 3: pR.Addr()},
+		Matrix:         store, Paths: paths,
+		ProbeInterval: 20 * time.Millisecond, PathProbeInterval: 20 * time.Millisecond,
+		ServerTLS: p1Server, ClientTLS: p1Client,
+	})
+	go func() { _ = pA.Run(ctx) }()
+	waitFor(t, "proxy A listen", func() bool { return pA.Addr() != "" })
+
+	waitFor(t, "A->B path probe", func() bool {
+		_, ok := paths.Get(1, 2)
+		return ok
+	})
+	waitFor(t, "B->A path probe", func() bool {
+		_, ok := paths.Get(2, 1)
+		return ok
+	})
+
+	if pR.Relayed() == 0 {
+		t.Fatal("path probes did not traverse R")
+	}
+}

@@ -17,19 +17,21 @@ import (
 )
 
 type Config struct {
-	NodeID         uint32
-	ListenAddr     string
-	PeerAddr       string            // M0 single peer
-	Peers          map[uint32]string // M1 multi-link: node id -> addr
-	Graph          *topology.Graph
-	Matrix         *matrix.Store
-	ProbeInterval  time.Duration
-	IngressAddr    string
-	EndpointSocket string
-	ServerTLS      *tls.Config
-	ClientTLS      *tls.Config
-	Passive        bool
-	Transport      string // quic (default) or tcp
+	NodeID            uint32
+	ListenAddr        string
+	PeerAddr          string            // M0 single peer
+	Peers             map[uint32]string // M1 multi-link: node id -> addr
+	Graph             *topology.Graph
+	Matrix            *matrix.Store
+	Paths             *matrix.PathStore
+	ProbeInterval     time.Duration
+	PathProbeInterval time.Duration
+	IngressAddr       string
+	EndpointSocket    string
+	ServerTLS         *tls.Config
+	ClientTLS         *tls.Config
+	Passive           bool
+	Transport         string // quic (default) or tcp
 }
 
 // Proxy is the data plane. It accepts local ingress streams, computes a
@@ -118,6 +120,10 @@ func (p *Proxy) Run(ctx context.Context) error {
 	}
 	if p.cfg.PeerAddr != "" {
 		go p.connectPeer(ctx)
+	}
+
+	if p.cfg.Paths != nil && p.cfg.PathProbeInterval > 0 {
+		go p.runPathProbes(ctx)
 	}
 
 	if p.cfg.Transport == "quic" && !p.cfg.Passive {
@@ -295,12 +301,19 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 	bridge(conn, stream)
 }
 
+func (p *Proxy) currentGraph() *topology.Graph {
+	if p.cfg.Graph != nil {
+		return p.cfg.Graph
+	}
+	if p.cfg.Matrix != nil {
+		return p.cfg.Matrix.Graph()
+	}
+	return nil
+}
+
 // routeTo applies the matrix graph (or M0 peer fallback) and fills the hop list.
 func (p *Proxy) routeTo(open *tunnel.Frame) tunnel.Linker {
-	graph := p.cfg.Graph
-	if graph == nil && p.cfg.Matrix != nil {
-		graph = p.cfg.Matrix.Graph()
-	}
+	graph := p.currentGraph()
 	if graph != nil {
 		path, _, err := graph.ShortestPath(p.cfg.NodeID, open.DstNode)
 		if err != nil || len(path) < 2 {
@@ -331,10 +344,14 @@ func (p *Proxy) handleStream(ctx context.Context, stream tunnel.Stream) {
 		return
 	}
 	if open.Type == tunnel.TypePing {
-		_ = tunnel.WriteFrame(stream, tunnel.Frame{
-			Type: tunnel.TypePong, Session: open.Session, Payload: open.Payload,
-		})
-		_ = stream.Close()
+		if open.DstNode == p.cfg.NodeID || open.DstNode == 0 {
+			_ = tunnel.WriteFrame(stream, tunnel.Frame{
+				Type: tunnel.TypePong, Session: open.Session, Payload: open.Payload,
+			})
+			_ = stream.Close()
+			return
+		}
+		p.forwardFrame(ctx, stream, open)
 		return
 	}
 	if open.Type != tunnel.TypeOpen {
@@ -345,6 +362,10 @@ func (p *Proxy) handleStream(ctx context.Context, stream tunnel.Stream) {
 		p.serveLocal(ctx, stream, open)
 		return
 	}
+	p.forwardFrame(ctx, stream, open)
+}
+
+func (p *Proxy) forwardFrame(ctx context.Context, stream tunnel.Stream, open tunnel.Frame) {
 	if len(open.HopList) == 0 || int(open.Hops)+1 >= len(open.HopList) || open.TTL == 0 {
 		_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
 		_ = stream.Close()
@@ -371,6 +392,58 @@ func (p *Proxy) handleStream(ctx context.Context, stream tunnel.Stream) {
 	}
 	p.relayed.Add(1)
 	bridge(stream, out)
+}
+
+func (p *Proxy) runPathProbes(ctx context.Context) {
+	ticker := time.NewTicker(p.cfg.PathProbeInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			g := p.currentGraph()
+			if g == nil {
+				continue
+			}
+			for _, dst := range g.Nodes() {
+				if dst != p.cfg.NodeID {
+					p.probePath(ctx, dst)
+				}
+			}
+		}
+	}
+}
+
+func (p *Proxy) probePath(parent context.Context, dst uint32) {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
+	f := tunnel.Frame{
+		Type: tunnel.TypePing, Session: uint64(time.Now().UnixNano()),
+		SrcNode: p.cfg.NodeID, DstNode: dst,
+	}
+	link := p.routeTo(&f)
+	if link == nil {
+		return
+	}
+	stream, err := link.Open(ctx)
+	if err != nil {
+		p.cfg.Paths.Observe(p.cfg.NodeID, dst, 0, 1)
+		return
+	}
+	defer stream.Close()
+	start := time.Now()
+	if err := tunnel.WriteFrame(stream, f); err != nil {
+		p.cfg.Paths.Observe(p.cfg.NodeID, dst, 0, 1)
+		return
+	}
+	resp, err := tunnel.ReadFrame(stream)
+	if err != nil || resp.Type != tunnel.TypePong {
+		p.cfg.Paths.Observe(p.cfg.NodeID, dst, 0, 1)
+		return
+	}
+	rtt := float64(time.Since(start).Microseconds()) / 1000.0
+	p.cfg.Paths.Observe(p.cfg.NodeID, dst, rtt, 0)
 }
 
 func (p *Proxy) serveLocal(_ context.Context, conn io.ReadWriteCloser, open tunnel.Frame) {
