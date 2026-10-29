@@ -91,6 +91,7 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ mgr 操作台：签发 Join Token、吊销证书、改配置
 - ✅ CRL 自动拉取：proxy `--crl-url` + 定时刷新
 - ✅ 全链路 etcd 集成测试：发现 → 探测 → collector → 矩阵 → 数据
+- ✅ mgr HTTPS（`--tls-cert/--tls-key`）；join/renew 支持 `--mgr-ca`
 - ✅ mgr `/readyz`；CA 首次启动并发安全
 - ⬜ 后续：etcd 按节点 RBAC、mgr 编排、HTTP 重试/限流
 

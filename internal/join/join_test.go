@@ -32,11 +32,11 @@ func TestJoinWritesCertificates(t *testing.T) {
 	}
 	dir := filepath.Join(t.TempDir(), "state")
 	err = Run(context.Background(), Config{
-		MgrURL: ts.URL,
-		Token:  token,
-		NodeID: "node-a",
-		Index:  1,
-		Inner:  model.Inner{Scheme: "quic", ExternalAddr: "127.0.0.1:4433"},
+		MgrURL:   ts.URL,
+		Token:    token,
+		NodeID:   "node-a",
+		Index:    1,
+		Inner:    model.Inner{Scheme: "quic", ExternalAddr: "127.0.0.1:4433"},
 		StateDir: dir,
 	})
 	if err != nil {
@@ -59,6 +59,33 @@ func TestJoinWritesCertificates(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "node-key.pem")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestJoinTLS(t *testing.T) {
+	ca, err := pki.NewCA("cloudnet-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := pki.NewTokenStore([]byte("test-secret"))
+	srv := mgr.NewServer(registry.NewMemory(), "admin", ca, tokens, nil)
+	ts := httptest.NewTLSServer(srv.Handler())
+	defer ts.Close()
+
+	token, err := tokens.Issue("node-tls", nil, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "state")
+	err = Run(context.Background(), Config{
+		MgrURL: ts.URL, Token: token, NodeID: "node-tls", Index: 2,
+		StateDir: dir, HTTPClient: ts.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "node.pem")); err != nil {
 		t.Fatal(err)
 	}
 }

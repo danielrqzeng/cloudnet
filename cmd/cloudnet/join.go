@@ -22,6 +22,7 @@ func newJoinCmd() *cobra.Command {
 		external string
 		internal string
 		stateDir string
+		mgrCA    string
 	)
 	cmd := &cobra.Command{
 		Use:   "join",
@@ -32,7 +33,7 @@ func newJoinCmd() *cobra.Command {
 			return join.Run(ctx, join.Config{
 				MgrURL: mgrURL, Token: token, NodeID: nodeID, Index: index,
 				Inner:    model.Inner{Scheme: scheme, ExternalAddr: external, InternalAddr: internal},
-				StateDir: stateDir,
+				StateDir: stateDir, MgrCA: mgrCA,
 			})
 		},
 	}
@@ -44,5 +45,6 @@ func newJoinCmd() *cobra.Command {
 	cmd.Flags().StringVar(&external, "external", "", "external address (ip:port)")
 	cmd.Flags().StringVar(&internal, "internal", "", "internal address (ip:port)")
 	cmd.Flags().StringVar(&stateDir, "state-dir", "./var/node", "output directory for certs")
+	cmd.Flags().StringVar(&mgrCA, "mgr-ca", "", "mgr HTTPS CA certificate")
 	return cmd
 }

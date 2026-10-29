@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -34,6 +35,8 @@ func newMgrCmd() *cobra.Command {
 		etcdCert   string
 		etcdKey    string
 		joinSecret string
+		tlsCert    string
+		tlsKey     string
 	)
 	cmd := &cobra.Command{
 		Use:   "mgr",
@@ -112,8 +115,17 @@ func newMgrCmd() *cobra.Command {
 				_ = httpSrv.Shutdown(shutdownCtx)
 			}()
 			log.Printf("mgr listening on %s", listen)
-			if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				return err
+			var serveErr error
+			if tlsCert != "" || tlsKey != "" {
+				if tlsCert == "" || tlsKey == "" {
+					return fmt.Errorf("both --tls-cert and --tls-key are required")
+				}
+				serveErr = httpSrv.ListenAndServeTLS(tlsCert, tlsKey)
+			} else {
+				serveErr = httpSrv.ListenAndServe()
+			}
+			if serveErr != nil && serveErr != http.ErrServerClosed {
+				return serveErr
 			}
 			return nil
 		},
@@ -128,5 +140,7 @@ func newMgrCmd() *cobra.Command {
 	cmd.Flags().StringVar(&etcdCert, "etcd-cert", "", "etcd client certificate PEM")
 	cmd.Flags().StringVar(&etcdKey, "etcd-key", "", "etcd client key PEM")
 	cmd.Flags().StringVar(&joinSecret, "join-secret", os.Getenv("CLOUDNET_JOIN_SECRET"), "shared HMAC secret for join tokens")
+	cmd.Flags().StringVar(&tlsCert, "tls-cert", "", "mgr HTTPS certificate")
+	cmd.Flags().StringVar(&tlsKey, "tls-key", "", "mgr HTTPS key")
 	return cmd
 }

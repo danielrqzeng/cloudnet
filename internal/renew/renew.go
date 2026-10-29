@@ -21,6 +21,7 @@ import (
 
 type Config struct {
 	MgrURL      string
+	MgrCA       string
 	StateDir    string
 	RenewBefore time.Duration
 	Interval    time.Duration
@@ -92,7 +93,21 @@ func Once(ctx context.Context, cfg Config) (bool, error) {
 		return false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	client := &http.Client{Timeout: 15 * time.Second}
+	if cfg.MgrCA != "" {
+		caPEM, err := os.ReadFile(cfg.MgrCA)
+		if err != nil {
+			return false, err
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caPEM) {
+			return false, fmt.Errorf("invalid mgr CA")
+		}
+		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12, RootCAs: pool,
+		}}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return false, err
 	}

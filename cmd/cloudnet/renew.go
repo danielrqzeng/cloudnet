@@ -19,6 +19,7 @@ func newRenewCmd() *cobra.Command {
 		watch    bool
 		interval time.Duration
 		before   time.Duration
+		mgrCA    string
 	)
 	cmd := &cobra.Command{
 		Use:   "renew",
@@ -27,7 +28,7 @@ func newRenewCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 			cfg := renew.Config{
-				MgrURL: mgrURL, StateDir: stateDir,
+				MgrURL: mgrURL, MgrCA: mgrCA, StateDir: stateDir,
 				RenewBefore: before, Interval: interval, Force: force,
 			}
 			if watch {
@@ -44,5 +45,6 @@ func newRenewCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&watch, "watch", false, "run forever and renew periodically")
 	cmd.Flags().DurationVar(&interval, "interval", time.Hour, "renew check interval")
 	cmd.Flags().DurationVar(&before, "before", 24*time.Hour, "renew when less than this remains")
+	cmd.Flags().StringVar(&mgrCA, "mgr-ca", "", "mgr HTTPS CA certificate")
 	return cmd
 }

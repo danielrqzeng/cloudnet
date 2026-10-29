@@ -3,6 +3,7 @@ package join
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -18,17 +19,19 @@ import (
 )
 
 type Config struct {
-	MgrURL   string
-	Token    string
-	NodeID   string
-	Index    uint32
-	Inner    model.Inner
-	StateDir string
+	MgrURL     string
+	Token      string
+	NodeID     string
+	Index      uint32
+	Inner      model.Inner
+	StateDir   string
+	MgrCA      string
+	HTTPClient *http.Client
 }
 
 type request struct {
-	Token string                `json:"token"`
-	CSR   []byte                `json:"csr"`
+	Token string                 `json:"token"`
+	CSR   []byte                 `json:"csr"`
 	Node  model.NodeRegistration `json:"node"`
 }
 
@@ -39,6 +42,25 @@ type response struct {
 }
 
 // Run performs the one-time join and writes ca.pem/node.pem/node-key.pem.
+func mgrClient(caFile string) (*http.Client, error) {
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, err
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("invalid mgr CA")
+		}
+		tlsCfg.RootCAs = pool
+	}
+	return &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: tlsCfg},
+	}, nil
+}
+
 func Run(ctx context.Context, cfg Config) error {
 	if cfg.Inner.Scheme == "" {
 		cfg.Inner.Scheme = "quic"
@@ -65,7 +87,14 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	client := cfg.HTTPClient
+	if client == nil {
+		client, err = mgrClient(cfg.MgrCA)
+		if err != nil {
+			return err
+		}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
