@@ -13,6 +13,7 @@ import (
 func newEndpointCmd() *cobra.Command {
 	var (
 		listen       string
+		udpListen    string
 		forwardNode  uint32
 		forwardPort  uint16
 		proxyIngress string
@@ -23,7 +24,7 @@ func newEndpointCmd() *cobra.Command {
 		Short: "Run a local endpoint agent",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e := endpoint.New(endpoint.Config{
-				ListenAddr: listen, ForwardNode: forwardNode, ForwardPort: forwardPort,
+				ListenAddr: listen, UDPListenAddr: udpListen, ForwardNode: forwardNode, ForwardPort: forwardPort,
 				ProxyIngress: proxyIngress, Socket: socket,
 			})
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -32,6 +33,7 @@ func newEndpointCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:18080", "local TCP ingress")
+	cmd.Flags().StringVar(&udpListen, "udp-listen", "", "local UDP ingress (optional)")
 	cmd.Flags().Uint32Var(&forwardNode, "forward-node", 2, "destination node id")
 	cmd.Flags().Uint16Var(&forwardPort, "forward-port", 9000, "destination service port")
 	cmd.Flags().StringVar(&proxyIngress, "proxy-ingress", "127.0.0.1:17000", "local proxy ingress")

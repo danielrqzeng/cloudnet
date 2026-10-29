@@ -22,6 +22,7 @@ import (
 
 type Config struct {
 	ListenAddr    string
+	UDPListenAddr string
 	ForwardNode   uint32
 	ForwardPort   uint16
 	ProxyIngress  string
@@ -41,14 +42,29 @@ type lease struct {
 type Endpoint struct {
 	cfg Config
 
-	mu      sync.Mutex
-	ingress net.Listener
-	leases  map[string]*lease
-	active  map[uint16]string
+	mu       sync.Mutex
+	ingress  net.Listener
+	udp      *net.UDPConn
+	leases   map[string]*lease
+	active   map[uint16]string
+	udpMu    sync.Mutex
+	udpConns map[string]*udpSession
 }
 
 func New(cfg Config) *Endpoint {
-	return &Endpoint{cfg: cfg, leases: make(map[string]*lease), active: make(map[uint16]string)}
+	return &Endpoint{
+		cfg: cfg, leases: make(map[string]*lease), active: make(map[uint16]string),
+		udpConns: make(map[string]*udpSession),
+	}
+}
+
+func (e *Endpoint) UDPAddr() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.udp == nil {
+		return ""
+	}
+	return e.udp.LocalAddr().String()
 }
 
 func (e *Endpoint) Addr() string {
@@ -71,6 +87,21 @@ func (e *Endpoint) Run(ctx context.Context) error {
 		}
 		defer ln.Close()
 		go e.acceptDelivery(ctx, ln)
+	}
+	if e.cfg.UDPListenAddr != "" {
+		addr, err := net.ResolveUDPAddr("udp", e.cfg.UDPListenAddr)
+		if err != nil {
+			return fmt.Errorf("endpoint udp: %w", err)
+		}
+		pc, err := net.ListenUDP("udp", addr)
+		if err != nil {
+			return fmt.Errorf("endpoint udp: %w", err)
+		}
+		defer pc.Close()
+		e.mu.Lock()
+		e.udp = pc
+		e.mu.Unlock()
+		go e.acceptUDP(ctx, pc)
 	}
 	if e.cfg.ListenAddr != "" {
 		ln, err := net.Listen("tcp", e.cfg.ListenAddr)
@@ -244,6 +275,10 @@ func (e *Endpoint) deliver(conn net.Conn) {
 	if err != nil {
 		return
 	}
+	if open.Flags&tunnel.FlagUDP != 0 {
+		e.deliverUDP(conn, port, open.Session)
+		return
+	}
 	backend, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second)
 	if err != nil {
 		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
@@ -251,6 +286,150 @@ func (e *Endpoint) deliver(conn net.Conn) {
 	}
 	defer backend.Close()
 	bridge(conn, backend)
+}
+
+type udpSession struct {
+	mu     sync.Mutex
+	client *net.UDPConn
+	addr   *net.UDPAddr
+	proxy  net.Conn
+	id     uint64
+	last   time.Time
+}
+
+func (s *udpSession) send(data []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return tunnel.WriteFrame(s.proxy, tunnel.Frame{
+		Type: tunnel.TypeDatagram, Session: s.id, Payload: data,
+	})
+}
+
+func (e *Endpoint) acceptUDP(ctx context.Context, pc *net.UDPConn) {
+	go e.cleanupUDP(ctx)
+	buf := make([]byte, 65535)
+	for {
+		n, addr, err := pc.ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		s := e.udpSession(pc, addr)
+		if s == nil {
+			continue
+		}
+		e.udpMu.Lock()
+		s.last = time.Now()
+		e.udpMu.Unlock()
+		_ = s.send(buf[:n])
+	}
+}
+
+func (e *Endpoint) udpSession(pc *net.UDPConn, addr *net.UDPAddr) *udpSession {
+	key := addr.String()
+	e.udpMu.Lock()
+	defer e.udpMu.Unlock()
+	if s := e.udpConns[key]; s != nil {
+		return s
+	}
+	proxy, err := net.Dial("tcp", e.cfg.ProxyIngress)
+	if err != nil {
+		return nil
+	}
+	s := &udpSession{
+		client: pc, addr: addr, proxy: proxy,
+		id: uint64(time.Now().UnixNano()), last: time.Now(),
+	}
+	if err := tunnel.WriteFrame(proxy, tunnel.Frame{
+		Type: tunnel.TypeOpen, Flags: tunnel.FlagUDP, Session: s.id,
+		DstNode: e.cfg.ForwardNode, Payload: tunnel.PortPayload(e.cfg.ForwardPort),
+	}); err != nil {
+		_ = proxy.Close()
+		return nil
+	}
+	e.udpConns[key] = s
+	go func() {
+		defer e.dropUDPSession(key, s)
+		for {
+			f, err := tunnel.ReadFrame(s.proxy)
+			if err != nil {
+				return
+			}
+			if f.Type == tunnel.TypeDatagram {
+				_, _ = s.client.WriteToUDP(f.Payload, s.addr)
+			}
+			if f.Type == tunnel.TypeRst || f.Type == tunnel.TypeFin {
+				return
+			}
+		}
+	}()
+	return s
+}
+
+func (e *Endpoint) dropUDPSession(key string, s *udpSession) {
+	e.udpMu.Lock()
+	if e.udpConns[key] == s {
+		delete(e.udpConns, key)
+	}
+	e.udpMu.Unlock()
+	_ = s.proxy.Close()
+}
+
+func (e *Endpoint) cleanupUDP(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			e.udpMu.Lock()
+			for key, s := range e.udpConns {
+				if time.Since(s.last) > 60*time.Second {
+					delete(e.udpConns, key)
+					_ = s.proxy.Close()
+				}
+			}
+			e.udpMu.Unlock()
+		}
+	}
+}
+
+func (e *Endpoint) deliverUDP(conn net.Conn, port uint16, session uint64) {
+	udp, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: int(port)})
+	if err != nil {
+		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
+		return
+	}
+	defer udp.Close()
+	go func() {
+		for {
+			f, err := tunnel.ReadFrame(conn)
+			if err != nil {
+				_ = udp.Close()
+				return
+			}
+			switch f.Type {
+			case tunnel.TypeDatagram:
+				_, _ = udp.Write(f.Payload)
+			case tunnel.TypeRst, tunnel.TypeFin:
+				_ = udp.Close()
+				return
+			}
+		}
+	}()
+	buf := make([]byte, 65535)
+	for {
+		_ = udp.SetReadDeadline(time.Now().Add(60 * time.Second))
+		n, err := udp.Read(buf)
+		if err != nil {
+			return
+		}
+		if err := tunnel.WriteFrame(conn, tunnel.Frame{
+			Type: tunnel.TypeDatagram, Session: session, Payload: buf[:n],
+		}); err != nil {
+			return
+		}
+	}
 }
 
 func (e *Endpoint) acceptIngress(_ context.Context, ln net.Listener) {

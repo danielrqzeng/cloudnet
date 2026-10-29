@@ -80,6 +80,11 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ TLS etcd 集成测试：`TestEtcdMTLS`
 - ⬜ M3：L7/HTTP、mgr HA 编排、证书自动轮转
 
+## M3 状态（进行中）
+
+- ✅ UDP 接入：`endpoint --udp-listen`，`FlagUDP` + `TypeDatagram` 穿过源路由
+- ⬜ L7/HTTP、证书自动轮转、mgr 操作台、UDP 租约/出站
+
 ## 目录
 
 ```text

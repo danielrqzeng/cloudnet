@@ -22,7 +22,11 @@ const (
 	TypeHelloAck uint8 = 10
 )
 
-const tlvHopList uint8 = 1
+const (
+	tlvHopList uint8 = 1
+	// FlagUDP marks an OPEN frame whose payload is framed datagrams.
+	FlagUDP uint16 = 1
+)
 
 var (
 	ErrShortFrame    = errors.New("short frame")
