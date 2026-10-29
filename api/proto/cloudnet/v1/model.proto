@@ -1,0 +1,27 @@
+syntax = "proto3";
+package cloudnet.v1;
+option go_package = "github.com/yourorg/cloudnet/pkg/cloudnetpb/cloudnet/v1";
+
+message PortRange {
+  uint32 start = 1;
+  uint32 end = 2;
+}
+
+message ServiceCapability {
+  string scheme = 1;                 // tcp / udp
+  repeated PortRange ports = 2;      // inclusive
+  repeated uint32 active_ports = 3;  // inbound ports in use
+}
+
+message Inner {
+  string scheme = 1;         // quic / tcp
+  string external_addr = 2;  // empty = passive
+  string internal_addr = 3;
+}
+
+message NodeRegistration {
+  string id = 1;
+  map<string, string> labels = 2;
+  Inner inner = 3;
+  repeated ServiceCapability service = 4;
+}

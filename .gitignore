@@ -9,3 +9,7 @@ bin/
 
 .gocache/
 /cloudnet
+.bin/
+.gopath/
+.gomodcache/
+.bufcache/

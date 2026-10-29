@@ -3,7 +3,7 @@ export GOCACHE := $(CURDIR)/.gocache
 .PHONY: proto test race lint build demo
 
 proto:
-	PATH="$$(go env GOPATH)/bin:$$PATH" buf generate
+	PATH="$(CURDIR)/.bin:$$PATH" .bin/buf generate
 
 test:
 	go test ./...

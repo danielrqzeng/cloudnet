@@ -1,0 +1,30 @@
+syntax = "proto3";
+package cloudnet.v1;
+option go_package = "github.com/yourorg/cloudnet/pkg/cloudnetpb/cloudnet/v1";
+
+// Agent is the local endpoint <-> embed protocol over a Unix socket.
+service Agent {
+  rpc Listen(ListenRequest) returns (ListenResponse);
+  rpc Dial(DialRequest) returns (DialResponse);
+}
+
+message ListenRequest {
+  string scheme = 1;       // tcp / udp
+  string addr = 2;         // e.g. 127.0.0.1:0
+  string service = 3;      // logical name, for logs
+  string data_socket = 4;  // SDK data-plane UDS
+}
+
+message ListenResponse {
+  string addr = 1;         // public address
+}
+
+message DialRequest {
+  string node_id = 1;
+  uint32 port = 2;
+  string data_socket = 3;
+}
+
+message DialResponse {
+  uint32 stream_id = 1;
+}

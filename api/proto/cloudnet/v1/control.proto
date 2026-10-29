@@ -1,0 +1,22 @@
+syntax = "proto3";
+package cloudnet.v1;
+option go_package = "github.com/yourorg/cloudnet/pkg/cloudnetpb/cloudnet/v1";
+
+import "cloudnet/v1/model.proto";
+
+// Join only issues a node certificate. Registration/heartbeat happen over etcd.
+service ControlPlane {
+  rpc Join(JoinRequest) returns (JoinResponse);
+}
+
+message JoinRequest {
+  string token = 1;                 // one-time JWT
+  bytes csr = 2;                    // PKCS#10 DER
+  NodeRegistration node = 3;
+}
+
+message JoinResponse {
+  bytes cert = 1;                   // PEM
+  bytes ca = 2;                     // PEM
+  repeated string etcd_endpoints = 3;
+}
