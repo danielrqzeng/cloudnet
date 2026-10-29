@@ -83,7 +83,8 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 ## M3 状态（进行中）
 
 - ✅ UDP 接入：`endpoint --udp-listen`，`FlagUDP` + `TypeDatagram` 穿过源路由
-- ⬜ L7/HTTP、证书自动轮转、mgr 操作台、UDP 租约/出站
+- ✅ 证书轮转：`POST /api/v1/renew`、`cloudnet renew --watch`、proxy `--auto-renew` 按握手热加载
+- ⬜ L7/HTTP、mgr 操作台、UDP 租约/出站
 
 ## 目录
 

@@ -1,12 +1,15 @@
 package mgr
 
 import (
+	"crypto/ecdsa"
+	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/yourorg/cloudnet/internal/model"
+	"github.com/yourorg/cloudnet/internal/pki"
 )
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
@@ -171,6 +174,73 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, req)
+}
+
+type renewRequest struct {
+	Cert      []byte `json:"cert"`
+	CSR       []byte `json:"csr"`
+	Nonce     []byte `json:"nonce"`
+	Signature []byte `json:"signature"`
+}
+
+type renewResponse struct {
+	Cert []byte `json:"cert"`
+	CA   []byte `json:"ca"`
+}
+
+func (s *Server) renew(w http.ResponseWriter, r *http.Request) {
+	var req renewRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	cert, err := pki.ParseCertificate(req.Cert)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := cert.CheckSignatureFrom(s.ca.Cert); err != nil {
+		writeError(w, http.StatusUnauthorized, "certificate is not signed by this CA")
+		return
+	}
+	if time.Now().After(cert.NotAfter) {
+		writeError(w, http.StatusUnauthorized, "certificate expired")
+		return
+	}
+	nodeID, err := pki.NodeIDFromCert(cert)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	if s.revocations != nil {
+		serials, _ := s.revocations.List(r.Context())
+		for _, serial := range serials {
+			if serial == cert.SerialNumber.Text(16) {
+				writeError(w, http.StatusUnauthorized, "certificate revoked")
+				return
+			}
+		}
+	}
+	csr, err := x509.ParseCertificateRequest(req.CSR)
+	if err != nil || csr.CheckSignature() != nil {
+		writeError(w, http.StatusBadRequest, "invalid csr")
+		return
+	}
+	if csr.Subject.CommonName != nodeID {
+		writeError(w, http.StatusBadRequest, "csr subject does not match certificate")
+		return
+	}
+	pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	if !ok || !pki.Verify(pub, append(append([]byte{}, req.CSR...), req.Nonce...), req.Signature) {
+		writeError(w, http.StatusUnauthorized, "renewal proof is invalid")
+		return
+	}
+	newCert, err := s.ca.Issue(req.CSR, nodeID, 7*24*time.Hour)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, renewResponse{Cert: newCert, CA: s.ca.CertPEM})
 }
 
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {

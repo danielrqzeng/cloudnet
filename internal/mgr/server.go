@@ -52,6 +52,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/config/{key}", s.admin(s.putConfig))
 	mux.HandleFunc("POST /api/v1/revoke", s.admin(s.revoke))
 	mux.HandleFunc("GET /api/v1/crl", s.crl)
+	mux.HandleFunc("POST /api/v1/renew", s.renew)
 	return mux
 }
 

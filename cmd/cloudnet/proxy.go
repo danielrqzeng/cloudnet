@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -17,7 +18,9 @@ import (
 	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/node"
+	"github.com/yourorg/cloudnet/internal/pki"
 	"github.com/yourorg/cloudnet/internal/proxy"
+	"github.com/yourorg/cloudnet/internal/renew"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
 
@@ -39,6 +42,8 @@ func newProxyCmd() *cobra.Command {
 		etcdCert       string
 		etcdKey        string
 		crlFile        string
+		mgrURL         string
+		autoRenew      bool
 	)
 	cmd := &cobra.Command{
 		Use:   "proxy",
@@ -64,19 +69,27 @@ func newProxyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if autoRenew {
+				serverTLS, err = tunnel.ServerTLSFromFiles(certFile, keyFile, caFile)
+				if err != nil {
+					return err
+				}
+				clientTLS, err = tunnel.ClientTLSFromFiles(certFile, keyFile, caFile)
+				if err != nil {
+					return err
+				}
+			}
 			if crlFile != "" {
 				crlPEM, err := os.ReadFile(crlFile)
 				if err != nil {
 					return err
 				}
-				serverTLS, err = tunnel.ServerTLSWithCRL(certPEM, keyPEM, caPEM, crlPEM)
+				verify, err := pki.CRLVerifier(crlPEM)
 				if err != nil {
 					return err
 				}
-				clientTLS, err = tunnel.ClientTLSWithCRL(certPEM, keyPEM, caPEM, crlPEM)
-				if err != nil {
-					return err
-				}
+				serverTLS.VerifyPeerCertificate = verify
+				clientTLS.VerifyPeerCertificate = verify
 			}
 			cfg := proxy.Config{
 				NodeID: nodeID, ListenAddr: listen, PeerAddr: peer,
@@ -122,6 +135,12 @@ func newProxyCmd() *cobra.Command {
 			if etcdCli != nil {
 				go node.NewDiscovery(etcdCli, "/cloudnet", nodeID, p.AddPeer).Run(ctx)
 			}
+			if autoRenew && mgrURL != "" {
+				go renew.Run(ctx, renew.Config{
+					MgrURL: mgrURL, StateDir: filepath.Dir(certFile),
+					RenewBefore: 24 * time.Hour, Interval: time.Hour,
+				})
+			}
 			return p.Run(ctx)
 		},
 	}
@@ -141,5 +160,7 @@ func newProxyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&etcdCert, "etcd-cert", "", "etcd client certificate PEM")
 	cmd.Flags().StringVar(&etcdKey, "etcd-key", "", "etcd client key PEM")
 	cmd.Flags().StringVar(&crlFile, "crl", "", "CRL PEM for peer certificate checks")
+	cmd.Flags().StringVar(&mgrURL, "mgr", "", "mgr base URL for certificate renewal")
+	cmd.Flags().BoolVar(&autoRenew, "auto-renew", false, "renew the certificate and reload it per handshake")
 	return cmd
 }
