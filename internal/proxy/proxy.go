@@ -7,23 +7,27 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/yourorg/cloudnet/internal/topology"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
 
 type Config struct {
 	NodeID         uint32
 	ListenAddr     string
-	PeerAddr       string
+	PeerAddr       string            // M0 single peer
+	Peers          map[uint32]string // M1 multi-link: node id -> QUIC addr
+	Graph          *topology.Graph
 	IngressAddr    string
 	EndpointSocket string
 	ServerTLS      *tls.Config
 	ClientTLS      *tls.Config
 }
 
-// Proxy is the M0 data plane: it accepts local ingress connections, opens a
-// QUIC stream to its peer, and delivers frames to the local endpoint.
+// Proxy is the data plane. It accepts local ingress streams, computes a
+// source route, and forwards frames hop by hop.
 type Proxy struct {
 	cfg Config
 
@@ -31,9 +35,13 @@ type Proxy struct {
 	ln      *tunnel.Listener
 	ingress net.Listener
 	peer    *tunnel.Link
+	links   map[uint32]*tunnel.Link
+	relayed atomic.Uint64
 }
 
-func New(cfg Config) *Proxy { return &Proxy{cfg: cfg} }
+func New(cfg Config) *Proxy {
+	return &Proxy{cfg: cfg, links: make(map[uint32]*tunnel.Link)}
+}
 
 func (p *Proxy) Addr() string {
 	p.mu.Lock()
@@ -52,6 +60,8 @@ func (p *Proxy) IngressAddr() string {
 	}
 	return p.ingress.Addr().String()
 }
+
+func (p *Proxy) Relayed() uint64 { return p.relayed.Load() }
 
 func (p *Proxy) Run(ctx context.Context) error {
 	ln, err := tunnel.Listen(p.cfg.ListenAddr, p.cfg.ServerTLS)
@@ -75,6 +85,9 @@ func (p *Proxy) Run(ctx context.Context) error {
 		go p.acceptIngress(ctx, il)
 	}
 
+	for id, addr := range p.cfg.Peers {
+		go p.connectPeerID(ctx, id, addr)
+	}
 	if p.cfg.PeerAddr != "" {
 		go p.connectPeer(ctx)
 	}
@@ -105,12 +118,45 @@ func (p *Proxy) connectPeer(ctx context.Context) {
 	}
 }
 
+func (p *Proxy) connectPeerID(ctx context.Context, id uint32, addr string) {
+	for {
+		link, err := tunnel.Dial(ctx, addr, p.cfg.ClientTLS)
+		if err == nil {
+			p.mu.Lock()
+			p.links[id] = link
+			p.mu.Unlock()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 func (p *Proxy) PeerReady() bool { return p.peerLink() != nil }
+
+func (p *Proxy) PeerReadyFor(id uint32) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.links[id]
+	return ok
+}
 
 func (p *Proxy) peerLink() *tunnel.Link {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.peer
+}
+
+func (p *Proxy) linkFor(id uint32) *tunnel.Link {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if l, ok := p.links[id]; ok {
+		return l
+	}
+	return nil
 }
 
 func (p *Proxy) acceptIngress(ctx context.Context, ln net.Listener) {
@@ -133,6 +179,33 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 		p.serveLocal(ctx, conn, open)
 		return
 	}
+
+	if p.cfg.Graph != nil {
+		path, _, err := p.cfg.Graph.ShortestPath(p.cfg.NodeID, open.DstNode)
+		if err != nil || len(path) < 2 {
+			_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+			return
+		}
+		open.HopList = append([]uint32(nil), path[1:]...)
+		open.Hops = 0
+		open.TTL = topology.MaxHops
+		link := p.linkFor(open.HopList[0])
+		if link == nil {
+			_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+			return
+		}
+		stream, err := link.OpenStream(ctx)
+		if err != nil {
+			return
+		}
+		if err := tunnel.WriteFrame(stream, open); err != nil {
+			_ = stream.Close()
+			return
+		}
+		bridge(conn, stream)
+		return
+	}
+
 	peer := p.peerLink()
 	if peer == nil {
 		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
@@ -161,12 +234,41 @@ func (p *Proxy) handleLink(ctx context.Context, link *tunnel.Link) {
 				_ = stream.Close()
 				return
 			}
-			if open.DstNode != p.cfg.NodeID {
+			if open.DstNode == p.cfg.NodeID {
+				p.serveLocal(ctx, stream, open)
+				return
+			}
+			if len(open.HopList) == 0 || int(open.Hops)+1 >= len(open.HopList) {
 				_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
 				_ = stream.Close()
 				return
 			}
-			p.serveLocal(ctx, stream, open)
+			if open.TTL == 0 {
+				_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+				_ = stream.Close()
+				return
+			}
+			open.Hops++
+			open.TTL--
+			next := open.HopList[open.Hops]
+			outLink := p.linkFor(next)
+			if outLink == nil {
+				_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+				_ = stream.Close()
+				return
+			}
+			out, err := outLink.OpenStream(ctx)
+			if err != nil {
+				_ = stream.Close()
+				return
+			}
+			if err := tunnel.WriteFrame(out, open); err != nil {
+				_ = out.Close()
+				_ = stream.Close()
+				return
+			}
+			p.relayed.Add(1)
+			bridge(stream, out)
 		}()
 	}
 }
