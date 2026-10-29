@@ -2,12 +2,18 @@ package main
 
 import (
 	"context"
+	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
+	clientv3 "go.etcd.io/etcd/client/v3"
 
+	"github.com/yourorg/cloudnet/internal/model"
+	"github.com/yourorg/cloudnet/internal/node"
 	"github.com/yourorg/cloudnet/internal/proxy"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
@@ -22,6 +28,8 @@ func newProxyCmd() *cobra.Command {
 		certFile       string
 		keyFile        string
 		caFile         string
+		etcdEndpoints  string
+		nodeName       string
 	)
 	cmd := &cobra.Command{
 		Use:   "proxy",
@@ -54,6 +62,29 @@ func newProxyCmd() *cobra.Command {
 			})
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+
+			if etcdEndpoints != "" {
+				cli, err := clientv3.New(clientv3.Config{
+					Endpoints:   strings.Split(etcdEndpoints, ","),
+					DialTimeout: 5 * time.Second,
+				})
+				if err != nil {
+					log.Printf("etcd: %v (data plane continues)", err)
+				} else {
+					defer cli.Close()
+					reg := model.NodeRegistration{
+						ID:     nodeName,
+						Labels: map[string]string{"role": "proxy"},
+						Inner:  model.Inner{Scheme: "quic", ExternalAddr: listen},
+					}
+					go func() {
+						if err := node.NewAgent(cli, "/cloudnet", reg, 30*time.Second).Run(ctx); err != nil && ctx.Err() == nil {
+							log.Printf("etcd register: %v", err)
+						}
+					}()
+				}
+			}
+
 			return p.Run(ctx)
 		},
 	}
@@ -65,5 +96,7 @@ func newProxyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&certFile, "cert", "", "node certificate PEM")
 	cmd.Flags().StringVar(&keyFile, "key", "", "node key PEM")
 	cmd.Flags().StringVar(&caFile, "ca", "", "CA certificate PEM")
+	cmd.Flags().StringVar(&etcdEndpoints, "etcd", "", "comma-separated etcd endpoints (optional)")
+	cmd.Flags().StringVar(&nodeName, "node-name", "proxy-1", "node id written to etcd")
 	return cmd
 }
