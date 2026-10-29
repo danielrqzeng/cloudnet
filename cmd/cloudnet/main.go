@@ -12,7 +12,7 @@ func main() {
 		Use:   "cloudnet",
 		Short: "CloudNet overlay network",
 	}
-	root.AddCommand(newMgrCmd(), newProxyCmd(), newEndpointCmd(), newCtlCmd(), newPKICmd(), newEchoCmd(), newVersionCmd())
+	root.AddCommand(newMgrCmd(), newProxyCmd(), newEndpointCmd(), newCtlCmd(), newPKICmd(), newEchoCmd(), newJoinCmd(), newVersionCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

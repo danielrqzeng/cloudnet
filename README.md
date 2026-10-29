@@ -70,7 +70,9 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ 配置中心：`/config/*` 读写 + proxy 启动读取
 - ✅ mgr 最小 Web UI（节点/拓扑/配置只读页）
 - ✅ CA 持久化：mgr 重启不再换 CA（`pki.LoadOrCreateCA`）
-- ⬜ HA 多副本/CRL、etcd 真实集群联调
+- ✅ 内嵌 etcd 集成测试：矩阵分发、collector 选主、节点发现
+- ✅ `cloudnet join`：JWT → CSR → 证书落盘
+- ⬜ HA 多副本/CRL、动态配置、路径矩阵分发
 
 ## 目录
 

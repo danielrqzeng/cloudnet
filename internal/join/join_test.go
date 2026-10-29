@@ -1,0 +1,64 @@
+package join
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/pem"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/yourorg/cloudnet/internal/mgr"
+	"github.com/yourorg/cloudnet/internal/model"
+	"github.com/yourorg/cloudnet/internal/pki"
+	"github.com/yourorg/cloudnet/internal/registry"
+)
+
+func TestJoinWritesCertificates(t *testing.T) {
+	ca, err := pki.NewCA("cloudnet-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := pki.NewTokenStore([]byte("test-secret"))
+	srv := mgr.NewServer(registry.NewMemory(), "admin", ca, tokens, []string{"127.0.0.1:2379"})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	token, err := tokens.Issue("node-a", nil, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "state")
+	err = Run(context.Background(), Config{
+		MgrURL: ts.URL,
+		Token:  token,
+		NodeID: "node-a",
+		Index:  1,
+		Inner:  model.Inner{Scheme: "quic", ExternalAddr: "127.0.0.1:4433"},
+		StateDir: dir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	certPEM, err := os.ReadFile(filepath.Join(dir, "node.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(certPEM)
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{
+		Roots:     ca.CertPool(),
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "node-key.pem")); err != nil {
+		t.Fatal(err)
+	}
+}
