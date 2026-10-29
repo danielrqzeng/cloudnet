@@ -1,0 +1,139 @@
+package mgr
+
+import (
+	"bytes"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/yourorg/cloudnet/internal/model"
+	"github.com/yourorg/cloudnet/internal/pki"
+	"github.com/yourorg/cloudnet/internal/registry"
+)
+
+func testServer(t *testing.T) (*Server, *httptest.Server) {
+	t.Helper()
+	ca, err := pki.NewCA("cloudnet-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(registry.NewMemory(), "admin-token", ca, pki.NewTokenStore([]byte("test-secret")), []string{"127.0.0.1:2379"})
+	return s, httptest.NewServer(s.Handler())
+}
+
+func doJSON(t *testing.T, method, url, token string, body any) *http.Response {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req, err := http.NewRequest(method, url, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func TestPutAndListNodes(t *testing.T) {
+	_, ts := testServer(t)
+	defer ts.Close()
+
+	n := model.NodeRegistration{
+		ID:     "ep-hk-01",
+		Labels: map[string]string{"region": "hk"},
+		Inner:  model.Inner{Scheme: "quic", ExternalAddr: "1.2.3.4:4433"},
+	}
+	resp := doJSON(t, http.MethodPut, ts.URL+"/api/v1/nodes/ep-hk-01", "admin-token", n)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("put status %d", resp.StatusCode)
+	}
+	resp = doJSON(t, http.MethodGet, ts.URL+"/api/v1/nodes?label=region=hk", "", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list status %d", resp.StatusCode)
+	}
+	var out struct {
+		Nodes []model.NodeRegistration `json:"nodes"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Nodes) != 1 || out.Nodes[0].ID != "ep-hk-01" {
+		t.Fatalf("unexpected nodes: %+v", out.Nodes)
+	}
+}
+
+func TestJoinIssuesCertAndBurnsToken(t *testing.T) {
+	s, ts := testServer(t)
+	defer ts.Close()
+
+	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/join-tokens", "admin-token", issueTokenRequest{
+		NodeID: "node-a", TTLSeconds: 60,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("token status %d", resp.StatusCode)
+	}
+	var tok struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tok); err != nil {
+		t.Fatal(err)
+	}
+	if tok.Token == "" {
+		t.Fatal("empty token")
+	}
+
+	_, csr, err := pki.NewCSR("node-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := joinRequest{
+		Token: tok.Token,
+		CSR:   csr,
+		Node: model.NodeRegistration{
+			ID:     "node-a",
+			Inner:  model.Inner{Scheme: "quic", ExternalAddr: "1.2.3.4:4433"},
+		},
+	}
+	resp = doJSON(t, http.MethodPost, ts.URL+"/api/v1/join", "", req)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("join status %d", resp.StatusCode)
+	}
+	var jr joinResponse
+	if err := json.NewDecoder(resp.Body).Decode(&jr); err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(jr.Cert)
+	if block == nil {
+		t.Fatal("no cert")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{
+		Roots:     s.ca.CertPool(),
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		CurrentTime: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Replay must fail.
+	resp = doJSON(t, http.MethodPost, ts.URL+"/api/v1/join", "", req)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("replay status %d, want 401", resp.StatusCode)
+	}
+}

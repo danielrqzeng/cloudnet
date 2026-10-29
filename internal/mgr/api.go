@@ -1,0 +1,155 @@
+package mgr
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/yourorg/cloudnet/internal/model"
+)
+
+func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte("ok\n"))
+}
+
+func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
+	filter := map[string]string{}
+	for _, raw := range r.URL.Query()["label"] {
+		k, v, ok := strings.Cut(raw, "=")
+		if !ok || k == "" {
+			writeError(w, http.StatusBadRequest, "label must be key=value")
+			return
+		}
+		filter[k] = v
+	}
+	nodes, err := s.store.ListNodes(r.Context(), filter)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"nodes": nodes})
+}
+
+func (s *Server) getNode(w http.ResponseWriter, r *http.Request) {
+	n, err := s.store.GetNode(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "node not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, n)
+}
+
+func (s *Server) putNode(w http.ResponseWriter, r *http.Request) {
+	var n model.NodeRegistration
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&n); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if n.ID == "" {
+		n.ID = r.PathValue("id")
+	}
+	if n.ID != r.PathValue("id") {
+		writeError(w, http.StatusBadRequest, "id mismatch")
+		return
+	}
+	if err := n.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.store.PutNode(r.Context(), n); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, n)
+}
+
+type issueTokenRequest struct {
+	NodeID     string            `json:"node_id"`
+	TTLSeconds int               `json:"ttl_seconds"`
+	Labels     map[string]string `json:"labels"`
+}
+
+func (s *Server) issueToken(w http.ResponseWriter, r *http.Request) {
+	var req issueTokenRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if req.NodeID == "" {
+		writeError(w, http.StatusBadRequest, "node_id is required")
+		return
+	}
+	ttl := time.Duration(req.TTLSeconds) * time.Second
+	if ttl <= 0 || ttl > 24*time.Hour {
+		ttl = time.Hour
+	}
+	token, err := s.tokens.Issue(req.NodeID, req.Labels, ttl)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token": token})
+}
+
+type joinRequest struct {
+	Token string                `json:"token"`
+	CSR   []byte                `json:"csr"`
+	Node  model.NodeRegistration `json:"node"`
+}
+
+type joinResponse struct {
+	Cert          []byte   `json:"cert"`
+	CA            []byte   `json:"ca"`
+	EtcdEndpoints []string `json:"etcd_endpoints"`
+}
+
+func (s *Server) join(w http.ResponseWriter, r *http.Request) {
+	var req joinRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if req.Node.ID == "" || len(req.CSR) == 0 {
+		writeError(w, http.StatusBadRequest, "node.id and csr are required")
+		return
+	}
+	if err := req.Node.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.tokens.Consume(req.Token, req.Node.ID); err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	certPEM, err := s.ca.Issue(req.CSR, req.Node.ID, 7*24*time.Hour)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, joinResponse{
+		Cert:          certPEM,
+		CA:            s.ca.CertPEM,
+		EtcdEndpoints: s.etcd,
+	})
+}
+
+func (s *Server) topology(w http.ResponseWriter, _ *http.Request) {
+	nodes, err := s.store.ListNodes(nil, nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"version": 1, "nodes": nodes})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
