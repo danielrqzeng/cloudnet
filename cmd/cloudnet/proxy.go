@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -24,6 +27,22 @@ import (
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
 
+func fetchCRL(ctx context.Context, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("crl status %s", resp.Status)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+}
+
 func newProxyCmd() *cobra.Command {
 	var (
 		nodeID         uint32
@@ -44,6 +63,8 @@ func newProxyCmd() *cobra.Command {
 		crlFile        string
 		mgrURL         string
 		autoRenew      bool
+		crlURL         string
+		crlRefresh     time.Duration
 	)
 	cmd := &cobra.Command{
 		Use:   "proxy",
@@ -91,14 +112,45 @@ func newProxyCmd() *cobra.Command {
 				serverTLS.VerifyPeerCertificate = verify
 				clientTLS.VerifyPeerCertificate = verify
 			}
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			defer stop()
+
+			if crlURL != "" {
+				set := pki.NewCRLSet()
+				pemBytes, err := fetchCRL(ctx, crlURL)
+				if err != nil {
+					return fmt.Errorf("initial crl fetch: %w", err)
+				}
+				if err := set.Update(pemBytes); err != nil {
+					return err
+				}
+				serverTLS.VerifyPeerCertificate = set.Verifier()
+				clientTLS.VerifyPeerCertificate = set.Verifier()
+				go func() {
+					every := crlRefresh
+					if every <= 0 {
+						every = time.Hour
+					}
+					ticker := time.NewTicker(every)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case <-ticker.C:
+							if pemBytes, err := fetchCRL(ctx, crlURL); err == nil {
+								_ = set.Update(pemBytes)
+							}
+						}
+					}
+				}()
+			}
 			cfg := proxy.Config{
 				NodeID: nodeID, ListenAddr: listen, PeerAddr: peer,
 				IngressAddr: ingress, EndpointSocket: endpointSocket,
 				ServerTLS: serverTLS, ClientTLS: clientTLS,
 				Transport: transport, Passive: passive,
 			}
-			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-			defer stop()
 
 			var etcdCli *clientv3.Client
 			if etcdEndpoints != "" {
@@ -162,5 +214,7 @@ func newProxyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&crlFile, "crl", "", "CRL PEM for peer certificate checks")
 	cmd.Flags().StringVar(&mgrURL, "mgr", "", "mgr base URL for certificate renewal")
 	cmd.Flags().BoolVar(&autoRenew, "auto-renew", false, "renew the certificate and reload it per handshake")
+	cmd.Flags().StringVar(&crlURL, "crl-url", "", "mgr CRL URL to fetch periodically")
+	cmd.Flags().DurationVar(&crlRefresh, "crl-refresh", time.Hour, "CRL refresh interval")
 	return cmd
 }

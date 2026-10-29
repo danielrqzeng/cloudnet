@@ -1,0 +1,127 @@
+package embed
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"net"
+	"sync"
+	"time"
+
+	pb "github.com/yourorg/cloudnet/pkg/cloudnetpb/cloudnet/v1"
+)
+
+// ListenPacket asks the local endpoint to bind a public UDP port and delivers
+// datagrams, including the original client address, to the app.
+func (n *Node) ListenPacket(ctx context.Context, port uint16) (net.PacketConn, error) {
+	if n.client == nil {
+		return nil, fmt.Errorf("control socket is not configured")
+	}
+	data, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
+	if err != nil {
+		return nil, err
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	resp, err := n.client.Listen(ctx, &pb.ListenRequest{
+		Scheme: "udp", Addr: addr, DataSocket: data.LocalAddr().String(),
+	})
+	if err != nil {
+		_ = data.Close()
+		return nil, err
+	}
+	pa, err := net.ResolveUDPAddr("udp", resp.Addr)
+	if err != nil {
+		_ = data.Close()
+		return nil, err
+	}
+	return &leasePacketConn{
+		data: data, client: n.client, leaseID: resp.LeaseId, addr: pa,
+	}, nil
+}
+
+type leasePacketConn struct {
+	data      *net.UDPConn
+	client    pb.AgentClient
+	leaseID   string
+	addr      *net.UDPAddr
+	mu        sync.Mutex
+	relay     *net.UDPAddr
+	closeOnce sync.Once
+}
+
+func (p *leasePacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	buf := make([]byte, 65535)
+	n, relay, err := p.data.ReadFromUDP(buf)
+	if err != nil {
+		return 0, nil, err
+	}
+	p.mu.Lock()
+	p.relay = relay
+	p.mu.Unlock()
+	client, payload, ok := decodeLeasePacket(buf[:n])
+	if !ok {
+		return 0, nil, fmt.Errorf("invalid udp lease packet")
+	}
+	return copy(b, payload), client, nil
+}
+
+func (p *leasePacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
+	client, ok := addr.(*net.UDPAddr)
+	if !ok {
+		return 0, fmt.Errorf("expected *net.UDPAddr")
+	}
+	p.mu.Lock()
+	relay := p.relay
+	p.mu.Unlock()
+	if relay == nil {
+		return 0, fmt.Errorf("no client datagram received yet")
+	}
+	pkt := encodeLeasePacket(client, b)
+	if pkt == nil {
+		return 0, fmt.Errorf("only IPv4 clients are supported")
+	}
+	if _, err := p.data.WriteToUDP(pkt, relay); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+func (p *leasePacketConn) Close() error {
+	var err error
+	p.closeOnce.Do(func() {
+		if p.client != nil && p.leaseID != "" {
+			_, _ = p.client.Release(context.Background(), &pb.ReleaseRequest{LeaseId: p.leaseID})
+		}
+		err = p.data.Close()
+	})
+	return err
+}
+
+func (p *leasePacketConn) LocalAddr() net.Addr { return p.addr }
+
+func (p *leasePacketConn) SetDeadline(t time.Time) error      { return p.data.SetDeadline(t) }
+func (p *leasePacketConn) SetReadDeadline(t time.Time) error  { return p.data.SetReadDeadline(t) }
+func (p *leasePacketConn) SetWriteDeadline(t time.Time) error { return p.data.SetWriteDeadline(t) }
+
+func encodeLeasePacket(client *net.UDPAddr, payload []byte) []byte {
+	ip := client.IP.To4()
+	if ip == nil {
+		return nil
+	}
+	buf := make([]byte, 7+len(payload))
+	buf[0] = 1
+	copy(buf[1:5], ip)
+	binary.BigEndian.PutUint16(buf[5:7], uint16(client.Port))
+	copy(buf[7:], payload)
+	return buf
+}
+
+func decodeLeasePacket(b []byte) (*net.UDPAddr, []byte, bool) {
+	if len(b) < 7 || b[0] != 1 {
+		return nil, nil, false
+	}
+	return &net.UDPAddr{
+		IP:   net.IPv4(b[1], b[2], b[3], b[4]),
+		Port: int(binary.BigEndian.Uint16(b[5:7])),
+	}, b[7:], true
+}

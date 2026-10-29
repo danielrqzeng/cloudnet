@@ -83,11 +83,14 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 ## M3 状态（已完成）
 
 - ✅ UDP 接入：`endpoint --udp-listen`，`FlagUDP` + `TypeDatagram` 穿过源路由
+- ✅ UDP 入站租约：`embed.ListenPacket`，endpoint 回传原始客户端地址
+- ✅ UDP 出站：`embed.DialPacket`
 - ✅ 证书轮转：`POST /api/v1/renew`、`cloudnet renew --watch`、proxy `--auto-renew` 按握手热加载
 - ✅ HTTP L7：`endpoint --http-listen --http-route host/path=node:port`
+- ✅ HTTP TLS/HTTP2：`--http-tls-cert/--http-tls-key`
 - ✅ mgr 操作台：签发 Join Token、吊销证书、改配置
-- ✅ embed UDP 出站：`Node.DialPacket(node, port)`
-- ⬜ 后续：UDP 入站租约、HTTP/2、证书自动拉取 CRL
+- ✅ CRL 自动拉取：proxy `--crl-url` + 定时刷新
+- ⬜ 后续：etcd 按节点 RBAC、mgr HA 编排、HTTP 重试/限流
 
 ## 目录
 

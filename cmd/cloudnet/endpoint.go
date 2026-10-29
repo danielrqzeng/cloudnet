@@ -21,6 +21,8 @@ func newEndpointCmd() *cobra.Command {
 		socket       string
 		httpListen   string
 		httpRoutes   []string
+		httpTLSCert  string
+		httpTLSKey   string
 	)
 	cmd := &cobra.Command{
 		Use:   "endpoint",
@@ -43,6 +45,7 @@ func newEndpointCmd() *cobra.Command {
 				}
 				gw := httpgw.New(httpgw.Config{
 					ListenAddr: httpListen, ProxyIngress: proxyIngress, Routes: routes,
+					TLSCertFile: httpTLSCert, TLSKeyFile: httpTLSKey,
 				})
 				go func() { _ = gw.Run(ctx) }()
 			}
@@ -57,5 +60,7 @@ func newEndpointCmd() *cobra.Command {
 	cmd.Flags().StringVar(&socket, "socket", "", "UDS for overlay delivery (optional)")
 	cmd.Flags().StringVar(&httpListen, "http-listen", "", "HTTP L7 ingress (optional)")
 	cmd.Flags().StringArrayVar(&httpRoutes, "http-route", nil, "route host/path=node:port (repeatable)")
+	cmd.Flags().StringVar(&httpTLSCert, "http-tls-cert", "", "HTTP ingress TLS certificate")
+	cmd.Flags().StringVar(&httpTLSKey, "http-tls-key", "", "HTTP ingress TLS key")
 	return cmd
 }

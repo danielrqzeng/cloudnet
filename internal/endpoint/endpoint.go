@@ -32,9 +32,12 @@ type Config struct {
 }
 
 type lease struct {
-	id   string
-	ln   net.Listener
-	port uint16
+	id       string
+	ln       net.Listener
+	udp      *net.UDPConn
+	relay    *net.UDPConn
+	dataAddr *net.UDPAddr
+	port     uint16
 }
 
 // Endpoint is the local access agent. It delivers overlay streams to local
@@ -124,8 +127,11 @@ type agentServer struct {
 }
 
 func (s *agentServer) Listen(_ context.Context, req *pb.ListenRequest) (*pb.ListenResponse, error) {
+	if req.Scheme == "udp" {
+		return s.listenUDP(req)
+	}
 	if req.Scheme != "tcp" {
-		return nil, status.Error(codes.InvalidArgument, "only tcp is supported in M1")
+		return nil, status.Error(codes.InvalidArgument, "scheme must be tcp or udp")
 	}
 	port, err := portFromAddr(req.Addr)
 	if err != nil {
@@ -150,6 +156,42 @@ func (s *agentServer) Listen(_ context.Context, req *pb.ListenRequest) (*pb.List
 	s.ep.mu.Unlock()
 	go s.ep.acceptLease(ln, req.DataSocket, id)
 	return &pb.ListenResponse{Addr: ln.Addr().String(), LeaseId: id}, nil
+}
+
+func (s *agentServer) listenUDP(req *pb.ListenRequest) (*pb.ListenResponse, error) {
+	port, err := portFromAddr(req.Addr)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if port != 0 && !s.ep.portAllowed(port) {
+		return nil, status.Error(codes.InvalidArgument, "port is outside the allowed ranges")
+	}
+	dataAddr, err := net.ResolveUDPAddr("udp", req.DataSocket)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid data socket")
+	}
+	pc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: int(port)})
+	if err != nil {
+		return nil, status.Error(codes.AlreadyExists, err.Error())
+	}
+	relay, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
+	if err != nil {
+		_ = pc.Close()
+		return nil, status.Error(codes.Unavailable, err.Error())
+	}
+	id, err := randomID()
+	if err != nil {
+		_ = pc.Close()
+		_ = relay.Close()
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	port = uint16(pc.LocalAddr().(*net.UDPAddr).Port)
+	s.ep.mu.Lock()
+	s.ep.leases[id] = &lease{id: id, udp: pc, relay: relay, dataAddr: dataAddr, port: port}
+	s.ep.active[port] = id
+	s.ep.mu.Unlock()
+	go s.ep.acceptUDPLease(pc, relay, dataAddr, id)
+	return &pb.ListenResponse{Addr: pc.LocalAddr().String(), LeaseId: id}, nil
 }
 
 func (s *agentServer) Release(_ context.Context, req *pb.ReleaseRequest) (*pb.ReleaseResponse, error) {
@@ -209,7 +251,15 @@ func (e *Endpoint) release(id string) {
 	}
 	e.mu.Unlock()
 	if ok {
-		_ = l.ln.Close()
+		if l.ln != nil {
+			_ = l.ln.Close()
+		}
+		if l.udp != nil {
+			_ = l.udp.Close()
+		}
+		if l.relay != nil {
+			_ = l.relay.Close()
+		}
 	}
 }
 
@@ -391,6 +441,60 @@ func (e *Endpoint) cleanupUDP(ctx context.Context) {
 			}
 			e.udpMu.Unlock()
 		}
+	}
+}
+
+func encodeUDPPacket(client *net.UDPAddr, payload []byte) []byte {
+	ip := client.IP.To4()
+	if ip == nil {
+		return nil
+	}
+	buf := make([]byte, 7+len(payload))
+	buf[0] = 1
+	copy(buf[1:5], ip)
+	binary.BigEndian.PutUint16(buf[5:7], uint16(client.Port))
+	copy(buf[7:], payload)
+	return buf
+}
+
+func decodeUDPPacket(b []byte) (*net.UDPAddr, []byte, bool) {
+	if len(b) < 7 || b[0] != 1 {
+		return nil, nil, false
+	}
+	addr := &net.UDPAddr{
+		IP:   net.IPv4(b[1], b[2], b[3], b[4]),
+		Port: int(binary.BigEndian.Uint16(b[5:7])),
+	}
+	return addr, b[7:], true
+}
+
+func (e *Endpoint) acceptUDPLease(pc, relay *net.UDPConn, data *net.UDPAddr, leaseID string) {
+	defer e.release(leaseID)
+	go func() {
+		buf := make([]byte, 65535)
+		for {
+			n, _, err := relay.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			client, payload, ok := decodeUDPPacket(buf[:n])
+			if !ok {
+				continue
+			}
+			_, _ = pc.WriteToUDP(payload, client)
+		}
+	}()
+	buf := make([]byte, 65535)
+	for {
+		n, client, err := pc.ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		pkt := encodeUDPPacket(client, buf[:n])
+		if pkt == nil {
+			continue
+		}
+		_, _ = relay.WriteToUDP(pkt, data)
 	}
 }
 

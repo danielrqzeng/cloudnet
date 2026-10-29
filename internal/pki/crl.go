@@ -109,6 +109,49 @@ func ParseCRL(crlPEM []byte) (*x509.RevocationList, error) {
 	return x509.ParseRevocationList(block.Bytes)
 }
 
+// CRLSet is a hot-swappable CRL used by long-lived TLS configs.
+type CRLSet struct {
+	mu   sync.RWMutex
+	list *x509.RevocationList
+}
+
+func NewCRLSet() *CRLSet { return &CRLSet{} }
+
+func (s *CRLSet) Update(crlPEM []byte) error {
+	list, err := ParseCRL(crlPEM)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.list = list
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *CRLSet) Verifier() func(rawCerts [][]byte, chains [][]*x509.Certificate) error {
+	return func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+		if len(rawCerts) == 0 {
+			return fmt.Errorf("no peer certificate")
+		}
+		cert, err := x509.ParseCertificate(rawCerts[0])
+		if err != nil {
+			return err
+		}
+		s.mu.RLock()
+		list := s.list
+		s.mu.RUnlock()
+		if list == nil {
+			return nil
+		}
+		for _, e := range list.RevokedCertificateEntries {
+			if e.SerialNumber.Cmp(cert.SerialNumber) == 0 {
+				return fmt.Errorf("certificate %s is revoked", cert.SerialNumber.Text(16))
+			}
+		}
+		return nil
+	}
+}
+
 // CRLVerifier returns a tls.Config.VerifyPeerCertificate callback that rejects
 // certificates whose serial appears in the CRL.
 func CRLVerifier(crlPEM []byte) (func(rawCerts [][]byte, chains [][]*x509.Certificate) error, error) {

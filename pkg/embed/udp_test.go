@@ -113,7 +113,6 @@ func TestDialPacketThroughOverlay(t *testing.T) {
 	if string(buf[:nn]) != "udp" {
 		t.Fatalf("got %q", buf[:nn])
 	}
-	_ = os.Getenv
 }
 
 func waitFile(t *testing.T, path string) {

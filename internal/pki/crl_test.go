@@ -55,3 +55,37 @@ func TestCRLRevocation(t *testing.T) {
 		t.Fatalf("valid certificate rejected: %v", err)
 	}
 }
+
+func TestCRLSetHotSwap(t *testing.T) {
+	ca, err := NewCA("cloudnet-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(id string) *x509.Certificate {
+		_, csr, _ := NewCSR(id)
+		pemBytes, _ := ca.Issue(csr, id, time.Hour)
+		block, _ := pem.Decode(pemBytes)
+		cert, _ := x509.ParseCertificate(block.Bytes)
+		return cert
+	}
+	a, b := mk("a"), mk("b")
+	set := NewCRLSet()
+	crlA, _ := ca.CRL([]string{a.SerialNumber.Text(16)}, time.Hour)
+	if err := set.Update(crlA); err != nil {
+		t.Fatal(err)
+	}
+	verify := set.Verifier()
+	if err := verify([][]byte{a.Raw}, nil); err == nil {
+		t.Fatal("a should be revoked")
+	}
+	if err := verify([][]byte{b.Raw}, nil); err != nil {
+		t.Fatalf("b should be valid: %v", err)
+	}
+	crlB, _ := ca.CRL([]string{b.SerialNumber.Text(16)}, time.Hour)
+	if err := set.Update(crlB); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify([][]byte{b.Raw}, nil); err == nil {
+		t.Fatal("b should now be revoked")
+	}
+}

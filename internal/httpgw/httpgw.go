@@ -28,6 +28,8 @@ type Config struct {
 	Routes       []Route
 	DefaultNode  uint32
 	DefaultPort  uint16
+	TLSCertFile  string
+	TLSKeyFile   string
 }
 
 type Gateway struct {
@@ -60,7 +62,11 @@ func (g *Gateway) Run(ctx context.Context) error {
 		<-ctx.Done()
 		_ = srv.Shutdown(context.Background())
 	}()
-	err = srv.Serve(ln)
+	if g.cfg.TLSCertFile != "" {
+		err = srv.ServeTLS(ln, g.cfg.TLSCertFile, g.cfg.TLSKeyFile)
+	} else {
+		err = srv.Serve(ln)
+	}
 	if err == http.ErrServerClosed {
 		return nil
 	}
