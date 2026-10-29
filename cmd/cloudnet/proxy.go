@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	clientv3 "go.etcd.io/etcd/client/v3"
 
+	"github.com/yourorg/cloudnet/internal/config"
 	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/node"
@@ -67,6 +68,7 @@ func newProxyCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
+			var etcdCli *clientv3.Client
 			if etcdEndpoints != "" {
 				cli, err := clientv3.New(clientv3.Config{
 					Endpoints:   strings.Split(etcdEndpoints, ","),
@@ -78,6 +80,7 @@ func newProxyCmd() *cobra.Command {
 					defer cli.Close()
 					reg := model.NodeRegistration{
 						ID:     nodeName,
+						Index:  nodeID,
 						Labels: map[string]string{"role": "proxy"},
 						Inner:  model.Inner{Scheme: "quic", ExternalAddr: listen},
 					}
@@ -90,10 +93,19 @@ func newProxyCmd() *cobra.Command {
 					cfg.Matrix = matrix.New()
 					cfg.Local = matrix.New()
 					cfg.Prefix = "/cloudnet"
+					cs := config.New(cfg.KV, "/cloudnet")
+					cfg.ProbeInterval = cs.Duration(ctx, "probe_interval", cfg.ProbeInterval)
+					cfg.PathProbeInterval = cs.Duration(ctx, "path_probe_interval", cfg.PathProbeInterval)
+					etcdCli = cli
 				}
 			}
 
-			return proxy.New(cfg).Run(ctx)
+			p := proxy.New(cfg)
+			p.SetContext(ctx)
+			if etcdCli != nil {
+				go node.NewDiscovery(etcdCli, "/cloudnet", nodeID, p.AddPeer).Run(ctx)
+			}
+			return p.Run(ctx)
 		},
 	}
 	cmd.Flags().Uint32Var(&nodeID, "node-id", 1, "numeric node id")

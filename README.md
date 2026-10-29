@@ -66,7 +66,10 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ 矩阵分发：`stats/{id}` → collector → `topology/matrix` → 节点 watch（`MemoryKV` / `EtcdKV`）
 - ✅ collector etcd 选主（`EtcdCollector`）
 - ✅ 端口租约：`active_ports`、409 冲突、`Release`、端口范围校验
-- ⬜ 配置中心接入、Web UI、HA/CRL、etcd 真实集群联调
+- ✅ etcd 节点发现：`nodes/*` → 自动建链（`node.Discovery`）
+- ✅ 配置中心：`/config/*` 读写 + proxy 启动读取
+- ✅ mgr 最小 Web UI（节点/拓扑/配置只读页）
+- ⬜ HA/CRL、etcd 真实集群联调
 
 ## 目录
 

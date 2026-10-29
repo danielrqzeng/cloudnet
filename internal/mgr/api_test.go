@@ -5,11 +5,14 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/yourorg/cloudnet/internal/config"
+	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/pki"
 	"github.com/yourorg/cloudnet/internal/registry"
@@ -135,5 +138,44 @@ func TestJoinIssuesCertAndBurnsToken(t *testing.T) {
 	resp = doJSON(t, http.MethodPost, ts.URL+"/api/v1/join", "", req)
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("replay status %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestConfigAPI(t *testing.T) {
+	s, ts := testServer(t)
+	defer ts.Close()
+	s.SetConfig(config.New(matrix.NewMemoryKV(), "/cloudnet"))
+
+	resp := doJSON(t, http.MethodPut, ts.URL+"/api/v1/config/probe_interval", "admin-token", configValue{Value: "2s"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("put status %d", resp.StatusCode)
+	}
+	resp = doJSON(t, http.MethodGet, ts.URL+"/api/v1/config/probe_interval", "", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get status %d", resp.StatusCode)
+	}
+	var got configValue
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Value != "2s" {
+		t.Fatalf("got %q", got.Value)
+	}
+}
+
+func TestDashboard(t *testing.T) {
+	_, ts := testServer(t)
+	defer ts.Close()
+	resp, err := http.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !bytes.Contains(body, []byte("CloudNet")) {
+		t.Fatalf("unexpected body")
 	}
 }

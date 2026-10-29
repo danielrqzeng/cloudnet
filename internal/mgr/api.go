@@ -135,6 +135,44 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type configValue struct {
+	Value string `json:"value"`
+}
+
+func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
+	if s.config == nil {
+		writeError(w, http.StatusNotImplemented, "config store not configured")
+		return
+	}
+	v, ok, err := s.config.Get(r.Context(), r.PathValue("key"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusNotFound, "config not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, configValue{Value: v})
+}
+
+func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
+	if s.config == nil {
+		writeError(w, http.StatusNotImplemented, "config store not configured")
+		return
+	}
+	var req configValue
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.config.Put(r.Context(), r.PathValue("key"), req.Value); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, req)
+}
+
 func (s *Server) topology(w http.ResponseWriter, _ *http.Request) {
 	nodes, err := s.store.ListNodes(nil, nil)
 	if err != nil {

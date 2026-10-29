@@ -24,4 +24,5 @@ message NodeRegistration {
   map<string, string> labels = 2;
   Inner inner = 3;
   repeated ServiceCapability service = 4;
+  uint32 index = 5;   // numeric id used in frames
 }

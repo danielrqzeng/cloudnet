@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	clientv3 "go.etcd.io/etcd/client/v3"
 
+	"github.com/yourorg/cloudnet/internal/config"
 	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/mgr"
 	"github.com/yourorg/cloudnet/internal/pki"
@@ -66,14 +67,17 @@ func newMgrCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
-			if collector && len(endpoints) > 0 {
+			if len(endpoints) > 0 {
 				cli, err := clientv3.New(clientv3.Config{Endpoints: endpoints, DialTimeout: 5 * time.Second})
 				if err != nil {
-					log.Printf("collector etcd: %v", err)
+					log.Printf("etcd: %v", err)
 				} else {
 					defer cli.Close()
-					go matrix.NewEtcdCollector(cli, "/cloudnet", 10*time.Second, nil).Run(ctx)
-					log.Printf("matrix collector started (leader-elected)")
+					srv.SetConfig(config.New(matrix.NewEtcdKV(cli), "/cloudnet"))
+					if collector {
+						go matrix.NewEtcdCollector(cli, "/cloudnet", 10*time.Second, nil).Run(ctx)
+						log.Printf("matrix collector started (leader-elected)")
+					}
 				}
 			}
 

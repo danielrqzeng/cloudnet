@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/yourorg/cloudnet/internal/config"
 	"github.com/yourorg/cloudnet/internal/pki"
 	"github.com/yourorg/cloudnet/internal/registry"
 )
@@ -17,6 +18,7 @@ type Server struct {
 	ca         *pki.CA
 	tokens     *pki.TokenStore
 	etcd       []string
+	config     *config.Store
 	started    time.Time
 }
 
@@ -31,15 +33,20 @@ func NewServer(store registry.Store, adminToken string, ca *pki.CA, tokens *pki.
 	}
 }
 
+func (s *Server) SetConfig(store *config.Store) { s.config = store }
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /{$}", s.ui)
 	mux.HandleFunc("GET /api/v1/nodes", s.listNodes)
 	mux.HandleFunc("GET /api/v1/nodes/{id}", s.getNode)
 	mux.HandleFunc("PUT /api/v1/nodes/{id}", s.admin(s.putNode))
 	mux.HandleFunc("POST /api/v1/join-tokens", s.admin(s.issueToken))
 	mux.HandleFunc("POST /api/v1/join", s.join)
 	mux.HandleFunc("GET /api/v1/topology", s.topology)
+	mux.HandleFunc("GET /api/v1/config/{key}", s.getConfig)
+	mux.HandleFunc("PUT /api/v1/config/{key}", s.admin(s.putConfig))
 	return mux
 }
 

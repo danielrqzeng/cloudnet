@@ -48,6 +48,8 @@ type Proxy struct {
 	ingress net.Listener
 	peer    tunnel.Linker
 	links   map[uint32]tunnel.Linker
+	pending map[uint32]bool
+	ctx     context.Context
 	relayed atomic.Uint64
 }
 
@@ -58,7 +60,7 @@ func New(cfg Config) *Proxy {
 	if cfg.Prefix == "" {
 		cfg.Prefix = "/cloudnet"
 	}
-	return &Proxy{cfg: cfg, links: make(map[uint32]tunnel.Linker)}
+	return &Proxy{cfg: cfg, links: make(map[uint32]tunnel.Linker), pending: make(map[uint32]bool)}
 }
 
 func (p *Proxy) Addr() string {
@@ -84,7 +86,42 @@ func (p *Proxy) IngressAddr() string {
 
 func (p *Proxy) Relayed() uint64 { return p.relayed.Load() }
 
+func (p *Proxy) SetContext(ctx context.Context) {
+	p.mu.Lock()
+	p.ctx = ctx
+	p.mu.Unlock()
+}
+
+// AddPeer starts dialing a discovered peer. It is idempotent.
+func (p *Proxy) AddPeer(id uint32, addr string) {
+	if id == 0 || id == p.cfg.NodeID || addr == "" {
+		return
+	}
+	p.mu.Lock()
+	if _, ok := p.links[id]; ok {
+		p.mu.Unlock()
+		return
+	}
+	if p.pending[id] {
+		p.mu.Unlock()
+		return
+	}
+	p.pending[id] = true
+	ctx := p.ctx
+	p.mu.Unlock()
+	if ctx == nil {
+		return
+	}
+	go func() {
+		p.connectPeerID(ctx, id, addr)
+		p.mu.Lock()
+		delete(p.pending, id)
+		p.mu.Unlock()
+	}()
+}
+
 func (p *Proxy) Run(ctx context.Context) error {
+	p.SetContext(ctx)
 	if p.cfg.Passive && p.cfg.Transport == "tcp" {
 		return fmt.Errorf("passive mode requires QUIC")
 	}

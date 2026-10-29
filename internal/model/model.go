@@ -31,6 +31,7 @@ type Inner struct {
 // NodeRegistration is the record a node writes to etcd.
 type NodeRegistration struct {
 	ID      string              `json:"id"`
+	Index   uint32              `json:"index"`
 	Labels  map[string]string   `json:"labels,omitempty"`
 	Inner   Inner               `json:"inner"`
 	Service []ServiceCapability `json:"service,omitempty"`
