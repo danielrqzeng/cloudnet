@@ -63,5 +63,8 @@ func (p *Probe) once(parent context.Context) {
 		return
 	}
 	rtt := float64(time.Since(start).Microseconds()) / 1000.0
+	// Links are bidirectional; record both directions so a passive node can
+	// be routed to by the peer it dialed.
 	p.store.Observe(p.self, p.peer, rtt, 0)
+	p.store.Observe(p.peer, p.self, rtt, 0)
 }

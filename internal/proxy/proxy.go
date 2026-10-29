@@ -28,6 +28,7 @@ type Config struct {
 	EndpointSocket string
 	ServerTLS      *tls.Config
 	ClientTLS      *tls.Config
+	Passive        bool
 }
 
 // Proxy is the data plane. It accepts local ingress streams, computes a
@@ -68,14 +69,18 @@ func (p *Proxy) IngressAddr() string {
 func (p *Proxy) Relayed() uint64 { return p.relayed.Load() }
 
 func (p *Proxy) Run(ctx context.Context) error {
-	ln, err := tunnel.Listen(p.cfg.ListenAddr, p.cfg.ServerTLS)
-	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+	var ln *tunnel.Listener
+	if !p.cfg.Passive {
+		var err error
+		ln, err = tunnel.Listen(p.cfg.ListenAddr, p.cfg.ServerTLS)
+		if err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
+		p.mu.Lock()
+		p.ln = ln
+		p.mu.Unlock()
+		defer ln.Close()
 	}
-	p.mu.Lock()
-	p.ln = ln
-	p.mu.Unlock()
-	defer ln.Close()
 
 	if p.cfg.IngressAddr != "" {
 		il, err := net.Listen("tcp", p.cfg.IngressAddr)
@@ -96,13 +101,45 @@ func (p *Proxy) Run(ctx context.Context) error {
 		go p.connectPeer(ctx)
 	}
 
+	if ln == nil {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
 	for {
 		link, err := ln.Accept(ctx)
 		if err != nil {
 			return err
 		}
-		go p.handleLink(ctx, link)
+		go p.acceptLink(ctx, link)
 	}
+}
+
+// acceptLink consumes the Hello stream, learns the peer node id, then serves
+// streams on the link.
+func (p *Proxy) acceptLink(ctx context.Context, link *tunnel.Link) {
+	stream, err := link.AcceptStream(ctx)
+	if err != nil {
+		return
+	}
+	f, err := tunnel.ReadFrame(stream)
+	_ = stream.Close()
+	if err != nil || f.Type != tunnel.TypeHello || f.SrcNode == 0 {
+		return
+	}
+	p.mu.Lock()
+	p.links[f.SrcNode] = link
+	p.mu.Unlock()
+	p.handleLink(ctx, link)
+}
+
+func (p *Proxy) sendHello(ctx context.Context, link *tunnel.Link) {
+	stream, err := link.OpenStream(ctx)
+	if err != nil {
+		return
+	}
+	_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeHello, SrcNode: p.cfg.NodeID})
+	_ = stream.Close()
 }
 
 func (p *Proxy) connectPeer(ctx context.Context) {
@@ -112,6 +149,8 @@ func (p *Proxy) connectPeer(ctx context.Context) {
 			p.mu.Lock()
 			p.peer = link
 			p.mu.Unlock()
+			p.sendHello(ctx, link)
+			go p.handleLink(ctx, link)
 			return
 		}
 		select {
@@ -129,9 +168,11 @@ func (p *Proxy) connectPeerID(ctx context.Context, id uint32, addr string) {
 			p.mu.Lock()
 			p.links[id] = link
 			p.mu.Unlock()
+			p.sendHello(ctx, link)
 			if p.cfg.Matrix != nil {
 				go probe.New(link, p.cfg.NodeID, id, p.cfg.Matrix, p.cfg.ProbeInterval).Run(ctx)
 			}
+			go p.handleLink(ctx, link)
 			return
 		}
 		select {

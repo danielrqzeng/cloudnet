@@ -18,6 +18,7 @@ const (
 	TypePing     uint8 = 6
 	TypePong     uint8 = 7
 	TypeUnreach  uint8 = 8
+	TypeHello    uint8 = 9
 )
 
 const tlvHopList uint8 = 1
