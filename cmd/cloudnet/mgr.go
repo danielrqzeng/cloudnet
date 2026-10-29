@@ -93,6 +93,10 @@ func newMgrCmd() *cobra.Command {
 			defer stop()
 
 			if etcdCli != nil {
+				srv.SetReady(func(ctx context.Context) error {
+					_, err := etcdCli.Get(ctx, "/cloudnet/")
+					return err
+				})
 				srv.SetConfig(config.New(matrix.NewEtcdKV(etcdCli), "/cloudnet"))
 				if collector {
 					go matrix.NewEtcdCollector(etcdCli, "/cloudnet", 10*time.Second, nil).Run(ctx)

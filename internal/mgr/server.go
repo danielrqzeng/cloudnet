@@ -1,6 +1,7 @@
 package mgr
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -20,6 +21,7 @@ type Server struct {
 	etcd        []string
 	config      *config.Store
 	revocations pki.Revocations
+	ready       func(context.Context) error
 	started     time.Time
 }
 
@@ -38,9 +40,12 @@ func (s *Server) SetConfig(store *config.Store) { s.config = store }
 
 func (s *Server) SetRevocations(r pki.Revocations) { s.revocations = r }
 
+func (s *Server) SetReady(fn func(context.Context) error) { s.ready = fn }
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("GET /{$}", s.ui)
 	mux.HandleFunc("GET /api/v1/nodes", s.listNodes)
 	mux.HandleFunc("GET /api/v1/nodes/{id}", s.getNode)
