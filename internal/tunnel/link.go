@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/quic-go/quic-go"
+
+	"github.com/yourorg/cloudnet/internal/pki"
 )
 
 const ALPN = "cloudnet/1"
@@ -126,4 +128,31 @@ func ClientTLS(certPEM, keyPEM, caPEM []byte) (*tls.Config, error) {
 			return err
 		},
 	}, nil
+}
+
+// ServerTLSWithCRL adds a CRL check on top of the normal mTLS verification.
+func ServerTLSWithCRL(certPEM, keyPEM, caPEM, crlPEM []byte) (*tls.Config, error) {
+	cfg, err := ServerTLS(certPEM, keyPEM, caPEM)
+	if err != nil {
+		return nil, err
+	}
+	verify, err := pki.CRLVerifier(crlPEM)
+	if err != nil {
+		return nil, err
+	}
+	cfg.VerifyPeerCertificate = verify
+	return cfg, nil
+}
+
+func ClientTLSWithCRL(certPEM, keyPEM, caPEM, crlPEM []byte) (*tls.Config, error) {
+	cfg, err := ClientTLS(certPEM, keyPEM, caPEM)
+	if err != nil {
+		return nil, err
+	}
+	verify, err := pki.CRLVerifier(crlPEM)
+	if err != nil {
+		return nil, err
+	}
+	cfg.VerifyPeerCertificate = verify
+	return cfg, nil
 }

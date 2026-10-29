@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yourorg/cloudnet/internal/config"
 	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/probe"
 	"github.com/yourorg/cloudnet/internal/topology"
@@ -26,6 +27,7 @@ type Config struct {
 	Local             *matrix.Store
 	KV                matrix.KV
 	Prefix            string
+	ConfigStore       *config.Store
 	Paths             *matrix.PathStore
 	ProbeInterval     time.Duration
 	PathProbeInterval time.Duration
@@ -42,15 +44,17 @@ type Config struct {
 type Proxy struct {
 	cfg Config
 
-	mu      sync.Mutex
-	ln      *tunnel.Listener
-	tcpLn   *tunnel.TCPListener
-	ingress net.Listener
-	peer    tunnel.Linker
-	links   map[uint32]tunnel.Linker
-	pending map[uint32]bool
-	ctx     context.Context
-	relayed atomic.Uint64
+	mu       sync.Mutex
+	ln       *tunnel.Listener
+	tcpLn    *tunnel.TCPListener
+	ingress  net.Listener
+	peer     tunnel.Linker
+	links    map[uint32]tunnel.Linker
+	pending  map[uint32]bool
+	ctx      context.Context
+	probeInt *probe.Interval
+	pathInt  *probe.Interval
+	relayed  atomic.Uint64
 }
 
 func New(cfg Config) *Proxy {
@@ -60,7 +64,10 @@ func New(cfg Config) *Proxy {
 	if cfg.Prefix == "" {
 		cfg.Prefix = "/cloudnet"
 	}
-	return &Proxy{cfg: cfg, links: make(map[uint32]tunnel.Linker), pending: make(map[uint32]bool)}
+	return &Proxy{
+		cfg: cfg, links: make(map[uint32]tunnel.Linker), pending: make(map[uint32]bool),
+		probeInt: probe.NewInterval(cfg.ProbeInterval), pathInt: probe.NewInterval(cfg.PathProbeInterval),
+	}
 }
 
 func (p *Proxy) Addr() string {
@@ -85,6 +92,8 @@ func (p *Proxy) IngressAddr() string {
 }
 
 func (p *Proxy) Relayed() uint64 { return p.relayed.Load() }
+
+func (p *Proxy) ProbeInterval() time.Duration { return p.probeInt.Duration() }
 
 func (p *Proxy) SetContext(ctx context.Context) {
 	p.mu.Lock()
@@ -165,20 +174,24 @@ func (p *Proxy) Run(ctx context.Context) error {
 		go p.connectPeer(ctx)
 	}
 
+	if p.cfg.ConfigStore != nil {
+		go p.watchConfig(ctx)
+	}
+
 	if p.cfg.KV != nil {
 		local := p.cfg.Local
 		if local == nil {
 			local = p.cfg.Matrix
 		}
 		if local != nil {
-			go matrix.NewReporter(p.cfg.KV, p.cfg.Prefix, p.cfg.NodeID, local, p.cfg.ProbeInterval).Run(ctx)
+			go matrix.NewReporter(p.cfg.KV, p.cfg.Prefix, p.cfg.NodeID, local, p.cfg.ProbeInterval, p.cfg.Paths).Run(ctx)
 		}
 		if p.cfg.Matrix != nil {
-			go matrix.NewWatcher(p.cfg.KV, p.cfg.Prefix, p.cfg.Matrix, nil).Run(ctx)
+			go matrix.NewWatcher(p.cfg.KV, p.cfg.Prefix, p.cfg.Matrix, p.cfg.Paths).Run(ctx)
 		}
 	}
 
-	if p.cfg.Paths != nil && p.cfg.PathProbeInterval > 0 {
+	if p.cfg.Paths != nil {
 		go p.runPathProbes(ctx)
 	}
 
@@ -256,7 +269,7 @@ func (p *Proxy) connectPeerID(ctx context.Context, id uint32, addr string) {
 				probeStore = p.cfg.Local
 			}
 			if probeStore != nil {
-				go probe.New(link, p.cfg.NodeID, id, probeStore, p.cfg.ProbeInterval).Run(ctx)
+				go probe.NewDynamic(link, p.cfg.NodeID, id, probeStore, p.probeInt).Run(ctx)
 			}
 			return
 		}
@@ -454,14 +467,46 @@ func (p *Proxy) forwardFrame(ctx context.Context, stream tunnel.Stream, open tun
 	bridge(stream, out)
 }
 
+func (p *Proxy) watchConfig(ctx context.Context) {
+	go p.watchDuration(ctx, "probe_interval", p.probeInt)
+	go p.watchDuration(ctx, "path_probe_interval", p.pathInt)
+}
+
+func (p *Proxy) watchDuration(ctx context.Context, key string, target *probe.Interval) {
+	ch, err := p.cfg.ConfigStore.Watch(ctx, key)
+	if err != nil {
+		return
+	}
+	for raw := range ch {
+		d, err := time.ParseDuration(raw)
+		if err == nil && d > 0 {
+			target.Set(d)
+		}
+	}
+}
+
 func (p *Proxy) runPathProbes(ctx context.Context) {
-	ticker := time.NewTicker(p.cfg.PathProbeInterval)
-	defer ticker.Stop()
 	for {
+		raw := p.pathInt.Raw()
+		if raw <= 0 {
+			// Wait for an explicit config before starting path probes.
+			select {
+			case <-ctx.Done():
+				return
+			case <-p.pathInt.Wake():
+				continue
+			case <-time.After(500 * time.Millisecond):
+				continue
+			}
+		}
+		timer := time.NewTimer(raw)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-p.pathInt.Wake():
+			timer.Stop()
+		case <-timer.C:
 			g := p.currentGraph()
 			if g == nil {
 				continue

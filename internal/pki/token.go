@@ -17,6 +17,11 @@ var (
 	ErrTokenUsed    = errors.New("join token already used")
 )
 
+type JoinTokens interface {
+	Issue(nodeID string, labels map[string]string, ttl time.Duration) (string, error)
+	Consume(raw, nodeID string) error
+}
+
 type TokenStore struct {
 	mu     sync.Mutex
 	secret []byte

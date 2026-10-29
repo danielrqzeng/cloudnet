@@ -13,16 +13,17 @@ import (
 // registry plus certificate issuance. It is not in the registration or data
 // path.
 type Server struct {
-	store      registry.Store
-	adminToken string
-	ca         *pki.CA
-	tokens     *pki.TokenStore
-	etcd       []string
-	config     *config.Store
-	started    time.Time
+	store       registry.Store
+	adminToken  string
+	ca          *pki.CA
+	tokens      pki.JoinTokens
+	etcd        []string
+	config      *config.Store
+	revocations pki.Revocations
+	started     time.Time
 }
 
-func NewServer(store registry.Store, adminToken string, ca *pki.CA, tokens *pki.TokenStore, etcdEndpoints []string) *Server {
+func NewServer(store registry.Store, adminToken string, ca *pki.CA, tokens pki.JoinTokens, etcdEndpoints []string) *Server {
 	return &Server{
 		store:      store,
 		adminToken: adminToken,
@@ -34,6 +35,8 @@ func NewServer(store registry.Store, adminToken string, ca *pki.CA, tokens *pki.
 }
 
 func (s *Server) SetConfig(store *config.Store) { s.config = store }
+
+func (s *Server) SetRevocations(r pki.Revocations) { s.revocations = r }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -47,6 +50,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/topology", s.topology)
 	mux.HandleFunc("GET /api/v1/config/{key}", s.getConfig)
 	mux.HandleFunc("PUT /api/v1/config/{key}", s.admin(s.putConfig))
+	mux.HandleFunc("POST /api/v1/revoke", s.admin(s.revoke))
+	mux.HandleFunc("GET /api/v1/crl", s.crl)
 	return mux
 }
 

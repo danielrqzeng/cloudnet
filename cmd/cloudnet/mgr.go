@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -32,6 +33,7 @@ func newMgrCmd() *cobra.Command {
 		etcdCA     string
 		etcdCert   string
 		etcdKey    string
+		joinSecret string
 	)
 	cmd := &cobra.Command{
 		Use:   "mgr",
@@ -41,11 +43,16 @@ func newMgrCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			secret := make([]byte, 32)
-			if _, err := rand.Read(secret); err != nil {
-				return err
+			var secret []byte
+			if joinSecret != "" {
+				secret = []byte(joinSecret)
+			} else {
+				secret = make([]byte, 32)
+				if _, err := rand.Read(secret); err != nil {
+					return err
+				}
+				log.Printf("warning: ephemeral join secret; set --join-secret for multi-replica mgr")
 			}
-			tokens := pki.NewTokenStore(secret)
 			var endpoints []string
 			if etcd != "" {
 				endpoints = strings.Split(etcd, ",")
@@ -61,7 +68,18 @@ func newMgrCmd() *cobra.Command {
 				defer etcdCli.Close()
 				store = registry.NewEtcdClient(etcdCli, "/cloudnet")
 			}
+			var tokens pki.JoinTokens
+			if etcdCli != nil {
+				tokens = pki.NewEtcdTokenStore(etcdCli, "/cloudnet", secret)
+			} else {
+				tokens = pki.NewTokenStore(secret)
+			}
 			srv := mgr.NewServer(store, adminToken, ca, tokens, endpoints)
+			if etcdCli != nil {
+				srv.SetRevocations(pki.NewKVRevocations(matrix.NewEtcdKV(etcdCli), "/cloudnet"))
+			} else {
+				srv.SetRevocations(pki.NewMemoryRevocations())
+			}
 
 			if tokenNode != "" {
 				tok, err := tokens.Issue(tokenNode, nil, time.Hour)
@@ -105,5 +123,6 @@ func newMgrCmd() *cobra.Command {
 	cmd.Flags().StringVar(&etcdCA, "etcd-ca", "", "etcd CA certificate PEM")
 	cmd.Flags().StringVar(&etcdCert, "etcd-cert", "", "etcd client certificate PEM")
 	cmd.Flags().StringVar(&etcdKey, "etcd-key", "", "etcd client key PEM")
+	cmd.Flags().StringVar(&joinSecret, "join-secret", os.Getenv("CLOUDNET_JOIN_SECRET"), "shared HMAC secret for join tokens")
 	return cmd
 }

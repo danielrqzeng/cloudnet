@@ -179,3 +179,42 @@ func TestDashboard(t *testing.T) {
 		t.Fatalf("unexpected body")
 	}
 }
+
+func TestRevokeAndCRL(t *testing.T) {
+	s, ts := testServer(t)
+	defer ts.Close()
+	s.SetRevocations(pki.NewMemoryRevocations())
+
+	_, csr, err := pki.NewCSR("node-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM, err := s.ca.Issue(csr, "node-a", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(certPEM)
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial := leaf.SerialNumber.Text(16)
+
+	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/revoke", "admin-token", map[string]string{"serial": serial})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke status %d", resp.StatusCode)
+	}
+	crlResp, err := http.Get(ts.URL + "/api/v1/crl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer crlResp.Body.Close()
+	crlPEM, _ := io.ReadAll(crlResp.Body)
+	list, err := pki.ParseCRL(crlPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.RevokedCertificateEntries) != 1 || list.RevokedCertificateEntries[0].SerialNumber.Cmp(leaf.SerialNumber) != 0 {
+		t.Fatalf("unexpected CRL entries")
+	}
+}

@@ -38,6 +38,7 @@ func newProxyCmd() *cobra.Command {
 		etcdCA         string
 		etcdCert       string
 		etcdKey        string
+		crlFile        string
 	)
 	cmd := &cobra.Command{
 		Use:   "proxy",
@@ -62,6 +63,20 @@ func newProxyCmd() *cobra.Command {
 			clientTLS, err := tunnel.ClientTLS(certPEM, keyPEM, caPEM)
 			if err != nil {
 				return err
+			}
+			if crlFile != "" {
+				crlPEM, err := os.ReadFile(crlFile)
+				if err != nil {
+					return err
+				}
+				serverTLS, err = tunnel.ServerTLSWithCRL(certPEM, keyPEM, caPEM, crlPEM)
+				if err != nil {
+					return err
+				}
+				clientTLS, err = tunnel.ClientTLSWithCRL(certPEM, keyPEM, caPEM, crlPEM)
+				if err != nil {
+					return err
+				}
 			}
 			cfg := proxy.Config{
 				NodeID: nodeID, ListenAddr: listen, PeerAddr: peer,
@@ -97,6 +112,7 @@ func newProxyCmd() *cobra.Command {
 					cs := config.New(cfg.KV, "/cloudnet")
 					cfg.ProbeInterval = cs.Duration(ctx, "probe_interval", cfg.ProbeInterval)
 					cfg.PathProbeInterval = cs.Duration(ctx, "path_probe_interval", cfg.PathProbeInterval)
+					cfg.ConfigStore = cs
 					etcdCli = cli
 				}
 			}
@@ -124,5 +140,6 @@ func newProxyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&etcdCA, "etcd-ca", "", "etcd CA certificate PEM")
 	cmd.Flags().StringVar(&etcdCert, "etcd-cert", "", "etcd client certificate PEM")
 	cmd.Flags().StringVar(&etcdKey, "etcd-key", "", "etcd client key PEM")
+	cmd.Flags().StringVar(&crlFile, "crl", "", "CRL PEM for peer certificate checks")
 	return cmd
 }

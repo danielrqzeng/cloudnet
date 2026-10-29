@@ -20,14 +20,19 @@ type Reporter struct {
 	prefix   string
 	nodeID   uint32
 	store    *Store
+	paths    *PathStore
 	interval time.Duration
 }
 
-func NewReporter(kv KV, prefix string, nodeID uint32, store *Store, interval time.Duration) *Reporter {
+func NewReporter(kv KV, prefix string, nodeID uint32, store *Store, interval time.Duration, paths ...*PathStore) *Reporter {
 	if interval <= 0 {
 		interval = 10 * time.Second
 	}
-	return &Reporter{kv: kv, prefix: prefix, nodeID: nodeID, store: store, interval: interval}
+	r := &Reporter{kv: kv, prefix: prefix, nodeID: nodeID, store: store, interval: interval}
+	if len(paths) > 0 {
+		r.paths = paths[0]
+	}
+	return r
 }
 
 func (r *Reporter) Run(ctx context.Context) {
@@ -46,6 +51,9 @@ func (r *Reporter) Run(ctx context.Context) {
 
 func (r *Reporter) publish(ctx context.Context) {
 	snap := r.store.Export()
+	if r.paths != nil {
+		snap.Paths = r.paths.Export()
+	}
 	snap.Version = time.Now().UnixNano()
 	b, err := json.Marshal(snap)
 	if err != nil {
@@ -89,6 +97,7 @@ func (c *KVCollector) refresh(ctx context.Context) {
 		return
 	}
 	merged := New()
+	mergedPaths := NewPathStore()
 	for _, raw := range all {
 		var snap Snapshot
 		if json.Unmarshal([]byte(raw), &snap) != nil {
@@ -99,12 +108,18 @@ func (c *KVCollector) refresh(ctx context.Context) {
 				RTTms: l.RTTms, Loss: l.Loss, Jitter: l.Jitter, Cost: l.Cost,
 			})
 		}
+		for _, p := range snap.Paths {
+			mergedPaths.Observe(p.From, p.To, p.RTTms, p.Loss)
+		}
+	}
+	if c.paths != nil {
+		for e, m := range c.paths.Snapshot() {
+			mergedPaths.Observe(e.From, e.To, m.RTTms, m.Loss)
+		}
 	}
 	out := merged.Export()
 	out.Version = time.Now().UnixNano()
-	if c.paths != nil {
-		out.Paths = c.paths.Export()
-	}
+	out.Paths = mergedPaths.Export()
 	b, err := json.Marshal(out)
 	if err != nil {
 		return

@@ -16,14 +16,16 @@ func TestKVDistribution(t *testing.T) {
 	local2.Seed(3, 2, topology.Metrics{RTTms: 28})
 	global := New()
 	paths := NewPathStore()
+	gotPaths := NewPathStore()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go NewReporter(kv, "/cn", 1, local1, 10*time.Millisecond).Run(ctx)
+	paths.Observe(1, 2, 42, 0)
+	go NewReporter(kv, "/cn", 1, local1, 10*time.Millisecond, paths).Run(ctx)
 	go NewReporter(kv, "/cn", 3, local2, 10*time.Millisecond).Run(ctx)
 	go NewCollectorKV(kv, "/cn", 10*time.Millisecond, paths).Run(ctx)
-	go NewWatcher(kv, "/cn", global, paths).Run(ctx)
+	go NewWatcher(kv, "/cn", global, gotPaths).Run(ctx)
 
 	deadline := time.Now().Add(3 * time.Second)
 	for {
@@ -45,6 +47,10 @@ func TestKVDistribution(t *testing.T) {
 	}
 	if len(p) != 3 || p[1] != 3 {
 		t.Fatalf("path %v", p)
+	}
+	pm, ok := gotPaths.Get(1, 2)
+	if !ok || pm.RTTms != 42 {
+		t.Fatalf("path metrics %+v ok=%v", pm, ok)
 	}
 }
 

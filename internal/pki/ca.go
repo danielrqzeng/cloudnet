@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net"
 	"net/url"
 	"time"
 )
@@ -78,6 +79,11 @@ func NewCSR(nodeID string) (*ecdsa.PrivateKey, []byte, error) {
 
 // Issue signs a node certificate for the CSR.
 func (ca *CA) Issue(csrDER []byte, nodeID string, ttl time.Duration) ([]byte, error) {
+	return ca.IssueWithSANs(csrDER, nodeID, ttl, nil, nil)
+}
+
+// IssueWithSANs adds DNS/IP SANs, used for etcd server certificates.
+func (ca *CA) IssueWithSANs(csrDER []byte, nodeID string, ttl time.Duration, dns []string, ips []net.IP) ([]byte, error) {
 	csr, err := x509.ParseCertificateRequest(csrDER)
 	if err != nil {
 		return nil, fmt.Errorf("parse csr: %w", err)
@@ -103,6 +109,8 @@ func (ca *CA) Issue(csrDER []byte, nodeID string, ttl time.Duration) ([]byte, er
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 		URIs:                  []*url.URL{uri},
+		DNSNames:              dns,
+		IPAddresses:           ips,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.Cert, csr.PublicKey, ca.Key)
 	if err != nil {

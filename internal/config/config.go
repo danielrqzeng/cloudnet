@@ -28,6 +28,10 @@ func (s *Store) Put(ctx context.Context, key, value string) error {
 	return s.kv.Put(ctx, s.key(key), value)
 }
 
+func (s *Store) Watch(ctx context.Context, key string) (<-chan string, error) {
+	return s.kv.Watch(ctx, s.key(key))
+}
+
 // Duration returns the configured duration or def when absent/invalid.
 func (s *Store) Duration(ctx context.Context, key string, def time.Duration) time.Duration {
 	raw, ok, err := s.Get(ctx, key)

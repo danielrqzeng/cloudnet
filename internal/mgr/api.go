@@ -173,6 +173,44 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, req)
 }
 
+func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
+	if s.revocations == nil {
+		writeError(w, http.StatusNotImplemented, "revocation store not configured")
+		return
+	}
+	var req struct {
+		Serial string `json:"serial"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil || req.Serial == "" {
+		writeError(w, http.StatusBadRequest, "serial is required")
+		return
+	}
+	if err := s.revocations.Revoke(r.Context(), req.Serial); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, req)
+}
+
+func (s *Server) crl(w http.ResponseWriter, r *http.Request) {
+	if s.revocations == nil {
+		writeError(w, http.StatusNotImplemented, "revocation store not configured")
+		return
+	}
+	serials, err := s.revocations.List(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	pemBytes, err := s.ca.CRL(serials, 24*time.Hour)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/pkix-crl")
+	_, _ = w.Write(pemBytes)
+}
+
 func (s *Server) topology(w http.ResponseWriter, _ *http.Request) {
 	nodes, err := s.store.ListNodes(nil, nil)
 	if err != nil {

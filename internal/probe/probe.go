@@ -16,25 +16,28 @@ type Probe struct {
 	self     uint32
 	peer     uint32
 	store    *matrix.Store
-	interval time.Duration
+	interval *Interval
 }
 
 func New(link tunnel.Linker, self, peer uint32, store *matrix.Store, interval time.Duration) *Probe {
-	if interval <= 0 {
-		interval = 10 * time.Second
-	}
+	return NewDynamic(link, self, peer, store, NewInterval(interval))
+}
+
+func NewDynamic(link tunnel.Linker, self, peer uint32, store *matrix.Store, interval *Interval) *Probe {
 	return &Probe{link: link, self: self, peer: peer, store: store, interval: interval}
 }
 
 func (p *Probe) Run(ctx context.Context) {
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
 	for {
+		timer := time.NewTimer(p.interval.Duration())
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			p.once(ctx)
+		case <-p.interval.Wake():
+			timer.Stop()
 		}
 	}
 }
