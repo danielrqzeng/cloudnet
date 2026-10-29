@@ -61,7 +61,7 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ 全对路径探测：PING 走源路由，目标回 PONG（`TestAllPairsPathProbes`）
 - ✅ 进程内 collector + 全对最短路径矩阵；etcd 分发留 M2
 
-## M2 状态（进行中）
+## M2 状态（已完成）
 
 - ✅ 矩阵分发：`stats/{id}` → collector → `topology/matrix` → 节点 watch（`MemoryKV` / `EtcdKV`）
 - ✅ collector etcd 选主（`EtcdCollector`）
@@ -73,7 +73,12 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ 内嵌 etcd 集成测试：矩阵分发、collector 选主、节点发现
 - ✅ `cloudnet join`：JWT → CSR → 证书落盘
 - ✅ etcd mTLS：`--etcd-ca/--etcd-cert/--etcd-key`（join 证书可直接用）
-- ⬜ HA 多副本/CRL、动态配置、路径矩阵分发
+- ✅ 路径矩阵分发：探测结果随 `stats` 上报并在节点间 watch
+- ✅ 动态配置：watch `/config/probe_interval`、`/config/path_probe_interval` 热更新
+- ✅ HA Join Token：etcd 共享一次性 token（`--join-secret`）
+- ✅ CRL：吊销 API + `GET /api/v1/crl` + TLS `VerifyPeerCertificate` 校验（`--crl`）
+- ✅ TLS etcd 集成测试：`TestEtcdMTLS`
+- ⬜ M3：L7/HTTP、mgr HA 编排、证书自动轮转
 
 ## 目录
 
