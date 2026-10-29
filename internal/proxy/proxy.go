@@ -105,6 +105,8 @@ func (p *Proxy) connectPeer(ctx context.Context) {
 	}
 }
 
+func (p *Proxy) PeerReady() bool { return p.peerLink() != nil }
+
 func (p *Proxy) peerLink() *tunnel.Link {
 	p.mu.Lock()
 	defer p.mu.Unlock()
