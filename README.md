@@ -49,6 +49,15 @@ bash scripts/demo.sh   # 输出 hello
 
 M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、passive、TCP 回退、L7/HTTP 解析、Web UI、embed `Listen`。
 
+## M1 状态（进行中）
+
+- ✅ 拓扑图 + Dijkstra（最短路，不预设直连优先）
+- ✅ proxy 多 link + `hop_list` 源路由 + 中间 proxy 转发
+- ✅ 3 节点 e2e：A—R—B 被选中，数据经 R 转发
+- ⬜ 全对 PING/PONG 探测、矩阵、collector
+- ⬜ 端口租约 + `embed.Listen`
+- ⬜ passive / TCP 回退
+
 ## 目录
 
 ```text
