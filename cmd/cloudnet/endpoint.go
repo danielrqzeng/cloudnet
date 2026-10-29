@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/yourorg/cloudnet/internal/endpoint"
+	"github.com/yourorg/cloudnet/internal/httpgw"
 )
 
 func newEndpointCmd() *cobra.Command {
@@ -18,6 +19,8 @@ func newEndpointCmd() *cobra.Command {
 		forwardPort  uint16
 		proxyIngress string
 		socket       string
+		httpListen   string
+		httpRoutes   []string
 	)
 	cmd := &cobra.Command{
 		Use:   "endpoint",
@@ -29,6 +32,20 @@ func newEndpointCmd() *cobra.Command {
 			})
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+			if httpListen != "" {
+				routes := make([]httpgw.Route, 0, len(httpRoutes))
+				for _, raw := range httpRoutes {
+					r, err := httpgw.ParseRoute(raw)
+					if err != nil {
+						return err
+					}
+					routes = append(routes, r)
+				}
+				gw := httpgw.New(httpgw.Config{
+					ListenAddr: httpListen, ProxyIngress: proxyIngress, Routes: routes,
+				})
+				go func() { _ = gw.Run(ctx) }()
+			}
 			return e.Run(ctx)
 		},
 	}
@@ -38,5 +55,7 @@ func newEndpointCmd() *cobra.Command {
 	cmd.Flags().Uint16Var(&forwardPort, "forward-port", 9000, "destination service port")
 	cmd.Flags().StringVar(&proxyIngress, "proxy-ingress", "127.0.0.1:17000", "local proxy ingress")
 	cmd.Flags().StringVar(&socket, "socket", "", "UDS for overlay delivery (optional)")
+	cmd.Flags().StringVar(&httpListen, "http-listen", "", "HTTP L7 ingress (optional)")
+	cmd.Flags().StringArrayVar(&httpRoutes, "http-route", nil, "route host/path=node:port (repeatable)")
 	return cmd
 }

@@ -9,38 +9,80 @@ const dashboardHTML = `<!doctype html>
 <title>CloudNet</title>
 <style>
 body{font-family:system-ui,-apple-system,"PingFang SC",sans-serif;margin:2rem;color:#202124}
-h1{font-size:1.4rem} table{border-collapse:collapse;margin-top:1rem}
+h1{font-size:1.4rem}h2{margin-top:2rem}
+table{border-collapse:collapse;margin-top:1rem}
 td,th{border:1px solid #dadce0;padding:.4rem .7rem;text-align:left;font-size:.9rem}
-th{background:#f5f8ff} code{background:#f1f3f4;padding:.1rem .3rem;border-radius:4px}
-pre{background:#f8f9fa;padding:1rem;overflow:auto;max-height:24rem}
+th{background:#f5f8ff}code{background:#f1f3f4;padding:.1rem .3rem;border-radius:4px}
+pre{background:#f8f9fa;padding:1rem;overflow:auto;max-height:20rem}
+input,button{font:inherit;padding:.35rem .55rem;margin:.15rem}
+input[type=password]{width:16rem}
 </style>
 </head>
 <body>
 <h1>CloudNet</h1>
-<p>节点、拓扑与配置（只读视图）。</p>
+<p>节点、拓扑与配置。管理操作需要 admin token。</p>
+<p><input id="token" type="password" placeholder="admin token"> <button onclick="refresh()">刷新</button></p>
+
+<h2>管理</h2>
+<p>
+  <input id="node" placeholder="node id"> <input id="ttl" type="number" value="3600" style="width:6rem"> 秒
+  <button onclick="issue()">签发 Join Token</button>
+</p>
+<p>
+  <input id="serial" placeholder="certificate serial (hex)">
+  <button onclick="revoke()">吊销证书</button>
+</p>
+<p>
+  <input id="ckey" placeholder="config key"> <input id="cval" placeholder="value">
+  <button onclick="putConfig()">保存配置</button>
+</p>
+<pre id="result">ready</pre>
+
 <h2>节点</h2>
 <table id="nodes"><thead><tr><th>ID</th><th>Index</th><th>Labels</th><th>Inner</th></tr></thead><tbody></tbody></table>
 <h2>矩阵</h2>
 <pre id="topology">loading…</pre>
 <h2>配置</h2>
 <pre id="config">loading…</pre>
+
 <script>
-async function j(u){const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()}
-(async()=>{
+const token=()=>document.getElementById('token').value;
+const result=document.getElementById('result');
+async function call(method,path,body){
+  const r=await fetch(path,{method,headers:{'Content-Type':'application/json','Authorization':'Bearer '+token()},body:body?JSON.stringify(body):undefined});
+  const text=await r.text();
+  result.textContent=r.status+' '+text;
+  if(r.ok) refresh();
+}
+function issue(){
+  const node=document.getElementById('node').value;
+  const ttl=parseInt(document.getElementById('ttl').value||'3600',10);
+  call('POST','/api/v1/join-tokens',{node_id:node,ttl_seconds:ttl});
+}
+function revoke(){
+  call('POST','/api/v1/revoke',{serial:document.getElementById('serial').value});
+}
+function putConfig(){
+  const k=document.getElementById('ckey').value;
+  const v=document.getElementById('cval').value;
+  call('PUT','/api/v1/config/'+encodeURIComponent(k),{value:v});
+}
+async function refresh(){
   try{
-    const n=await j('/api/v1/nodes');
-    const tb=document.querySelector('#nodes tbody');
+    const n=await (await fetch('/api/v1/nodes')).json();
+    const tb=document.querySelector('#nodes tbody'); tb.innerHTML='';
     for(const x of n.nodes||[]){
       const tr=document.createElement('tr');
       tr.innerHTML='<td>'+x.id+'</td><td>'+x.index+'</td><td><code>'+JSON.stringify(x.labels||{})+'</code></td><td>'+((x.inner||{}).external_addr||'')+'</td>';
       tb.appendChild(tr);
     }
-    document.querySelector('#topology').textContent=JSON.stringify(await j('/api/v1/topology'),null,2);
-    document.querySelector('#config').textContent=JSON.stringify(await j('/api/v1/config/probe_interval'),null,2);
+    document.querySelector('#topology').textContent=JSON.stringify(await (await fetch('/api/v1/topology')).json(),null,2);
+    document.querySelector('#config').textContent=JSON.stringify(await (await fetch('/api/v1/config/probe_interval')).json(),null,2);
   }catch(e){
     document.querySelector('#topology').textContent='error: '+e;
   }
-})();
+}
+refresh();
 </script>
 </body>
 </html>`

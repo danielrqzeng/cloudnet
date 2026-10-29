@@ -80,11 +80,14 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ TLS etcd 集成测试：`TestEtcdMTLS`
 - ⬜ M3：L7/HTTP、mgr HA 编排、证书自动轮转
 
-## M3 状态（进行中）
+## M3 状态（已完成）
 
 - ✅ UDP 接入：`endpoint --udp-listen`，`FlagUDP` + `TypeDatagram` 穿过源路由
 - ✅ 证书轮转：`POST /api/v1/renew`、`cloudnet renew --watch`、proxy `--auto-renew` 按握手热加载
-- ⬜ L7/HTTP、mgr 操作台、UDP 租约/出站
+- ✅ HTTP L7：`endpoint --http-listen --http-route host/path=node:port`
+- ✅ mgr 操作台：签发 Join Token、吊销证书、改配置
+- ✅ embed UDP 出站：`Node.DialPacket(node, port)`
+- ⬜ 后续：UDP 入站租约、HTTP/2、证书自动拉取 CRL
 
 ## 目录
 
