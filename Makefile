@@ -1,4 +1,7 @@
 export GOCACHE := $(CURDIR)/.gocache
+export GOPATH := $(CURDIR)/.gopath
+export GOMODCACHE := $(CURDIR)/.gomodcache
+export GOBIN := $(CURDIR)/.bin
 
 .PHONY: proto test race lint build demo
 
