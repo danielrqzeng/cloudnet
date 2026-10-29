@@ -54,9 +54,10 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ 拓扑图 + Dijkstra（最短路，不预设直连优先）
 - ✅ proxy 多 link + `hop_list` 源路由 + 中间 proxy 转发
 - ✅ 3 节点 e2e：A—R—B 被选中，数据经 R 转发
-- ⬜ 全对 PING/PONG 探测、矩阵、collector
-- ⬜ 端口租约 + `embed.Listen`
+- ✅ PING/PONG 探测 + 内存矩阵（`TestProbeMatrixRouting`）
+- ✅ 端口租约 + `embed.Listen`（`TestListenViaEndpoint`）
 - ⬜ passive / TCP 回退
+- ⬜ etcd 矩阵分发 / collector 选主
 
 ## 目录
 
