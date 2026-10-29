@@ -1,7 +1,30 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+
+	"github.com/spf13/cobra"
+)
 
 func main() {
-	fmt.Println("cloudnet: bootstrap")
+	root := &cobra.Command{
+		Use:   "cloudnet",
+		Short: "CloudNet overlay network",
+	}
+	root.AddCommand(newMgrCmd(), newProxyCmd(), newEndpointCmd(), newCtlCmd(), newPKICmd(), newEchoCmd(), newVersionCmd())
+	if err := root.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func newVersionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print version",
+		Run: func(cmd *cobra.Command, args []string) {
+			fmt.Println("cloudnet m0")
+		},
+	}
 }

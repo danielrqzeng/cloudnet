@@ -94,8 +94,8 @@ func (s *Server) issueToken(w http.ResponseWriter, r *http.Request) {
 }
 
 type joinRequest struct {
-	Token string                `json:"token"`
-	CSR   []byte                `json:"csr"`
+	Token string                 `json:"token"`
+	CSR   []byte                 `json:"csr"`
 	Node  model.NodeRegistration `json:"node"`
 }
 

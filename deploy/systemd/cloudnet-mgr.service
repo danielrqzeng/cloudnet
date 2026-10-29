@@ -1,0 +1,14 @@
+[Unit]
+Description=CloudNet manager (web API + CA)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cloudnet mgr --listen 0.0.0.0:8443 --admin-token ${CLOUDNET_ADMIN_TOKEN}
+EnvironmentFile=-/etc/cloudnet/mgr.env
+Restart=on-failure
+User=cloudnet
+Group=cloudnet
+
+[Install]
+WantedBy=multi-user.target

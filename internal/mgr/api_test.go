@@ -103,8 +103,8 @@ func TestJoinIssuesCertAndBurnsToken(t *testing.T) {
 		Token: tok.Token,
 		CSR:   csr,
 		Node: model.NodeRegistration{
-			ID:     "node-a",
-			Inner:  model.Inner{Scheme: "quic", ExternalAddr: "1.2.3.4:4433"},
+			ID:    "node-a",
+			Inner: model.Inner{Scheme: "quic", ExternalAddr: "1.2.3.4:4433"},
 		},
 	}
 	resp = doJSON(t, http.MethodPost, ts.URL+"/api/v1/join", "", req)
@@ -124,8 +124,8 @@ func TestJoinIssuesCertAndBurnsToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := leaf.Verify(x509.VerifyOptions{
-		Roots:     s.ca.CertPool(),
-		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		Roots:       s.ca.CertPool(),
+		KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		CurrentTime: time.Now(),
 	}); err != nil {
 		t.Fatal(err)

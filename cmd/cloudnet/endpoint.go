@@ -1,0 +1,40 @@
+package main
+
+import (
+	"context"
+	"os/signal"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/yourorg/cloudnet/internal/endpoint"
+)
+
+func newEndpointCmd() *cobra.Command {
+	var (
+		listen       string
+		forwardNode  uint32
+		forwardPort  uint16
+		proxyIngress string
+		socket       string
+	)
+	cmd := &cobra.Command{
+		Use:   "endpoint",
+		Short: "Run a local endpoint agent",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e := endpoint.New(endpoint.Config{
+				ListenAddr: listen, ForwardNode: forwardNode, ForwardPort: forwardPort,
+				ProxyIngress: proxyIngress, Socket: socket,
+			})
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			defer stop()
+			return e.Run(ctx)
+		},
+	}
+	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:18080", "local TCP ingress")
+	cmd.Flags().Uint32Var(&forwardNode, "forward-node", 2, "destination node id")
+	cmd.Flags().Uint16Var(&forwardPort, "forward-port", 9000, "destination service port")
+	cmd.Flags().StringVar(&proxyIngress, "proxy-ingress", "127.0.0.1:17000", "local proxy ingress")
+	cmd.Flags().StringVar(&socket, "socket", "", "UDS for overlay delivery (optional)")
+	return cmd
+}

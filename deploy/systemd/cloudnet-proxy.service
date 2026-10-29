@@ -1,0 +1,16 @@
+[Unit]
+Description=CloudNet proxy (data plane)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cloudnet proxy --node-id ${CLOUDNET_NODE_ID} \
+  --listen 0.0.0.0:4433 --ingress 127.0.0.1:17000 \
+  --cert /etc/cloudnet/node.pem --key /etc/cloudnet/node-key.pem --ca /etc/cloudnet/ca.pem
+EnvironmentFile=-/etc/cloudnet/proxy.env
+Restart=on-failure
+User=cloudnet
+Group=cloudnet
+
+[Install]
+WantedBy=multi-user.target

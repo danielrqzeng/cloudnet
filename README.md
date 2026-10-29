@@ -26,6 +26,29 @@
 2. 心跳与探测结果由 mgr 聚合，不写 etcd；
 3. 拓扑快照 + 入口源路由，中间节点无状态转发。
 
+## M0 状态（2026-10-29）
+
+已实现并测试：
+
+- 领域模型与校验；内存 / etcd registry；
+- 自建 CA、一次性 JWT Join Token、节点证书；
+- mgr HTTP API（节点、Join、拓扑）；
+- 两个 proxy 的 QUIC + mTLS 单跳转发；
+- endpoint TCP ingress + UDS 交付；
+- embed SDK 的最小 `Dial`；
+- e2e：客户端 → endpoint A → proxy A → QUIC → proxy B → endpoint B → echo 后端；
+- CLI（`mgr`/`proxy`/`endpoint`/`ctl`/`pki`/`echo`）与四进程 demo。
+
+验证：
+
+```bash
+make test
+make race
+bash scripts/demo.sh   # 输出 hello
+```
+
+M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、passive、TCP 回退、L7/HTTP 解析、Web UI、embed `Listen`。
+
 ## 目录
 
 ```text
