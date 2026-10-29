@@ -89,3 +89,39 @@ func TestJoinTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type fakeProvisioner struct{}
+
+func (fakeProvisioner) ProvisionNode(context.Context, string, uint32) (string, string, error) {
+	return "node-a", "secret", nil
+}
+
+func TestJoinWritesEtcdCreds(t *testing.T) {
+	ca, err := pki.NewCA("cloudnet-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := pki.NewTokenStore([]byte("test-secret"))
+	srv := mgr.NewServer(registry.NewMemory(), "admin", ca, tokens, []string{"127.0.0.1:2379"})
+	srv.SetNodeProvisioner(fakeProvisioner{})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	token, err := tokens.Issue("node-a", nil, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := Run(context.Background(), Config{
+		MgrURL: ts.URL, Token: token, NodeID: "node-a", Index: 1, StateDir: dir,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	user, err := os.ReadFile(filepath.Join(dir, "etcd-user"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(user) != "node-a" {
+		t.Fatalf("user %q", user)
+	}
+}

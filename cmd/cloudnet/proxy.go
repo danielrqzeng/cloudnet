@@ -65,6 +65,8 @@ func newProxyCmd() *cobra.Command {
 		autoRenew      bool
 		crlURL         string
 		crlRefresh     time.Duration
+		etcdUser       string
+		etcdPass       string
 	)
 	cmd := &cobra.Command{
 		Use:   "proxy",
@@ -154,7 +156,7 @@ func newProxyCmd() *cobra.Command {
 
 			var etcdCli *clientv3.Client
 			if etcdEndpoints != "" {
-				cli, err := etcdutil.New(strings.Split(etcdEndpoints, ","), etcdCA, etcdCert, etcdKey)
+				cli, err := etcdutil.NewWithAuth(strings.Split(etcdEndpoints, ","), etcdCA, etcdCert, etcdKey, etcdUser, etcdPass)
 				if err != nil {
 					log.Printf("etcd: %v (data plane continues)", err)
 				} else {
@@ -216,5 +218,7 @@ func newProxyCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&autoRenew, "auto-renew", false, "renew the certificate and reload it per handshake")
 	cmd.Flags().StringVar(&crlURL, "crl-url", "", "mgr CRL URL to fetch periodically")
 	cmd.Flags().DurationVar(&crlRefresh, "crl-refresh", time.Hour, "CRL refresh interval")
+	cmd.Flags().StringVar(&etcdUser, "etcd-user", "", "etcd username")
+	cmd.Flags().StringVar(&etcdPass, "etcd-password", "", "etcd password")
 	return cmd
 }

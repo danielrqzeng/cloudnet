@@ -120,6 +120,8 @@ type joinResponse struct {
 	Cert          []byte   `json:"cert"`
 	CA            []byte   `json:"ca"`
 	EtcdEndpoints []string `json:"etcd_endpoints"`
+	EtcdUser      string   `json:"etcd_user,omitempty"`
+	EtcdPassword  string   `json:"etcd_password,omitempty"`
 }
 
 func (s *Server) join(w http.ResponseWriter, r *http.Request) {
@@ -145,11 +147,20 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, joinResponse{
+	resp := joinResponse{
 		Cert:          certPEM,
 		CA:            s.ca.CertPEM,
 		EtcdEndpoints: s.etcd,
-	})
+	}
+	if s.provisioner != nil {
+		user, pass, err := s.provisioner.ProvisionNode(r.Context(), req.Node.ID, req.Node.Index)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		resp.EtcdUser, resp.EtcdPassword = user, pass
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 type configValue struct {

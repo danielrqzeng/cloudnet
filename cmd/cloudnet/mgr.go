@@ -16,6 +16,7 @@ import (
 	clientv3 "go.etcd.io/etcd/client/v3"
 
 	"github.com/yourorg/cloudnet/internal/config"
+	"github.com/yourorg/cloudnet/internal/etcdrbac"
 	"github.com/yourorg/cloudnet/internal/etcdutil"
 	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/mgr"
@@ -37,6 +38,8 @@ func newMgrCmd() *cobra.Command {
 		joinSecret string
 		tlsCert    string
 		tlsKey     string
+		etcdUser   string
+		etcdPass   string
 	)
 	cmd := &cobra.Command{
 		Use:   "mgr",
@@ -64,7 +67,7 @@ func newMgrCmd() *cobra.Command {
 			var etcdCli *clientv3.Client
 			if len(endpoints) > 0 {
 				var err error
-				etcdCli, err = etcdutil.New(endpoints, etcdCA, etcdCert, etcdKey)
+				etcdCli, err = etcdutil.NewWithAuth(endpoints, etcdCA, etcdCert, etcdKey, etcdUser, etcdPass)
 				if err != nil {
 					return err
 				}
@@ -101,6 +104,9 @@ func newMgrCmd() *cobra.Command {
 					return err
 				})
 				srv.SetConfig(config.New(matrix.NewEtcdKV(etcdCli), "/cloudnet"))
+				if etcdUser != "" {
+					srv.SetNodeProvisioner(etcdProvisioner{cli: etcdCli, prefix: "/cloudnet"})
+				}
 				if collector {
 					go matrix.NewEtcdCollector(etcdCli, "/cloudnet", 10*time.Second, nil).Run(ctx)
 					log.Printf("matrix collector started (leader-elected)")
@@ -142,5 +148,20 @@ func newMgrCmd() *cobra.Command {
 	cmd.Flags().StringVar(&joinSecret, "join-secret", os.Getenv("CLOUDNET_JOIN_SECRET"), "shared HMAC secret for join tokens")
 	cmd.Flags().StringVar(&tlsCert, "tls-cert", "", "mgr HTTPS certificate")
 	cmd.Flags().StringVar(&tlsKey, "tls-key", "", "mgr HTTPS key")
+	cmd.Flags().StringVar(&etcdUser, "etcd-user", "", "etcd admin username (for RBAC provisioning)")
+	cmd.Flags().StringVar(&etcdPass, "etcd-password", "", "etcd admin password")
 	return cmd
+}
+
+type etcdProvisioner struct {
+	cli    *clientv3.Client
+	prefix string
+}
+
+func (p etcdProvisioner) ProvisionNode(ctx context.Context, nodeID string, index uint32) (string, string, error) {
+	creds, err := etcdrbac.New(p.cli, p.prefix).ProvisionNode(ctx, nodeID, index)
+	if err != nil {
+		return "", "", err
+	}
+	return creds.User, creds.Password, nil
 }

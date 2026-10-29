@@ -39,6 +39,8 @@ type response struct {
 	Cert          []byte   `json:"cert"`
 	CA            []byte   `json:"ca"`
 	EtcdEndpoints []string `json:"etcd_endpoints"`
+	EtcdUser      string   `json:"etcd_user,omitempty"`
+	EtcdPassword  string   `json:"etcd_password,omitempty"`
 }
 
 // Run performs the one-time join and writes ca.pem/node.pem/node-key.pem.
@@ -123,6 +125,14 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	if err := os.WriteFile(filepath.Join(cfg.StateDir, "node.pem"), out.Cert, 0o644); err != nil {
 		return err
+	}
+	if out.EtcdUser != "" {
+		if err := os.WriteFile(filepath.Join(cfg.StateDir, "etcd-user"), []byte(out.EtcdUser), 0o600); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(cfg.StateDir, "etcd-pass"), []byte(out.EtcdPassword), 0o600); err != nil {
+			return err
+		}
 	}
 	return os.WriteFile(filepath.Join(cfg.StateDir, "node-key.pem"), keyPEM, 0o600)
 }

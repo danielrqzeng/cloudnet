@@ -22,6 +22,7 @@ type Server struct {
 	config      *config.Store
 	revocations pki.Revocations
 	ready       func(context.Context) error
+	provisioner NodeProvisioner
 	started     time.Time
 }
 
@@ -41,6 +42,12 @@ func (s *Server) SetConfig(store *config.Store) { s.config = store }
 func (s *Server) SetRevocations(r pki.Revocations) { s.revocations = r }
 
 func (s *Server) SetReady(fn func(context.Context) error) { s.ready = fn }
+
+type NodeProvisioner interface {
+	ProvisionNode(ctx context.Context, nodeID string, index uint32) (user, password string, err error)
+}
+
+func (s *Server) SetNodeProvisioner(p NodeProvisioner) { s.provisioner = p }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()

@@ -42,6 +42,10 @@ func TLSConfig(caFile, certFile, keyFile string) (*tls.Config, error) {
 }
 
 func New(endpoints []string, caFile, certFile, keyFile string) (*clientv3.Client, error) {
+	return NewWithAuth(endpoints, caFile, certFile, keyFile, "", "")
+}
+
+func NewWithAuth(endpoints []string, caFile, certFile, keyFile, username, password string) (*clientv3.Client, error) {
 	tlsCfg, err := TLSConfig(caFile, certFile, keyFile)
 	if err != nil {
 		return nil, err
@@ -50,5 +54,7 @@ func New(endpoints []string, caFile, certFile, keyFile string) (*clientv3.Client
 		Endpoints:   endpoints,
 		DialTimeout: 5 * time.Second,
 		TLS:         tlsCfg,
+		Username:    username,
+		Password:    password,
 	})
 }

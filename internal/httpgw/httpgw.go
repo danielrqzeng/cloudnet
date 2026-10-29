@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
 
@@ -23,22 +25,37 @@ type Route struct {
 }
 
 type Config struct {
-	ListenAddr   string
-	ProxyIngress string
-	Routes       []Route
-	DefaultNode  uint32
-	DefaultPort  uint16
-	TLSCertFile  string
-	TLSKeyFile   string
+	ListenAddr      string
+	ProxyIngress    string
+	Routes          []Route
+	DefaultNode     uint32
+	DefaultPort     uint16
+	TLSCertFile     string
+	TLSKeyFile      string
+	MaxBodyBytes    int64
+	UpstreamTimeout time.Duration
+	RequestsPerSec  float64
+	Burst           int
 }
 
 type Gateway struct {
-	cfg Config
-	mu  sync.Mutex
-	ln  net.Listener
+	cfg     Config
+	mu      sync.Mutex
+	ln      net.Listener
+	limiter *rate.Limiter
 }
 
-func New(cfg Config) *Gateway { return &Gateway{cfg: cfg} }
+func New(cfg Config) *Gateway {
+	g := &Gateway{cfg: cfg}
+	if cfg.RequestsPerSec > 0 {
+		burst := cfg.Burst
+		if burst <= 0 {
+			burst = 1
+		}
+		g.limiter = rate.NewLimiter(rate.Limit(cfg.RequestsPerSec), burst)
+	}
+	return g
+}
 
 func (g *Gateway) Addr() string {
 	g.mu.Lock()
@@ -122,6 +139,27 @@ func hostMatch(pattern, host string) bool {
 
 func (g *Gateway) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok\n"))
+			return
+		}
+		if g.limiter != nil && !g.limiter.Allow() {
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+			return
+		}
+		if g.cfg.MaxBodyBytes > 0 {
+			if r.ContentLength > g.cfg.MaxBodyBytes {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, g.cfg.MaxBodyBytes)
+		}
+		if g.cfg.UpstreamTimeout > 0 {
+			ctx, cancel := context.WithTimeout(r.Context(), g.cfg.UpstreamTimeout)
+			defer cancel()
+			r = r.WithContext(ctx)
+		}
 		route, ok := g.match(r)
 		if !ok {
 			http.Error(w, "no route", http.StatusNotFound)

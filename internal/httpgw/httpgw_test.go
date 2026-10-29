@@ -1,6 +1,7 @@
 package httpgw
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -63,5 +64,64 @@ func TestTLSHTTP2Gateway(t *testing.T) {
 	}
 	if resp.ProtoMajor != 2 {
 		t.Fatalf("proto %s, want HTTP/2", resp.Proto)
+	}
+}
+
+func startGateway(t *testing.T, cfg Config) *Gateway {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	gw := New(cfg)
+	go func() { _ = gw.Run(ctx) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for gw.Addr() == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("gateway not ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return gw
+}
+
+func TestHealthAndRateLimit(t *testing.T) {
+	gw := startGateway(t, Config{ListenAddr: "127.0.0.1:0", RequestsPerSec: 1, Burst: 1})
+	base := "http://" + gw.Addr()
+
+	resp, err := http.Get(base + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("health %d", resp.StatusCode)
+	}
+
+	resp, err = http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("first %d", resp.StatusCode)
+	}
+	resp, err = http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("second %d", resp.StatusCode)
+	}
+}
+
+func TestMaxBody(t *testing.T) {
+	gw := startGateway(t, Config{ListenAddr: "127.0.0.1:0", MaxBodyBytes: 5})
+	resp, err := http.Post("http://"+gw.Addr()+"/", "text/plain", bytes.NewReader([]byte("0123456789")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status %d", resp.StatusCode)
 	}
 }

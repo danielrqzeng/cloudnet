@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -23,6 +24,10 @@ func newEndpointCmd() *cobra.Command {
 		httpRoutes   []string
 		httpTLSCert  string
 		httpTLSKey   string
+		httpMaxBody  int64
+		httpTimeout  time.Duration
+		httpRPS      float64
+		httpBurst    int
 	)
 	cmd := &cobra.Command{
 		Use:   "endpoint",
@@ -46,6 +51,8 @@ func newEndpointCmd() *cobra.Command {
 				gw := httpgw.New(httpgw.Config{
 					ListenAddr: httpListen, ProxyIngress: proxyIngress, Routes: routes,
 					TLSCertFile: httpTLSCert, TLSKeyFile: httpTLSKey,
+					MaxBodyBytes: httpMaxBody, UpstreamTimeout: httpTimeout,
+					RequestsPerSec: httpRPS, Burst: httpBurst,
 				})
 				go func() { _ = gw.Run(ctx) }()
 			}
@@ -62,5 +69,9 @@ func newEndpointCmd() *cobra.Command {
 	cmd.Flags().StringArrayVar(&httpRoutes, "http-route", nil, "route host/path=node:port (repeatable)")
 	cmd.Flags().StringVar(&httpTLSCert, "http-tls-cert", "", "HTTP ingress TLS certificate")
 	cmd.Flags().StringVar(&httpTLSKey, "http-tls-key", "", "HTTP ingress TLS key")
+	cmd.Flags().Int64Var(&httpMaxBody, "http-max-body", 0, "max request body bytes (0 = unlimited)")
+	cmd.Flags().DurationVar(&httpTimeout, "http-timeout", 30*time.Second, "upstream timeout")
+	cmd.Flags().Float64Var(&httpRPS, "http-rps", 0, "requests per second limit (0 = unlimited)")
+	cmd.Flags().IntVar(&httpBurst, "http-burst", 1, "rate limit burst")
 	return cmd
 }

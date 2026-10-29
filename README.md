@@ -95,6 +95,15 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ mgr `/readyz`；CA 首次启动并发安全
 - ⬜ 后续：etcd 按节点 RBAC、mgr 编排、HTTP 重试/限流
 
+## M4 状态（已完成）
+
+- ✅ etcd RBAC：`cloudnet etcd-bootstrap` 创建 root 并开启 auth
+- ✅ Join 下发按节点 etcd 用户/密码（`etcd-user` / `etcd-pass`）
+- ✅ proxy 支持 `--etcd-user/--etcd-password`，只能读写自己的 `nodes/*`、`stats/*`
+- ✅ 节点可读 `nodes/`、`topology/`、`config/`，写其他节点被拒绝
+- ✅ HTTP 入口：`/healthz`、限流（`--http-rps/--http-burst`）、请求体上限、上游超时
+- ⬜ 后续：mgr 多副本编排、UDP 超大报文分片
+
 ## 目录
 
 ```text
