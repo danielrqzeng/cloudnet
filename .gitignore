@@ -1,0 +1,10 @@
+bin/
+*.pem
+*.key
+*.crt
+/var/
+/tmp/
+.pytest_cache/
+.DS_Store
+
+.gocache/
