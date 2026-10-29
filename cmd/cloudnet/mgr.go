@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	clientv3 "go.etcd.io/etcd/client/v3"
 
+	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/mgr"
 	"github.com/yourorg/cloudnet/internal/pki"
 	"github.com/yourorg/cloudnet/internal/registry"
@@ -23,6 +25,7 @@ func newMgrCmd() *cobra.Command {
 		adminToken string
 		etcd       string
 		tokenNode  string
+		collector  bool
 	)
 	cmd := &cobra.Command{
 		Use:   "mgr",
@@ -63,6 +66,17 @@ func newMgrCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
+			if collector && len(endpoints) > 0 {
+				cli, err := clientv3.New(clientv3.Config{Endpoints: endpoints, DialTimeout: 5 * time.Second})
+				if err != nil {
+					log.Printf("collector etcd: %v", err)
+				} else {
+					defer cli.Close()
+					go matrix.NewEtcdCollector(cli, "/cloudnet", 10*time.Second, nil).Run(ctx)
+					log.Printf("matrix collector started (leader-elected)")
+				}
+			}
+
 			httpSrv := &http.Server{Addr: listen, Handler: srv.Handler()}
 			go func() {
 				<-ctx.Done()
@@ -81,5 +95,6 @@ func newMgrCmd() *cobra.Command {
 	cmd.Flags().StringVar(&adminToken, "admin-token", "admin", "admin bearer token")
 	cmd.Flags().StringVar(&etcd, "etcd", "", "comma-separated etcd endpoints advertised to nodes")
 	cmd.Flags().StringVar(&tokenNode, "issue-token-for", "proxy-1", "print a one-hour join token for this node at startup")
+	cmd.Flags().BoolVar(&collector, "collector", true, "run the leader-elected matrix collector when --etcd is set")
 	return cmd
 }

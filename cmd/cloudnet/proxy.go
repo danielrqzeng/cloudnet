@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	clientv3 "go.etcd.io/etcd/client/v3"
 
+	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/node"
 	"github.com/yourorg/cloudnet/internal/proxy"
@@ -57,12 +58,12 @@ func newProxyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			p := proxy.New(proxy.Config{
+			cfg := proxy.Config{
 				NodeID: nodeID, ListenAddr: listen, PeerAddr: peer,
 				IngressAddr: ingress, EndpointSocket: endpointSocket,
 				ServerTLS: serverTLS, ClientTLS: clientTLS,
 				Transport: transport, Passive: passive,
-			})
+			}
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
@@ -85,10 +86,14 @@ func newProxyCmd() *cobra.Command {
 							log.Printf("etcd register: %v", err)
 						}
 					}()
+					cfg.KV = matrix.NewEtcdKV(cli)
+					cfg.Matrix = matrix.New()
+					cfg.Local = matrix.New()
+					cfg.Prefix = "/cloudnet"
 				}
 			}
 
-			return p.Run(ctx)
+			return proxy.New(cfg).Run(ctx)
 		},
 	}
 	cmd.Flags().Uint32Var(&nodeID, "node-id", 1, "numeric node id")

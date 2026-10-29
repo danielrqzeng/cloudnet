@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -76,13 +77,16 @@ func (n *Node) Listen(ctx context.Context, scheme, addr string) (net.Listener, e
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	return &leaseListener{ln: dataLn, addr: pa, dir: dir}, nil
+	return &leaseListener{ln: dataLn, addr: pa, dir: dir, client: n.client, leaseID: resp.LeaseId}, nil
 }
 
 type leaseListener struct {
-	ln   net.Listener
-	addr net.Addr
-	dir  string
+	ln        net.Listener
+	addr      net.Addr
+	dir       string
+	client    pb.AgentClient
+	leaseID   string
+	closeOnce sync.Once
 }
 
 func (l *leaseListener) Accept() (net.Conn, error) {
@@ -99,8 +103,14 @@ func (l *leaseListener) Accept() (net.Conn, error) {
 }
 
 func (l *leaseListener) Close() error {
-	err := l.ln.Close()
-	_ = os.RemoveAll(l.dir)
+	var err error
+	l.closeOnce.Do(func() {
+		if l.client != nil && l.leaseID != "" {
+			_, _ = l.client.Release(context.Background(), &pb.ReleaseRequest{LeaseId: l.leaseID})
+		}
+		err = l.ln.Close()
+		_ = os.RemoveAll(l.dir)
+	})
 	return err
 }
 

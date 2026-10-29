@@ -2,7 +2,9 @@ package endpoint
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 	pb "github.com/yourorg/cloudnet/pkg/cloudnetpb/cloudnet/v1"
 )
@@ -24,6 +27,13 @@ type Config struct {
 	ProxyIngress  string
 	Socket        string
 	ControlSocket string
+	PortRanges    []model.PortRange
+}
+
+type lease struct {
+	id   string
+	ln   net.Listener
+	port uint16
 }
 
 // Endpoint is the local access agent. It delivers overlay streams to local
@@ -33,9 +43,13 @@ type Endpoint struct {
 
 	mu      sync.Mutex
 	ingress net.Listener
+	leases  map[string]*lease
+	active  map[uint16]string
 }
 
-func New(cfg Config) *Endpoint { return &Endpoint{cfg: cfg} }
+func New(cfg Config) *Endpoint {
+	return &Endpoint{cfg: cfg, leases: make(map[string]*lease), active: make(map[uint16]string)}
+}
 
 func (e *Endpoint) Addr() string {
 	e.mu.Lock()
@@ -82,12 +96,34 @@ func (s *agentServer) Listen(_ context.Context, req *pb.ListenRequest) (*pb.List
 	if req.Scheme != "tcp" {
 		return nil, status.Error(codes.InvalidArgument, "only tcp is supported in M1")
 	}
+	port, err := portFromAddr(req.Addr)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if port != 0 && !s.ep.portAllowed(port) {
+		return nil, status.Error(codes.InvalidArgument, "port is outside the allowed ranges")
+	}
 	ln, err := net.Listen("tcp", req.Addr)
 	if err != nil {
-		return nil, status.Error(codes.Unavailable, err.Error())
+		return nil, status.Error(codes.AlreadyExists, err.Error())
 	}
-	go s.ep.acceptLease(ln, req.DataSocket)
-	return &pb.ListenResponse{Addr: ln.Addr().String()}, nil
+	port = uint16(ln.Addr().(*net.TCPAddr).Port)
+	id, err := randomID()
+	if err != nil {
+		_ = ln.Close()
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	s.ep.mu.Lock()
+	s.ep.leases[id] = &lease{id: id, ln: ln, port: port}
+	s.ep.active[port] = id
+	s.ep.mu.Unlock()
+	go s.ep.acceptLease(ln, req.DataSocket, id)
+	return &pb.ListenResponse{Addr: ln.Addr().String(), LeaseId: id}, nil
+}
+
+func (s *agentServer) Release(_ context.Context, req *pb.ReleaseRequest) (*pb.ReleaseResponse, error) {
+	s.ep.release(req.LeaseId)
+	return &pb.ReleaseResponse{}, nil
 }
 
 func (s *agentServer) Dial(context.Context, *pb.DialRequest) (*pb.DialResponse, error) {
@@ -109,10 +145,11 @@ func (e *Endpoint) serveControl(ctx context.Context) {
 	_ = srv.Serve(ln)
 }
 
-func (e *Endpoint) acceptLease(ln net.Listener, dataSocket string) {
+func (e *Endpoint) acceptLease(ln net.Listener, dataSocket, leaseID string) {
 	for {
 		c, err := ln.Accept()
 		if err != nil {
+			e.release(leaseID)
 			return
 		}
 		go func() {
@@ -130,6 +167,61 @@ func (e *Endpoint) acceptLease(ln net.Listener, dataSocket string) {
 			bridge(c, data)
 		}()
 	}
+}
+
+func (e *Endpoint) release(id string) {
+	e.mu.Lock()
+	l, ok := e.leases[id]
+	if ok {
+		delete(e.leases, id)
+		delete(e.active, l.port)
+	}
+	e.mu.Unlock()
+	if ok {
+		_ = l.ln.Close()
+	}
+}
+
+func (e *Endpoint) ActivePorts() []uint16 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]uint16, 0, len(e.active))
+	for p := range e.active {
+		out = append(out, p)
+	}
+	return out
+}
+
+func (e *Endpoint) portAllowed(port uint16) bool {
+	if len(e.cfg.PortRanges) == 0 {
+		return true
+	}
+	for _, r := range e.cfg.PortRanges {
+		if port >= r.Start && port <= r.End {
+			return true
+		}
+	}
+	return false
+}
+
+func portFromAddr(addr string) (uint16, error) {
+	_, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	if _, err := fmt.Sscanf(p, "%d", &n); err != nil || n < 0 || n > 65535 {
+		return 0, fmt.Errorf("invalid port %q", p)
+	}
+	return uint16(n), nil
+}
+
+func randomID() (string, error) {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }
 
 func (e *Endpoint) acceptDelivery(_ context.Context, ln net.Listener) {

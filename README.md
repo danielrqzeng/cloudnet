@@ -61,6 +61,13 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ 全对路径探测：PING 走源路由，目标回 PONG（`TestAllPairsPathProbes`）
 - ✅ 进程内 collector + 全对最短路径矩阵；etcd 分发留 M2
 
+## M2 状态（进行中）
+
+- ✅ 矩阵分发：`stats/{id}` → collector → `topology/matrix` → 节点 watch（`MemoryKV` / `EtcdKV`）
+- ✅ collector etcd 选主（`EtcdCollector`）
+- ✅ 端口租约：`active_ports`、409 冲突、`Release`、端口范围校验
+- ⬜ 配置中心接入、Web UI、HA/CRL、etcd 真实集群联调
+
 ## 目录
 
 ```text

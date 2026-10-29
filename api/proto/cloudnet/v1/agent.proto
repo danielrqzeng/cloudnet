@@ -5,6 +5,7 @@ option go_package = "github.com/yourorg/cloudnet/pkg/cloudnetpb/cloudnet/v1";
 // Agent is the local endpoint <-> embed protocol over a Unix socket.
 service Agent {
   rpc Listen(ListenRequest) returns (ListenResponse);
+  rpc Release(ReleaseRequest) returns (ReleaseResponse);
   rpc Dial(DialRequest) returns (DialResponse);
 }
 
@@ -17,7 +18,14 @@ message ListenRequest {
 
 message ListenResponse {
   string addr = 1;         // public address
+  string lease_id = 2;
 }
+
+message ReleaseRequest {
+  string lease_id = 1;
+}
+
+message ReleaseResponse {}
 
 message DialRequest {
   string node_id = 1;

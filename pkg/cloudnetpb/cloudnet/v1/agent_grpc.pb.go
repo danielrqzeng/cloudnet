@@ -19,8 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Agent_Listen_FullMethodName = "/cloudnet.v1.Agent/Listen"
-	Agent_Dial_FullMethodName   = "/cloudnet.v1.Agent/Dial"
+	Agent_Listen_FullMethodName  = "/cloudnet.v1.Agent/Listen"
+	Agent_Release_FullMethodName = "/cloudnet.v1.Agent/Release"
+	Agent_Dial_FullMethodName    = "/cloudnet.v1.Agent/Dial"
 )
 
 // AgentClient is the client API for Agent service.
@@ -30,6 +31,7 @@ const (
 // Agent is the local endpoint <-> embed protocol over a Unix socket.
 type AgentClient interface {
 	Listen(ctx context.Context, in *ListenRequest, opts ...grpc.CallOption) (*ListenResponse, error)
+	Release(ctx context.Context, in *ReleaseRequest, opts ...grpc.CallOption) (*ReleaseResponse, error)
 	Dial(ctx context.Context, in *DialRequest, opts ...grpc.CallOption) (*DialResponse, error)
 }
 
@@ -45,6 +47,16 @@ func (c *agentClient) Listen(ctx context.Context, in *ListenRequest, opts ...grp
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListenResponse)
 	err := c.cc.Invoke(ctx, Agent_Listen_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentClient) Release(ctx context.Context, in *ReleaseRequest, opts ...grpc.CallOption) (*ReleaseResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReleaseResponse)
+	err := c.cc.Invoke(ctx, Agent_Release_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -68,6 +80,7 @@ func (c *agentClient) Dial(ctx context.Context, in *DialRequest, opts ...grpc.Ca
 // Agent is the local endpoint <-> embed protocol over a Unix socket.
 type AgentServer interface {
 	Listen(context.Context, *ListenRequest) (*ListenResponse, error)
+	Release(context.Context, *ReleaseRequest) (*ReleaseResponse, error)
 	Dial(context.Context, *DialRequest) (*DialResponse, error)
 	mustEmbedUnimplementedAgentServer()
 }
@@ -81,6 +94,9 @@ type UnimplementedAgentServer struct{}
 
 func (UnimplementedAgentServer) Listen(context.Context, *ListenRequest) (*ListenResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Listen not implemented")
+}
+func (UnimplementedAgentServer) Release(context.Context, *ReleaseRequest) (*ReleaseResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Release not implemented")
 }
 func (UnimplementedAgentServer) Dial(context.Context, *DialRequest) (*DialResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Dial not implemented")
@@ -124,6 +140,24 @@ func _Agent_Listen_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Agent_Release_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReleaseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServer).Release(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Agent_Release_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServer).Release(ctx, req.(*ReleaseRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Agent_Dial_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(DialRequest)
 	if err := dec(in); err != nil {
@@ -152,6 +186,10 @@ var Agent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Listen",
 			Handler:    _Agent_Listen_Handler,
+		},
+		{
+			MethodName: "Release",
+			Handler:    _Agent_Release_Handler,
 		},
 		{
 			MethodName: "Dial",
