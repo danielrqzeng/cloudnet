@@ -153,3 +153,18 @@ func decodeTLV(b []byte) ([]uint32, error) {
 	}
 	return hops, nil
 }
+
+// PortPayload encodes the target service port in an OPEN frame payload.
+func PortPayload(port uint16) []byte {
+	b := make([]byte, 2)
+	binary.BigEndian.PutUint16(b, port)
+	return b
+}
+
+// ParsePort decodes the target service port from an OPEN frame payload.
+func ParsePort(b []byte) (uint16, error) {
+	if len(b) < 2 {
+		return 0, ErrShortFrame
+	}
+	return binary.BigEndian.Uint16(b[:2]), nil
+}
