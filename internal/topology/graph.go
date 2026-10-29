@@ -18,10 +18,11 @@ type Metrics struct {
 	RTTms  float64
 	Loss   float64
 	Jitter float64
+	Cost   float64 // policy weight, preserved across probe updates
 }
 
 func (m Metrics) Weight() float64 {
-	return m.RTTms + m.Loss*1000 + m.Jitter*0.5
+	return m.RTTms + m.Loss*1000 + m.Jitter*0.5 + m.Cost
 }
 
 type Edge struct {

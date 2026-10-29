@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yourorg/cloudnet/internal/matrix"
+	"github.com/yourorg/cloudnet/internal/probe"
 	"github.com/yourorg/cloudnet/internal/topology"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
@@ -20,6 +22,8 @@ type Config struct {
 	PeerAddr       string            // M0 single peer
 	Peers          map[uint32]string // M1 multi-link: node id -> QUIC addr
 	Graph          *topology.Graph
+	Matrix         *matrix.Store
+	ProbeInterval  time.Duration
 	IngressAddr    string
 	EndpointSocket string
 	ServerTLS      *tls.Config
@@ -125,6 +129,9 @@ func (p *Proxy) connectPeerID(ctx context.Context, id uint32, addr string) {
 			p.mu.Lock()
 			p.links[id] = link
 			p.mu.Unlock()
+			if p.cfg.Matrix != nil {
+				go probe.New(link, p.cfg.NodeID, id, p.cfg.Matrix, p.cfg.ProbeInterval).Run(ctx)
+			}
 			return
 		}
 		select {
@@ -180,8 +187,12 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 		return
 	}
 
-	if p.cfg.Graph != nil {
-		path, _, err := p.cfg.Graph.ShortestPath(p.cfg.NodeID, open.DstNode)
+	graph := p.cfg.Graph
+	if graph == nil && p.cfg.Matrix != nil {
+		graph = p.cfg.Matrix.Graph()
+	}
+	if graph != nil {
+		path, _, err := graph.ShortestPath(p.cfg.NodeID, open.DstNode)
 		if err != nil || len(path) < 2 {
 			_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
 			return
@@ -230,7 +241,18 @@ func (p *Proxy) handleLink(ctx context.Context, link *tunnel.Link) {
 		}
 		go func() {
 			open, err := tunnel.ReadFrame(stream)
-			if err != nil || open.Type != tunnel.TypeOpen {
+			if err != nil {
+				_ = stream.Close()
+				return
+			}
+			if open.Type == tunnel.TypePing {
+				_ = tunnel.WriteFrame(stream, tunnel.Frame{
+					Type: tunnel.TypePong, Session: open.Session, Payload: open.Payload,
+				})
+				_ = stream.Close()
+				return
+			}
+			if open.Type != tunnel.TypeOpen {
 				_ = stream.Close()
 				return
 			}
