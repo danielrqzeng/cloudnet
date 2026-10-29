@@ -30,6 +30,8 @@ func newProxyCmd() *cobra.Command {
 		caFile         string
 		etcdEndpoints  string
 		nodeName       string
+		transport      string
+		passive        bool
 	)
 	cmd := &cobra.Command{
 		Use:   "proxy",
@@ -59,6 +61,7 @@ func newProxyCmd() *cobra.Command {
 				NodeID: nodeID, ListenAddr: listen, PeerAddr: peer,
 				IngressAddr: ingress, EndpointSocket: endpointSocket,
 				ServerTLS: serverTLS, ClientTLS: clientTLS,
+				Transport: transport, Passive: passive,
 			})
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
@@ -98,5 +101,7 @@ func newProxyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&caFile, "ca", "", "CA certificate PEM")
 	cmd.Flags().StringVar(&etcdEndpoints, "etcd", "", "comma-separated etcd endpoints (optional)")
 	cmd.Flags().StringVar(&nodeName, "node-name", "proxy-1", "node id written to etcd")
+	cmd.Flags().StringVar(&transport, "transport", "quic", "transport: quic or tcp")
+	cmd.Flags().BoolVar(&passive, "passive", false, "do not listen; only dial peers (QUIC)")
 	return cmd
 }

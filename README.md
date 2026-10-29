@@ -56,8 +56,9 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ 3 节点 e2e：A—R—B 被选中，数据经 R 转发
 - ✅ PING/PONG 探测 + 内存矩阵（`TestProbeMatrixRouting`）
 - ✅ 端口租约 + `embed.Listen`（`TestListenViaEndpoint`）
-- ⬜ passive / TCP 回退
-- ⬜ etcd 矩阵分发 / collector 选主
+- ✅ passive（Hello 映射，`TestPassiveNodeDialedOut`）
+- ✅ TCP 回退（`TestTCPTransportFallback`）
+- ◐ 进程内 collector + 全对最短路径矩阵；etcd 分发留 M2
 
 ## 目录
 

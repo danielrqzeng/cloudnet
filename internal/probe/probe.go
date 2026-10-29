@@ -12,14 +12,14 @@ import (
 // Probe measures RTT to one peer by opening a short-lived QUIC stream and
 // exchanging PING/PONG frames.
 type Probe struct {
-	link     *tunnel.Link
+	link     tunnel.Linker
 	self     uint32
 	peer     uint32
 	store    *matrix.Store
 	interval time.Duration
 }
 
-func New(link *tunnel.Link, self, peer uint32, store *matrix.Store, interval time.Duration) *Probe {
+func New(link tunnel.Linker, self, peer uint32, store *matrix.Store, interval time.Duration) *Probe {
 	if interval <= 0 {
 		interval = 10 * time.Second
 	}
@@ -43,7 +43,7 @@ func (p *Probe) once(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 
-	stream, err := p.link.OpenStream(ctx)
+	stream, err := p.link.Open(ctx)
 	if err != nil {
 		p.store.Observe(p.self, p.peer, 0, 1)
 		return

@@ -61,6 +61,11 @@ func (l *Link) OpenStream(ctx context.Context) (quic.Stream, error) {
 	return l.conn.OpenStreamSync(ctx)
 }
 
+// Open implements Linker.
+func (l *Link) Open(ctx context.Context) (Stream, error) {
+	return l.OpenStream(ctx)
+}
+
 func (l *Link) AcceptStream(ctx context.Context) (quic.Stream, error) {
 	return l.conn.AcceptStream(ctx)
 }
