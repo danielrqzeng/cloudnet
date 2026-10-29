@@ -23,6 +23,9 @@ type Config struct {
 	Peers             map[uint32]string // M1 multi-link: node id -> addr
 	Graph             *topology.Graph
 	Matrix            *matrix.Store
+	Local             *matrix.Store
+	KV                matrix.KV
+	Prefix            string
 	Paths             *matrix.PathStore
 	ProbeInterval     time.Duration
 	PathProbeInterval time.Duration
@@ -51,6 +54,9 @@ type Proxy struct {
 func New(cfg Config) *Proxy {
 	if cfg.Transport == "" {
 		cfg.Transport = "quic"
+	}
+	if cfg.Prefix == "" {
+		cfg.Prefix = "/cloudnet"
 	}
 	return &Proxy{cfg: cfg, links: make(map[uint32]tunnel.Linker)}
 }
@@ -120,6 +126,19 @@ func (p *Proxy) Run(ctx context.Context) error {
 	}
 	if p.cfg.PeerAddr != "" {
 		go p.connectPeer(ctx)
+	}
+
+	if p.cfg.KV != nil {
+		local := p.cfg.Local
+		if local == nil {
+			local = p.cfg.Matrix
+		}
+		if local != nil {
+			go matrix.NewReporter(p.cfg.KV, p.cfg.Prefix, p.cfg.NodeID, local, p.cfg.ProbeInterval).Run(ctx)
+		}
+		if p.cfg.Matrix != nil {
+			go matrix.NewWatcher(p.cfg.KV, p.cfg.Prefix, p.cfg.Matrix, nil).Run(ctx)
+		}
 	}
 
 	if p.cfg.Paths != nil && p.cfg.PathProbeInterval > 0 {
@@ -195,8 +214,12 @@ func (p *Proxy) connectPeerID(ctx context.Context, id uint32, addr string) {
 				p.sendHello(ctx, link.(*tunnel.Link))
 				go p.handleLink(ctx, link.(*tunnel.Link))
 			}
-			if p.cfg.Matrix != nil {
-				go probe.New(link, p.cfg.NodeID, id, p.cfg.Matrix, p.cfg.ProbeInterval).Run(ctx)
+			probeStore := p.cfg.Matrix
+			if p.cfg.Local != nil {
+				probeStore = p.cfg.Local
+			}
+			if probeStore != nil {
+				go probe.New(link, p.cfg.NodeID, id, probeStore, p.cfg.ProbeInterval).Run(ctx)
 			}
 			return
 		}
