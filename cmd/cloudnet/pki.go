@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 func newPKICmd() *cobra.Command {
 	var dir, nodes string
+	var sans, ips []string
 	cmd := &cobra.Command{
 		Use:   "pki",
 		Short: "Generate a demo CA and node certificates",
@@ -27,6 +30,14 @@ func newPKICmd() *cobra.Command {
 			if err := os.WriteFile(filepath.Join(dir, "ca.pem"), ca.CertPEM, 0o644); err != nil {
 				return err
 			}
+			var parsedIPs []net.IP
+			for _, raw := range ips {
+				ip := net.ParseIP(strings.TrimSpace(raw))
+				if ip == nil {
+					return fmt.Errorf("invalid IP %q", raw)
+				}
+				parsedIPs = append(parsedIPs, ip)
+			}
 			for _, id := range strings.Split(nodes, ",") {
 				id = strings.TrimSpace(id)
 				if id == "" {
@@ -36,7 +47,7 @@ func newPKICmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				certPEM, err := ca.Issue(csr, id, 30*24*time.Hour)
+				certPEM, err := ca.IssueWithSANs(csr, id, 30*24*time.Hour, sans, parsedIPs)
 				if err != nil {
 					return err
 				}
@@ -56,5 +67,7 @@ func newPKICmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&dir, "dir", "./deploy/demo/certs", "output directory")
 	cmd.Flags().StringVar(&nodes, "nodes", "proxy-1,proxy-2", "comma-separated node ids")
+	cmd.Flags().StringSliceVar(&sans, "san", nil, "DNS SANs for the issued certificates")
+	cmd.Flags().StringSliceVar(&ips, "ip", nil, "IP SANs for the issued certificates")
 	return cmd
 }

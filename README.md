@@ -95,6 +95,12 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ mgr `/readyz`；CA 首次启动并发安全
 - ⬜ 后续：etcd 按节点 RBAC、mgr 编排、HTTP 重试/限流
 
+## 部署模式
+
+当前按 **单 mgr** 部署：[单 mgr Runbook](docs/deploy-single-mgr.md)。
+
+多副本 mgr 的能力（共享 CA、etcd token、`/readyz`）保留，但不作为当前目标。
+
 ## M4 状态（已完成）
 
 - ✅ etcd RBAC：`cloudnet etcd-bootstrap` 创建 root 并开启 auth
