@@ -7,25 +7,27 @@ import (
 	"net"
 	"sync"
 	"time"
-
-	pb "github.com/yourorg/cloudnet/pkg/cloudnetpb/cloudnet/v1"
 )
 
 // ListenPacket asks the local endpoint to bind a public UDP port and delivers
 // datagrams, including the original client address, to the app.
 func (n *Node) ListenPacket(ctx context.Context, port uint16) (net.PacketConn, error) {
-	if n.client == nil {
+	if n.httpClient == nil {
 		return nil, fmt.Errorf("control socket is not configured")
 	}
 	data, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
 	if err != nil {
 		return nil, err
 	}
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	resp, err := n.client.Listen(ctx, &pb.ListenRequest{
-		Scheme: "udp", Addr: addr, DataSocket: data.LocalAddr().String(),
-	})
-	if err != nil {
+	var resp struct {
+		Addr    string `json:"addr"`
+		LeaseID string `json:"lease_id"`
+	}
+	if err := n.post(ctx, "/v1/listen", map[string]string{
+		"scheme":    "udp",
+		"addr":      fmt.Sprintf("127.0.0.1:%d", port),
+		"data_addr": data.LocalAddr().String(),
+	}, &resp); err != nil {
 		_ = data.Close()
 		return nil, err
 	}
@@ -34,18 +36,18 @@ func (n *Node) ListenPacket(ctx context.Context, port uint16) (net.PacketConn, e
 		_ = data.Close()
 		return nil, err
 	}
-	return &leasePacketConn{
-		data: data, client: n.client, leaseID: resp.LeaseId, addr: pa,
-	}, nil
+	release := func() error {
+		return n.post(context.Background(), "/v1/release", map[string]string{"lease_id": resp.LeaseID}, nil)
+	}
+	return &leasePacketConn{data: data, addr: pa, release: release}, nil
 }
 
 type leasePacketConn struct {
 	data      *net.UDPConn
-	client    pb.AgentClient
-	leaseID   string
 	addr      *net.UDPAddr
 	mu        sync.Mutex
 	relay     *net.UDPAddr
+	release   func() error
 	closeOnce sync.Once
 }
 
@@ -89,8 +91,8 @@ func (p *leasePacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 func (p *leasePacketConn) Close() error {
 	var err error
 	p.closeOnce.Do(func() {
-		if p.client != nil && p.leaseID != "" {
-			_, _ = p.client.Release(context.Background(), &pb.ReleaseRequest{LeaseId: p.leaseID})
+		if p.release != nil {
+			_ = p.release()
 		}
 		err = p.data.Close()
 	})

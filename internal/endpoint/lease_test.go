@@ -1,19 +1,18 @@
 package endpoint
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/status"
-
 	"github.com/yourorg/cloudnet/internal/model"
-	pb "github.com/yourorg/cloudnet/pkg/cloudnetpb/cloudnet/v1"
 )
 
 func startControl(t *testing.T, cfg Config) string {
@@ -37,57 +36,98 @@ func startControl(t *testing.T, cfg Config) string {
 	}
 }
 
+func controlHTTP(t *testing.T, socket string) *http.Client {
+	t.Helper()
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socket)
+		},
+	}
+	return &http.Client{Transport: tr, Timeout: 3 * time.Second}
+}
+
+func controlPost(t *testing.T, client *http.Client, path string, body any) (int, map[string]any) {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	resp, err := client.Post("http://endpoint"+path, "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	var out map[string]any
+	_ = json.Unmarshal(data, &out)
+	return resp.StatusCode, out
+}
+
 func TestLeaseConflictAndRelease(t *testing.T) {
 	ctl := startControl(t, Config{})
-	conn, err := grpc.NewClient("unix://"+ctl, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	client := pb.NewAgentClient(conn)
-	ctx := context.Background()
+	client := controlHTTP(t, ctl)
 
-	first, err := client.Listen(ctx, &pb.ListenRequest{
-		Scheme: "tcp", Addr: "127.0.0.1:0", DataSocket: filepath.Join(t.TempDir(), "d.sock"),
+	status, first := controlPost(t, client, "/v1/listen", map[string]string{
+		"scheme": "tcp", "addr": "127.0.0.1:0",
+		"data_socket": filepath.Join(t.TempDir(), "d.sock"),
 	})
-	if err != nil {
-		t.Fatal(err)
+	if status != http.StatusOK {
+		t.Fatalf("listen status %d: %v", status, first)
 	}
-	if first.LeaseId == "" || first.Addr == "" {
+	addr, _ := first["addr"].(string)
+	leaseID, _ := first["lease_id"].(string)
+	if addr == "" || leaseID == "" {
 		t.Fatalf("bad response %+v", first)
 	}
 
-	if _, err := client.Listen(ctx, &pb.ListenRequest{
-		Scheme: "tcp", Addr: first.Addr, DataSocket: filepath.Join(t.TempDir(), "d2.sock"),
-	}); status.Code(err) != codes.AlreadyExists {
-		t.Fatalf("second listen: %v", err)
+	status, _ = controlPost(t, client, "/v1/listen", map[string]string{
+		"scheme": "tcp", "addr": addr,
+		"data_socket": filepath.Join(t.TempDir(), "d2.sock"),
+	})
+	if status != http.StatusConflict {
+		t.Fatalf("second listen status %d", status)
 	}
 
-	if _, err := client.Release(ctx, &pb.ReleaseRequest{LeaseId: first.LeaseId}); err != nil {
-		t.Fatal(err)
+	status, _ = controlPost(t, client, "/v1/release", map[string]string{"lease_id": leaseID})
+	if status != http.StatusOK {
+		t.Fatalf("release status %d", status)
 	}
-	second, err := client.Listen(ctx, &pb.ListenRequest{
-		Scheme: "tcp", Addr: first.Addr, DataSocket: filepath.Join(t.TempDir(), "d3.sock"),
+	status, second := controlPost(t, client, "/v1/listen", map[string]string{
+		"scheme": "tcp", "addr": addr,
+		"data_socket": filepath.Join(t.TempDir(), "d3.sock"),
 	})
-	if err != nil {
-		t.Fatalf("re-listen after release: %v", err)
+	if status != http.StatusOK {
+		t.Fatalf("re-listen status %d: %v", status, second)
 	}
-	_, _ = client.Release(ctx, &pb.ReleaseRequest{LeaseId: second.LeaseId})
+	_, _ = controlPost(t, client, "/v1/release", map[string]string{"lease_id": second["lease_id"].(string)})
 }
 
 func TestLeasePortRange(t *testing.T) {
 	ctl := startControl(t, Config{PortRanges: []model.PortRange{{Start: 20000, End: 20010}}})
-	conn, err := grpc.NewClient("unix://"+ctl, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	client := controlHTTP(t, ctl)
+	status, body := controlPost(t, client, "/v1/listen", map[string]string{
+		"scheme": "tcp", "addr": "127.0.0.1:20050", "data_socket": "/tmp/unused.sock",
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("status %d body %v", status, body)
+	}
+}
+
+func TestUDPLeaseControl(t *testing.T) {
+	ctl := startControl(t, Config{})
+	client := controlHTTP(t, ctl)
+	data, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	client := pb.NewAgentClient(conn)
+	defer data.Close()
 
-	_, err = client.Listen(context.Background(), &pb.ListenRequest{
-		Scheme: "tcp", Addr: "127.0.0.1:20050", DataSocket: "/tmp/unused.sock",
+	status, body := controlPost(t, client, "/v1/listen", map[string]string{
+		"scheme": "udp", "addr": "127.0.0.1:0", "data_addr": data.LocalAddr().String(),
 	})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("got %v, want InvalidArgument", err)
+	if status != http.StatusOK {
+		t.Fatalf("status %d body %v", status, body)
 	}
+	if body["addr"] == "" || body["lease_id"] == "" {
+		t.Fatalf("bad response %+v", body)
+	}
+	_, _ = controlPost(t, client, "/v1/release", map[string]string{"lease_id": body["lease_id"].(string)})
 }

@@ -1,34 +1,34 @@
 package embed
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"sync"
 	"time"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-
 	"github.com/yourorg/cloudnet/internal/tunnel"
-	pb "github.com/yourorg/cloudnet/pkg/cloudnetpb/cloudnet/v1"
 )
 
-// Config points the SDK at a local proxy ingress.
+// Config points the SDK at a local proxy ingress and endpoint control socket.
 type Config struct {
 	NodeID        uint32
 	ProxyIngress  string
 	ControlSocket string
 }
 
-// Node is a minimal M0 embed client. It can open overlay streams to a node
-// and a port; Listen is deferred to M1 (port leases).
+// Node is the embed SDK client. The data plane is raw sockets; the control
+// plane is HTTP/JSON over a Unix socket so SDKs in any language can talk to
+// the same agent.
 type Node struct {
-	cfg    Config
-	conn   *grpc.ClientConn
-	client pb.AgentClient
+	cfg        Config
+	httpClient *http.Client
+	baseURL    string
 }
 
 func New(cfg Config) (*Node, error) {
@@ -37,22 +37,50 @@ func New(cfg Config) (*Node, error) {
 	}
 	n := &Node{cfg: cfg}
 	if cfg.ControlSocket != "" {
-		conn, err := grpc.NewClient("unix://"+cfg.ControlSocket, grpc.WithTransportCredentials(insecure.NewCredentials()))
-		if err != nil {
-			return nil, err
+		socket := cfg.ControlSocket
+		tr := &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", socket)
+			},
 		}
-		n.conn = conn
-		n.client = pb.NewAgentClient(conn)
+		n.httpClient = &http.Client{Transport: tr, Timeout: 30 * time.Second}
+		n.baseURL = "http://cloudnet-endpoint"
 	}
 	return n, nil
 }
 
-// Listen asks the local endpoint to bind an external TCP port and deliver
-// accepted connections back over a Unix socket.
-func (n *Node) Listen(ctx context.Context, scheme, addr string) (net.Listener, error) {
-	if n.client == nil {
-		return nil, fmt.Errorf("control socket is not configured")
+func (n *Node) post(ctx context.Context, path string, in, out any) error {
+	if n.httpClient == nil {
+		return fmt.Errorf("control socket is not configured")
 	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.baseURL+path, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := n.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("endpoint control: %s: %s", resp.Status, msg)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// Listen asks the local endpoint to bind an external TCP port and deliver
+// accepted connections over a Unix socket.
+func (n *Node) Listen(ctx context.Context, scheme, addr string) (net.Listener, error) {
 	dir, err := os.MkdirTemp("", "cloudnet-embed-*")
 	if err != nil {
 		return nil, err
@@ -63,10 +91,13 @@ func (n *Node) Listen(ctx context.Context, scheme, addr string) (net.Listener, e
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	resp, err := n.client.Listen(ctx, &pb.ListenRequest{
-		Scheme: scheme, Addr: addr, DataSocket: dataSocket,
-	})
-	if err != nil {
+	var resp struct {
+		Addr    string `json:"addr"`
+		LeaseID string `json:"lease_id"`
+	}
+	if err := n.post(ctx, "/v1/listen", map[string]string{
+		"scheme": scheme, "addr": addr, "data_socket": dataSocket,
+	}, &resp); err != nil {
 		_ = dataLn.Close()
 		_ = os.RemoveAll(dir)
 		return nil, err
@@ -77,15 +108,17 @@ func (n *Node) Listen(ctx context.Context, scheme, addr string) (net.Listener, e
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	return &leaseListener{ln: dataLn, addr: pa, dir: dir, client: n.client, leaseID: resp.LeaseId}, nil
+	release := func() error {
+		return n.post(context.Background(), "/v1/release", map[string]string{"lease_id": resp.LeaseID}, nil)
+	}
+	return &leaseListener{ln: dataLn, addr: pa, dir: dir, release: release}, nil
 }
 
 type leaseListener struct {
 	ln        net.Listener
 	addr      net.Addr
 	dir       string
-	client    pb.AgentClient
-	leaseID   string
+	release   func() error
 	closeOnce sync.Once
 }
 
@@ -105,8 +138,8 @@ func (l *leaseListener) Accept() (net.Conn, error) {
 func (l *leaseListener) Close() error {
 	var err error
 	l.closeOnce.Do(func() {
-		if l.client != nil && l.leaseID != "" {
-			_, _ = l.client.Release(context.Background(), &pb.ReleaseRequest{LeaseId: l.leaseID})
+		if l.release != nil {
+			_ = l.release()
 		}
 		err = l.ln.Close()
 		_ = os.RemoveAll(l.dir)
@@ -139,8 +172,8 @@ func (n *Node) Dial(ctx context.Context, nodeID uint32, port uint16) (net.Conn, 
 }
 
 func (n *Node) Close() error {
-	if n.conn != nil {
-		return n.conn.Close()
+	if n.httpClient != nil {
+		n.httpClient.CloseIdleConnections()
 	}
 	return nil
 }

@@ -5,19 +5,17 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"os"
 	"sync"
 	"time"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
 	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/tunnel"
-	pb "github.com/yourorg/cloudnet/pkg/cloudnetpb/cloudnet/v1"
 )
 
 type Config struct {
@@ -121,86 +119,20 @@ func (e *Endpoint) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
-type agentServer struct {
-	pb.UnimplementedAgentServer
-	ep *Endpoint
+type listenRequest struct {
+	Scheme     string `json:"scheme"`
+	Addr       string `json:"addr"`
+	DataSocket string `json:"data_socket"`
+	DataAddr   string `json:"data_addr"`
 }
 
-func (s *agentServer) Listen(_ context.Context, req *pb.ListenRequest) (*pb.ListenResponse, error) {
-	if req.Scheme == "udp" {
-		return s.listenUDP(req)
-	}
-	if req.Scheme != "tcp" {
-		return nil, status.Error(codes.InvalidArgument, "scheme must be tcp or udp")
-	}
-	port, err := portFromAddr(req.Addr)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-	if port != 0 && !s.ep.portAllowed(port) {
-		return nil, status.Error(codes.InvalidArgument, "port is outside the allowed ranges")
-	}
-	ln, err := net.Listen("tcp", req.Addr)
-	if err != nil {
-		return nil, status.Error(codes.AlreadyExists, err.Error())
-	}
-	port = uint16(ln.Addr().(*net.TCPAddr).Port)
-	id, err := randomID()
-	if err != nil {
-		_ = ln.Close()
-		return nil, status.Error(codes.Internal, err.Error())
-	}
-	s.ep.mu.Lock()
-	s.ep.leases[id] = &lease{id: id, ln: ln, port: port}
-	s.ep.active[port] = id
-	s.ep.mu.Unlock()
-	go s.ep.acceptLease(ln, req.DataSocket, id)
-	return &pb.ListenResponse{Addr: ln.Addr().String(), LeaseId: id}, nil
+type listenResponse struct {
+	Addr    string `json:"addr"`
+	LeaseID string `json:"lease_id"`
 }
 
-func (s *agentServer) listenUDP(req *pb.ListenRequest) (*pb.ListenResponse, error) {
-	port, err := portFromAddr(req.Addr)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-	if port != 0 && !s.ep.portAllowed(port) {
-		return nil, status.Error(codes.InvalidArgument, "port is outside the allowed ranges")
-	}
-	dataAddr, err := net.ResolveUDPAddr("udp", req.DataSocket)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "invalid data socket")
-	}
-	pc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: int(port)})
-	if err != nil {
-		return nil, status.Error(codes.AlreadyExists, err.Error())
-	}
-	relay, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
-	if err != nil {
-		_ = pc.Close()
-		return nil, status.Error(codes.Unavailable, err.Error())
-	}
-	id, err := randomID()
-	if err != nil {
-		_ = pc.Close()
-		_ = relay.Close()
-		return nil, status.Error(codes.Internal, err.Error())
-	}
-	port = uint16(pc.LocalAddr().(*net.UDPAddr).Port)
-	s.ep.mu.Lock()
-	s.ep.leases[id] = &lease{id: id, udp: pc, relay: relay, dataAddr: dataAddr, port: port}
-	s.ep.active[port] = id
-	s.ep.mu.Unlock()
-	go s.ep.acceptUDPLease(pc, relay, dataAddr, id)
-	return &pb.ListenResponse{Addr: pc.LocalAddr().String(), LeaseId: id}, nil
-}
-
-func (s *agentServer) Release(_ context.Context, req *pb.ReleaseRequest) (*pb.ReleaseResponse, error) {
-	s.ep.release(req.LeaseId)
-	return &pb.ReleaseResponse{}, nil
-}
-
-func (s *agentServer) Dial(context.Context, *pb.DialRequest) (*pb.DialResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "use the proxy ingress for Dial in M1")
+type releaseRequest struct {
+	LeaseID string `json:"lease_id"`
 }
 
 func (e *Endpoint) serveControl(ctx context.Context) {
@@ -208,14 +140,131 @@ func (e *Endpoint) serveControl(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	srv := grpc.NewServer()
-	pb.RegisterAgentServer(srv, &agentServer{ep: e})
+	_ = os.Chmod(e.cfg.ControlSocket, 0o600)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/listen", e.handleListen)
+	mux.HandleFunc("POST /v1/release", e.handleRelease)
+	mux.HandleFunc("POST /v1/dial", e.handleDial)
+	srv := &http.Server{Handler: mux}
 	go func() {
 		<-ctx.Done()
-		srv.Stop()
+		_ = srv.Shutdown(context.Background())
 		_ = ln.Close()
 	}()
 	_ = srv.Serve(ln)
+}
+
+func writeControlJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (e *Endpoint) handleListen(w http.ResponseWriter, r *http.Request) {
+	var req listenRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeControlJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	var (
+		addr   string
+		id     string
+		status int
+		err    error
+	)
+	switch req.Scheme {
+	case "tcp":
+		addr, id, status, err = e.listenTCP(req)
+	case "udp":
+		addr, id, status, err = e.listenUDP(req)
+	default:
+		status = http.StatusBadRequest
+		err = fmt.Errorf("scheme must be tcp or udp")
+	}
+	if err != nil {
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		writeControlJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	writeControlJSON(w, http.StatusOK, listenResponse{Addr: addr, LeaseID: id})
+}
+
+func (e *Endpoint) listenTCP(req listenRequest) (string, string, int, error) {
+	port, err := portFromAddr(req.Addr)
+	if err != nil {
+		return "", "", http.StatusBadRequest, err
+	}
+	if port != 0 && !e.portAllowed(port) {
+		return "", "", http.StatusBadRequest, fmt.Errorf("port is outside the allowed ranges")
+	}
+	ln, err := net.Listen("tcp", req.Addr)
+	if err != nil {
+		return "", "", http.StatusConflict, err
+	}
+	port = uint16(ln.Addr().(*net.TCPAddr).Port)
+	id, err := randomID()
+	if err != nil {
+		_ = ln.Close()
+		return "", "", http.StatusInternalServerError, err
+	}
+	e.mu.Lock()
+	e.leases[id] = &lease{id: id, ln: ln, port: port}
+	e.active[port] = id
+	e.mu.Unlock()
+	go e.acceptLease(ln, req.DataSocket, id)
+	return ln.Addr().String(), id, 0, nil
+}
+
+func (e *Endpoint) listenUDP(req listenRequest) (string, string, int, error) {
+	port, err := portFromAddr(req.Addr)
+	if err != nil {
+		return "", "", http.StatusBadRequest, err
+	}
+	if port != 0 && !e.portAllowed(port) {
+		return "", "", http.StatusBadRequest, fmt.Errorf("port is outside the allowed ranges")
+	}
+	dataAddr, err := net.ResolveUDPAddr("udp", req.DataAddr)
+	if err != nil {
+		return "", "", http.StatusBadRequest, fmt.Errorf("invalid data_addr")
+	}
+	pc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: int(port)})
+	if err != nil {
+		return "", "", http.StatusConflict, err
+	}
+	relay, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
+	if err != nil {
+		_ = pc.Close()
+		return "", "", http.StatusInternalServerError, err
+	}
+	id, err := randomID()
+	if err != nil {
+		_ = pc.Close()
+		_ = relay.Close()
+		return "", "", http.StatusInternalServerError, err
+	}
+	port = uint16(pc.LocalAddr().(*net.UDPAddr).Port)
+	e.mu.Lock()
+	e.leases[id] = &lease{id: id, udp: pc, relay: relay, dataAddr: dataAddr, port: port}
+	e.active[port] = id
+	e.mu.Unlock()
+	go e.acceptUDPLease(pc, relay, dataAddr, id)
+	return pc.LocalAddr().String(), id, 0, nil
+}
+
+func (e *Endpoint) handleRelease(w http.ResponseWriter, r *http.Request) {
+	var req releaseRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeControlJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	e.release(req.LeaseID)
+	writeControlJSON(w, http.StatusOK, map[string]string{})
+}
+
+func (e *Endpoint) handleDial(w http.ResponseWriter, _ *http.Request) {
+	writeControlJSON(w, http.StatusNotImplemented, map[string]string{"error": "use the proxy ingress for Dial"})
 }
 
 func (e *Endpoint) acceptLease(ln net.Listener, dataSocket, leaseID string) {
