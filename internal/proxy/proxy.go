@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"github.com/yourorg/cloudnet/internal/config"
 	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/probe"
+	"github.com/yourorg/cloudnet/internal/session"
 	"github.com/yourorg/cloudnet/internal/topology"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
@@ -371,7 +373,39 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 		_ = stream.Close()
 		return
 	}
-	bridge(conn, stream)
+	start := time.Now()
+	outBytes, inBytes, reason := bridgeStats(conn, stream)
+	p.recordSession(open, start, inBytes, outBytes, reason)
+}
+
+func (p *Proxy) recordSession(open tunnel.Frame, start time.Time, in, out uint64, reason string) {
+	if p.cfg.KV == nil {
+		return
+	}
+	port, _ := tunnel.ParsePort(open.Payload)
+	scheme := "tcp"
+	if open.Flags&tunnel.FlagUDP != 0 {
+		scheme = "udp"
+	}
+	st := session.Stats{
+		Session: open.Session, NodeID: p.cfg.NodeID,
+		SrcNode: p.cfg.NodeID, DstNode: open.DstNode, Port: port,
+		Scheme: scheme, Start: start, End: time.Now(),
+		DurationMS: time.Since(start).Milliseconds(),
+		BytesIn:    in, BytesOut: out, CloseReason: reason,
+	}
+	if p.cfg.Paths != nil {
+		if m, ok := p.cfg.Paths.Get(p.cfg.NodeID, open.DstNode); ok {
+			st.RTTms, st.Loss = m.RTTms, m.Loss
+		}
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = p.cfg.KV.Put(ctx, st.Key(p.cfg.Prefix), string(b))
 }
 
 func (p *Proxy) currentGraph() *topology.Graph {
@@ -567,12 +601,36 @@ func (p *Proxy) serveLocal(_ context.Context, conn io.ReadWriteCloser, open tunn
 }
 
 func bridge(a, b io.ReadWriteCloser) {
+	_, _, _ = bridgeStats(a, b)
+}
+
+func bridgeStats(a, b io.ReadWriteCloser) (uint64, uint64, string) {
+	ab := &countingWriter{w: a}
+	ba := &countingWriter{w: b}
 	go func() {
-		_, _ = io.Copy(a, b)
+		_, _ = io.Copy(ab, b)
 		_ = a.Close()
 		_ = b.Close()
 	}()
-	_, _ = io.Copy(b, a)
+	_, err := io.Copy(ba, a)
 	_ = a.Close()
 	_ = b.Close()
+	reason := "eof"
+	if err != nil {
+		reason = "error"
+	}
+	return ab.Load(), ba.Load(), reason
 }
+
+type countingWriter struct {
+	w io.Writer
+	n atomic.Uint64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n.Add(uint64(n))
+	return n, err
+}
+
+func (c *countingWriter) Load() uint64 { return c.n.Load() }

@@ -95,6 +95,10 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ mgr `/readyz`；CA 首次启动并发安全
 - ⬜ 后续：etcd 按节点 RBAC、mgr 编排、HTTP 重试/限流
 
+## 会话级质量
+
+入口 proxy 在通道关闭时写入 `SessionStats`，mgr API/UI/`ctl sessions` 可查，见 [会话统计](docs/session-metrics.md)。
+
 ## Embed 控制面
 
 embed ↔ 本地 endpoint 使用 HTTP/JSON over Unix socket，见 [控制面 API](docs/control-api.md)。数据面仍是裸 TCP/UDP socket。

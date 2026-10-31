@@ -104,6 +104,7 @@ func newMgrCmd() *cobra.Command {
 					return err
 				})
 				srv.SetConfig(config.New(matrix.NewEtcdKV(etcdCli), "/cloudnet"))
+				srv.SetSessions(matrix.NewEtcdKV(etcdCli), "/cloudnet")
 				if etcdUser != "" {
 					srv.SetNodeProvisioner(etcdProvisioner{cli: etcdCli, prefix: "/cloudnet"})
 				}

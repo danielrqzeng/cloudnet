@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/yourorg/cloudnet/internal/config"
+	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/pki"
 	"github.com/yourorg/cloudnet/internal/registry"
 )
@@ -14,16 +15,18 @@ import (
 // registry plus certificate issuance. It is not in the registration or data
 // path.
 type Server struct {
-	store       registry.Store
-	adminToken  string
-	ca          *pki.CA
-	tokens      pki.JoinTokens
-	etcd        []string
-	config      *config.Store
-	revocations pki.Revocations
-	ready       func(context.Context) error
-	provisioner NodeProvisioner
-	started     time.Time
+	store         registry.Store
+	adminToken    string
+	ca            *pki.CA
+	tokens        pki.JoinTokens
+	etcd          []string
+	config        *config.Store
+	revocations   pki.Revocations
+	ready         func(context.Context) error
+	provisioner   NodeProvisioner
+	sessions      matrix.KV
+	sessionPrefix string
+	started       time.Time
 }
 
 func NewServer(store registry.Store, adminToken string, ca *pki.CA, tokens pki.JoinTokens, etcdEndpoints []string) *Server {
@@ -49,6 +52,10 @@ type NodeProvisioner interface {
 
 func (s *Server) SetNodeProvisioner(p NodeProvisioner) { s.provisioner = p }
 
+func (s *Server) SetSessions(kv matrix.KV, prefix string) {
+	s.sessions, s.sessionPrefix = kv, prefix
+}
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
@@ -60,6 +67,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/join-tokens", s.admin(s.issueToken))
 	mux.HandleFunc("POST /api/v1/join", s.join)
 	mux.HandleFunc("GET /api/v1/topology", s.topology)
+	mux.HandleFunc("GET /api/v1/sessions", s.listSessions)
 	mux.HandleFunc("GET /api/v1/config/{key}", s.getConfig)
 	mux.HandleFunc("PUT /api/v1/config/{key}", s.admin(s.putConfig))
 	mux.HandleFunc("POST /api/v1/revoke", s.admin(s.revoke))

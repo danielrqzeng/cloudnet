@@ -6,8 +6,12 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yourorg/cloudnet/internal/session"
 
 	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/pki"
@@ -304,6 +308,56 @@ func (s *Server) crl(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/pkix-crl")
 	_, _ = w.Write(pemBytes)
+}
+
+func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
+	type response struct {
+		Sessions []session.Stats `json:"sessions"`
+	}
+	if s.sessions == nil {
+		writeJSON(w, http.StatusOK, response{})
+		return
+	}
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 1000 {
+			limit = n
+		}
+	}
+	since := time.Now().Add(-24 * time.Hour)
+	if raw := r.URL.Query().Get("since"); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil {
+			since = time.Now().Add(-d)
+		} else if t, err := time.Parse(time.RFC3339, raw); err == nil {
+			since = t
+		}
+	}
+	nodeFilter := r.URL.Query().Get("node")
+
+	all, err := s.sessions.List(r.Context(), s.sessionPrefix+"/sessions/")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]session.Stats, 0, len(all))
+	for _, raw := range all {
+		var st session.Stats
+		if json.Unmarshal([]byte(raw), &st) != nil {
+			continue
+		}
+		if st.Start.Before(since) {
+			continue
+		}
+		if nodeFilter != "" && strconv.FormatUint(uint64(st.NodeID), 10) != nodeFilter {
+			continue
+		}
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Start.After(out[j].Start) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	writeJSON(w, http.StatusOK, response{Sessions: out})
 }
 
 func (s *Server) topology(w http.ResponseWriter, _ *http.Request) {

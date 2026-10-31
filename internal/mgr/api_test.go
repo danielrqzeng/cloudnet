@@ -18,6 +18,7 @@ import (
 	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/pki"
 	"github.com/yourorg/cloudnet/internal/registry"
+	"github.com/yourorg/cloudnet/internal/session"
 )
 
 func testServer(t *testing.T) (*Server, *httptest.Server) {
@@ -240,5 +241,35 @@ func TestReadyz(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("status %d", resp.StatusCode)
+	}
+}
+
+func TestSessionsAPI(t *testing.T) {
+	s, ts := testServer(t)
+	defer ts.Close()
+	kv := matrix.NewMemoryKV()
+	s.SetSessions(kv, "/cloudnet")
+	st := session.Stats{
+		Session: 7, NodeID: 1, SrcNode: 1, DstNode: 2, Port: 9000,
+		Scheme: "tcp", Start: time.Now().Add(-time.Minute), End: time.Now(),
+		DurationMS: 1000, BytesIn: 10, BytesOut: 20, CloseReason: "eof",
+	}
+	b, _ := json.Marshal(st)
+	if err := kv.Put(context.Background(), st.Key("/cloudnet"), string(b)); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(ts.URL + "/api/v1/sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Sessions []session.Stats `json:"sessions"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Sessions) != 1 || out.Sessions[0].Session != 7 {
+		t.Fatalf("got %+v", out.Sessions)
 	}
 }

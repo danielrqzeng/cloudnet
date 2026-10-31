@@ -77,6 +77,16 @@ func newCtlCmd() *cobra.Command {
 		Short: "Show the topology matrix",
 		RunE:  func(cmd *cobra.Command, args []string) error { return get("/api/v1/topology") },
 	})
+	var sessionLimit int
+	sessions := &cobra.Command{
+		Use:   "sessions",
+		Short: "Show recent data-channel summaries",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return get(fmt.Sprintf("/api/v1/sessions?limit=%d", sessionLimit))
+		},
+	}
+	sessions.Flags().IntVar(&sessionLimit, "limit", 20, "max sessions")
+	cmd.AddCommand(sessions)
 
 	configCmd := &cobra.Command{Use: "config", Short: "Get or set configuration"}
 	configCmd.AddCommand(&cobra.Command{
