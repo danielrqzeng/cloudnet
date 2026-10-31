@@ -41,7 +41,7 @@ input[type=password]{width:16rem}
 <h2>节点</h2>
 <table id="nodes"><thead><tr><th>ID</th><th>Index</th><th>Labels</th><th>Inner</th></tr></thead><tbody></tbody></table>
 <h2>会话</h2>
-<table id="sessions"><thead><tr><th>时间</th><th>源→目标</th><th>协议</th><th>耗时</th><th>字节 in/out</th><th>RTT</th><th>关闭</th></tr></thead><tbody></tbody></table>
+<table id="sessions"><thead><tr><th>时间</th><th>源→目标</th><th>协议</th><th>链路</th><th>耗时</th><th>字节 in/out</th><th>RTT</th><th>关闭</th></tr></thead><tbody></tbody></table>
 <h2>矩阵</h2>
 <pre id="topology">loading…</pre>
 <h2>配置</h2>
@@ -82,7 +82,7 @@ async function refresh(){
     const stb=document.querySelector('#sessions tbody'); stb.innerHTML='';
     for(const x of ss.sessions||[]){
       const tr=document.createElement('tr');
-      tr.innerHTML='<td>'+new Date(x.start).toLocaleString()+'</td><td>'+x.src_node+'→'+x.dst_node+':'+x.port+'</td><td>'+x.scheme+'</td><td>'+x.duration_ms+'ms</td><td>'+x.bytes_in+' / '+x.bytes_out+'</td><td>'+(x.rtt_ms?x.rtt_ms.toFixed(1)+'ms':'-')+'</td><td>'+x.close_reason+'</td>';
+      tr.innerHTML='<td>'+new Date(x.start).toLocaleString()+'</td><td>'+x.src_node+'→'+x.dst_node+':'+x.port+'</td><td>'+x.scheme+'</td><td>'+(x.scope||'-')+'</td><td>'+x.duration_ms+'ms</td><td>'+x.bytes_in+' / '+x.bytes_out+'</td><td>'+(x.rtt_ms?x.rtt_ms.toFixed(1)+'ms':'-')+'</td><td>'+x.close_reason+'</td>';
       stb.appendChild(tr);
     }
     document.querySelector('#topology').textContent=JSON.stringify(await (await fetch('/api/v1/topology')).json(),null,2);

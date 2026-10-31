@@ -10,6 +10,7 @@ type Stats struct {
 	DstNode     uint32    `json:"dst_node"`
 	Port        uint16    `json:"port"`
 	Scheme      string    `json:"scheme"`
+	Scope       string    `json:"scope,omitempty"`
 	Start       time.Time `json:"start"`
 	End         time.Time `json:"end"`
 	DurationMS  int64     `json:"duration_ms"`

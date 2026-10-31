@@ -7,19 +7,27 @@ import (
 	clientv3 "go.etcd.io/etcd/client/v3"
 
 	"github.com/yourorg/cloudnet/internal/model"
+	"github.com/yourorg/cloudnet/internal/proxy"
 )
 
 // Discovery watches nodes/* and calls add for every other node with a public
 // address. The callback is expected to be idempotent.
 type Discovery struct {
-	cli    *clientv3.Client
-	prefix string
-	self   uint32
-	add    func(index uint32, addr string)
+	cli           *clientv3.Client
+	prefix        string
+	self          uint32
+	selfLabels    map[string]string
+	add           func(index uint32, addr string)
+	addCandidates func(index uint32, cands []proxy.Candidate)
 }
 
 func NewDiscovery(cli *clientv3.Client, prefix string, self uint32, add func(uint32, string)) *Discovery {
 	return &Discovery{cli: cli, prefix: prefix, self: self, add: add}
+}
+
+// NewDiscoveryCandidates enables private-first candidate selection.
+func NewDiscoveryCandidates(cli *clientv3.Client, prefix string, self uint32, selfLabels map[string]string, add func(uint32, []proxy.Candidate)) *Discovery {
+	return &Discovery{cli: cli, prefix: prefix, self: self, selfLabels: selfLabels, addCandidates: add}
 }
 
 func (d *Discovery) Run(ctx context.Context) {
@@ -60,6 +68,33 @@ func (d *Discovery) apply(regs []model.NodeRegistration) {
 		if r.Index == 0 || r.Index == d.self || r.Inner.ExternalAddr == "" {
 			continue
 		}
+		if d.addCandidates != nil {
+			cands := candidatesFor(d.selfLabels, r)
+			if len(cands) > 0 {
+				d.addCandidates(r.Index, cands)
+			}
+			continue
+		}
 		d.add(r.Index, r.Inner.ExternalAddr)
 	}
+}
+
+func candidatesFor(selfLabels map[string]string, reg model.NodeRegistration) []proxy.Candidate {
+	var out []proxy.Candidate
+	if reg.Inner.InternalAddr != "" && sameNetwork(selfLabels, reg.Labels) {
+		out = append(out, proxy.Candidate{Addr: reg.Inner.InternalAddr, Scope: "private", Cost: 0})
+	}
+	if reg.Inner.ExternalAddr != "" {
+		out = append(out, proxy.Candidate{Addr: reg.Inner.ExternalAddr, Scope: "public", Cost: 1})
+	}
+	return out
+}
+
+func sameNetwork(a, b map[string]string) bool {
+	for _, k := range []string{"provider", "region", "network"} {
+		if a[k] == "" || a[k] != b[k] {
+			return false
+		}
+	}
+	return true
 }

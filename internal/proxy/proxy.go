@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,6 +19,13 @@ import (
 	"github.com/yourorg/cloudnet/internal/topology"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
+
+// Candidate is one address option for a peer.
+type Candidate struct {
+	Addr  string
+	Scope string // private or public
+	Cost  float64
+}
 
 type Config struct {
 	NodeID            uint32
@@ -52,6 +60,7 @@ type Proxy struct {
 	ingress  net.Listener
 	peer     tunnel.Linker
 	links    map[uint32]tunnel.Linker
+	linkMeta map[uint32]Candidate
 	pending  map[uint32]bool
 	ctx      context.Context
 	probeInt *probe.Interval
@@ -67,7 +76,8 @@ func New(cfg Config) *Proxy {
 		cfg.Prefix = "/cloudnet"
 	}
 	return &Proxy{
-		cfg: cfg, links: make(map[uint32]tunnel.Linker), pending: make(map[uint32]bool),
+		cfg: cfg, links: make(map[uint32]tunnel.Linker), linkMeta: make(map[uint32]Candidate),
+		pending:  make(map[uint32]bool),
 		probeInt: probe.NewInterval(cfg.ProbeInterval), pathInt: probe.NewInterval(cfg.PathProbeInterval),
 	}
 }
@@ -105,7 +115,13 @@ func (p *Proxy) SetContext(ctx context.Context) {
 
 // AddPeer starts dialing a discovered peer. It is idempotent.
 func (p *Proxy) AddPeer(id uint32, addr string) {
-	if id == 0 || id == p.cfg.NodeID || addr == "" {
+	p.AddPeerCandidates(id, []Candidate{{Addr: addr, Scope: "public", Cost: 1}})
+}
+
+// AddPeerCandidates tries private candidates before public ones and picks the
+// first that connects.
+func (p *Proxy) AddPeerCandidates(id uint32, cands []Candidate) {
+	if id == 0 || id == p.cfg.NodeID || len(cands) == 0 {
 		return
 	}
 	p.mu.Lock()
@@ -124,11 +140,76 @@ func (p *Proxy) AddPeer(id uint32, addr string) {
 		return
 	}
 	go func() {
-		p.connectPeerID(ctx, id, addr)
+		p.connectCandidates(ctx, id, cands)
 		p.mu.Lock()
 		delete(p.pending, id)
 		p.mu.Unlock()
 	}()
+}
+
+func (p *Proxy) connectCandidates(ctx context.Context, id uint32, cands []Candidate) {
+	sort.SliceStable(cands, func(i, j int) bool {
+		pi := cands[i].Scope == "private"
+		pj := cands[j].Scope == "private"
+		if pi != pj {
+			return pi
+		}
+		return cands[i].Cost < cands[j].Cost
+	})
+	for {
+		for _, c := range cands {
+			dialCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			var link tunnel.Linker
+			var err error
+			if p.cfg.Transport == "tcp" {
+				link, err = tunnel.DialTCP(c.Addr, p.cfg.ClientTLS)
+			} else {
+				link, err = tunnel.Dial(dialCtx, c.Addr, p.cfg.ClientTLS)
+			}
+			cancel()
+			if err != nil {
+				continue
+			}
+			p.mu.Lock()
+			p.links[id] = link
+			p.linkMeta[id] = c
+			p.mu.Unlock()
+			if p.cfg.Transport == "quic" {
+				p.sendHello(ctx, link.(*tunnel.Link))
+				go p.handleLink(ctx, link.(*tunnel.Link))
+			}
+			p.seedCost(id, c)
+			probeStore := p.cfg.Matrix
+			if p.cfg.Local != nil {
+				probeStore = p.cfg.Local
+			}
+			if probeStore != nil {
+				go probe.NewDynamic(link, p.cfg.NodeID, id, probeStore, p.probeInt).Run(ctx)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+func (p *Proxy) seedCost(id uint32, c Candidate) {
+	store := p.cfg.Local
+	if store == nil {
+		store = p.cfg.Matrix
+	}
+	if store != nil && !store.Has(p.cfg.NodeID, id) {
+		store.Seed(p.cfg.NodeID, id, topology.Metrics{Cost: c.Cost})
+	}
+}
+
+func (p *Proxy) PeerScope(id uint32) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.linkMeta[id].Scope
 }
 
 func (p *Proxy) Run(ctx context.Context) error {
@@ -170,7 +251,7 @@ func (p *Proxy) Run(ctx context.Context) error {
 	}
 
 	for id, addr := range p.cfg.Peers {
-		go p.connectPeerID(ctx, id, addr)
+		go p.AddPeerCandidates(id, []Candidate{{Addr: addr, Scope: "public", Cost: 1}})
 	}
 	if p.cfg.PeerAddr != "" {
 		go p.connectPeer(ctx)
@@ -240,40 +321,6 @@ func (p *Proxy) connectPeer(ctx context.Context) {
 				go p.handleLink(ctx, link)
 				return
 			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Second):
-		}
-	}
-}
-
-func (p *Proxy) connectPeerID(ctx context.Context, id uint32, addr string) {
-	for {
-		var link tunnel.Linker
-		var err error
-		if p.cfg.Transport == "tcp" {
-			link, err = tunnel.DialTCP(addr, p.cfg.ClientTLS)
-		} else {
-			link, err = tunnel.Dial(ctx, addr, p.cfg.ClientTLS)
-		}
-		if err == nil {
-			p.mu.Lock()
-			p.links[id] = link
-			p.mu.Unlock()
-			if p.cfg.Transport == "quic" {
-				p.sendHello(ctx, link.(*tunnel.Link))
-				go p.handleLink(ctx, link.(*tunnel.Link))
-			}
-			probeStore := p.cfg.Matrix
-			if p.cfg.Local != nil {
-				probeStore = p.cfg.Local
-			}
-			if probeStore != nil {
-				go probe.NewDynamic(link, p.cfg.NodeID, id, probeStore, p.probeInt).Run(ctx)
-			}
-			return
 		}
 		select {
 		case <-ctx.Done():
@@ -399,6 +446,11 @@ func (p *Proxy) recordSession(open tunnel.Frame, start time.Time, in, out uint64
 			st.RTTms, st.Loss = m.RTTms, m.Loss
 		}
 	}
+	p.mu.Lock()
+	if c, ok := p.linkMeta[open.DstNode]; ok {
+		st.Scope = c.Scope
+	}
+	p.mu.Unlock()
 	b, err := json.Marshal(st)
 	if err != nil {
 		return
@@ -430,6 +482,9 @@ func (p *Proxy) routeTo(open *tunnel.Frame) tunnel.Linker {
 		open.Hops = 0
 		open.TTL = topology.MaxHops
 		return p.linkFor(open.HopList[0])
+	}
+	if l := p.linkFor(open.DstNode); l != nil {
+		return l
 	}
 	return p.peerLink()
 }

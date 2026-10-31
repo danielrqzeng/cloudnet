@@ -61,6 +61,8 @@ func newProxyCmd() *cobra.Command {
 		etcdCert       string
 		etcdKey        string
 		crlFile        string
+		internalAddr   string
+		labelFlags     []string
 		mgrURL         string
 		autoRenew      bool
 		crlURL         string
@@ -147,6 +149,14 @@ func newProxyCmd() *cobra.Command {
 					}
 				}()
 			}
+			labels := map[string]string{"role": "proxy"}
+			for _, raw := range labelFlags {
+				k, v, ok := strings.Cut(raw, "=")
+				if !ok || k == "" {
+					return fmt.Errorf("invalid --label %q", raw)
+				}
+				labels[k] = v
+			}
 			cfg := proxy.Config{
 				NodeID: nodeID, ListenAddr: listen, PeerAddr: peer,
 				IngressAddr: ingress, EndpointSocket: endpointSocket,
@@ -164,8 +174,8 @@ func newProxyCmd() *cobra.Command {
 					reg := model.NodeRegistration{
 						ID:     nodeName,
 						Index:  nodeID,
-						Labels: map[string]string{"role": "proxy"},
-						Inner:  model.Inner{Scheme: "quic", ExternalAddr: listen},
+						Labels: labels,
+						Inner:  model.Inner{Scheme: "quic", ExternalAddr: listen, InternalAddr: internalAddr},
 					}
 					go func() {
 						if err := node.NewAgent(cli, "/cloudnet", reg, 30*time.Second).Run(ctx); err != nil && ctx.Err() == nil {
@@ -187,7 +197,7 @@ func newProxyCmd() *cobra.Command {
 			p := proxy.New(cfg)
 			p.SetContext(ctx)
 			if etcdCli != nil {
-				go node.NewDiscovery(etcdCli, "/cloudnet", nodeID, p.AddPeer).Run(ctx)
+				go node.NewDiscoveryCandidates(etcdCli, "/cloudnet", nodeID, labels, p.AddPeerCandidates).Run(ctx)
 			}
 			if autoRenew && mgrURL != "" {
 				go renew.Run(ctx, renew.Config{
@@ -208,6 +218,8 @@ func newProxyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&caFile, "ca", "", "CA certificate PEM")
 	cmd.Flags().StringVar(&etcdEndpoints, "etcd", "", "comma-separated etcd endpoints (optional)")
 	cmd.Flags().StringVar(&nodeName, "node-name", "proxy-1", "node id written to etcd")
+	cmd.Flags().StringVar(&internalAddr, "internal", "", "private/VPC address advertised to peers")
+	cmd.Flags().StringArrayVar(&labelFlags, "label", nil, "node label key=value (repeatable)")
 	cmd.Flags().StringVar(&transport, "transport", "quic", "transport: quic or tcp")
 	cmd.Flags().BoolVar(&passive, "passive", false, "do not listen; only dial peers (QUIC)")
 	cmd.Flags().StringVar(&etcdCA, "etcd-ca", "", "etcd CA certificate PEM")

@@ -33,7 +33,8 @@ mgr 读取并聚合，Web UI 和 `ctl sessions` 展示最近会话。
 - `bytes_out`：overlay → 客户端；
 - UDP 当前统计的是帧字节（含 datagram 头），不是纯 payload；
 - `rtt_ms/loss` 来自该节点上已有路径探测数据，没有则为 0；
-- `close_reason`：`eof` 或 `error`。
+- `close_reason`：`eof` 或 `error`；
+- `scope`：入口链路是 `private` 还是 `public`。
 
 ## 查询
 

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/yourorg/cloudnet/internal/model"
+	"github.com/yourorg/cloudnet/internal/proxy"
 )
 
 func TestDiscoveryApply(t *testing.T) {
@@ -19,5 +20,31 @@ func TestDiscoveryApply(t *testing.T) {
 	})
 	if len(got) != 1 || got[2] != "2.2.2.2:4433" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestDiscoveryCandidates(t *testing.T) {
+	self := map[string]string{"provider": "aliyun", "region": "cn-hangzhou", "network": "vpc-1"}
+	var got []proxy.Candidate
+	d := NewDiscoveryCandidates(nil, "/cloudnet", 1, self, func(index uint32, cands []proxy.Candidate) {
+		got = cands
+	})
+	d.apply([]model.NodeRegistration{{
+		ID: "peer", Index: 2,
+		Labels: map[string]string{"provider": "aliyun", "region": "cn-hangzhou", "network": "vpc-1"},
+		Inner:  model.Inner{ExternalAddr: "47.1.2.3:4433", InternalAddr: "10.0.0.2:4433"},
+	}})
+	if len(got) != 2 || got[0].Scope != "private" || got[1].Scope != "public" {
+		t.Fatalf("got %+v", got)
+	}
+
+	got = nil
+	d.apply([]model.NodeRegistration{{
+		ID: "peer2", Index: 3,
+		Labels: map[string]string{"provider": "aliyun", "region": "cn-hangzhou", "network": "vpc-2"},
+		Inner:  model.Inner{ExternalAddr: "47.1.2.4:4433", InternalAddr: "10.0.1.2:4433"},
+	}})
+	if len(got) != 1 || got[0].Scope != "public" {
+		t.Fatalf("cross-vpc got %+v", got)
 	}
 }

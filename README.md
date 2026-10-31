@@ -95,6 +95,16 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ mgr `/readyz`；CA 首次启动并发安全
 - ⬜ 后续：etcd 按节点 RBAC、mgr 编排、HTTP 重试/限流
 
+## 多地址与内网优先
+
+节点用 `--internal` 和 labels 声明私网地址与位置：
+
+```bash
+cloudnet proxy ... --internal 10.0.0.11:4433   --label provider=aliyun --label region=cn-hangzhou --label network=vpc-1
+```
+
+Discovery 对同 `provider+region+network` 的节点优先生成 private 候选，失败回退 public；矩阵 cost 中 private=0、public=1。
+
 ## 会话级质量
 
 入口 proxy 在通道关闭时写入 `SessionStats`，mgr API/UI/`ctl sessions` 可查，见 [会话统计](docs/session-metrics.md)。
