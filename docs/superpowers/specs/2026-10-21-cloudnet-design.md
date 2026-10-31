@@ -1348,27 +1348,36 @@ func main() {
 
 ### 10.3 本地协议
 
-SDK ↔ agent 走 UDS，控制面用 gRPC，数据面用 fd 传递或本地回环：
+SDK ↔ agent 走 Unix Domain Socket（`0600`，由 agent 用户持有）。控制面使用 **HTTP/1.1 + JSON**，数据面是裸字节，不经过 protobuf。
 
-```proto
-service EmbedAgent {
-  rpc Listen(ListenRequest) returns (ListenResponse);
-  rpc Dial(DialRequest) returns (DialResponse);
-  rpc Release(ReleaseRequest) returns (ReleaseResponse);
-  rpc Watch(WatchRequest) returns (stream Event);
-}
+```http
+POST /v1/listen
+Content-Type: application/json
+
+{"scheme":"tcp","addr":"127.0.0.1:0","data_socket":"/tmp/cloudnet-embed-xxx/data.sock"}
+
+→ 200 {"addr":"127.0.0.1:34567","lease_id":"a1b2c3d4e5f60708"}
 ```
 
-- 认证：UDS 的 `SO_PEERCRED`（Linux）/ `LOCAL_PEERCRED`（macOS）校验进程 UID/GID；容器内共享 UDS。
-- 跨主机：不允许，SDK 必须与 agent 同机。
+```http
+POST /v1/release
+{"lease_id":"a1b2c3d4e5f60708"}
+```
+
+- 错误用 HTTP 状态码：`400` 参数错误、`409` 端口冲突、`501` 未实现；
+- UDP 使用同一 `/v1/listen`，`scheme="udp"`、`data_addr` 指向 SDK 的 UDP socket；
+- 完整字段、数据 socket 头格式见 [control-api.md](../../control-api.md)；
+- 跨主机不允许：SDK 必须与 agent 同机。
+
+> 2026-10-31 更新：早期版本这里是 gRPC/protobuf；为支持多语言 SDK，已改为 HTTP/JSON，`agent.proto` 删除。数据面不受影响。
 
 ### 10.4 数据交接（v1 契约）
 
 agent 持有对外监听 socket；SDK 的 `net.Listener` 是一个**虚拟 listener**：
 
 1. `Listen` → agent 绑定端口（或从 `embed.ports` 分配）→ 返回 `public_addr`。
-2. 有连接 → agent accept → 在 UDS 上打开一条流，把 `{session_id, src_addr}` 作为首帧发给 SDK；后续字节双向透传。
-3. SDK `Accept()` 返回包装了该 UDS 流的 `net.Conn`；`LocalAddr()` 返回 `public_addr`，`RemoteAddr()` 返回真实源地址。
+2. 有连接 → agent accept → 连接 SDK 的 `data_socket`，先写 4 字节 `session_id`，后续字节双向透传。
+3. SDK `Accept()` 读掉 4 字节后返回包装了该 UDS 流的 `net.Conn`；`LocalAddr()` 返回 `public_addr`。
 4. `Dial` → agent 建 overlay 流 → 通过 `SCM_RIGHTS` 把 socketpair 的一端交给 SDK（Linux/macOS），SDK 包装成 `net.Conn`；非 Go/Windows 回退为 agent 拨本地回环端口 + 双向 copy。
 
 | 方案 | 代价 | 适用 |
