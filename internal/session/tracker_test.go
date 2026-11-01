@@ -37,6 +37,8 @@ func TestTrackerUDPStats(t *testing.T) {
 	tr.AddIn(100)
 	tr.AddOut(80)
 	tr.AddUpPacket()
+	tr.AddUpPacket()
+	tr.SetUpStats(1, 0, 5)
 	now := time.Now().UnixMilli()
 	tr.AddDownPacket(1, now-20)
 	tr.AddDownPacket(3, now-10)
@@ -44,17 +46,23 @@ func TestTrackerUDPStats(t *testing.T) {
 
 	select {
 	case batch := <-sink.Batches:
-		var down *Bucket
+		var down, up *Bucket
 		for i := range batch.Buckets {
-			if batch.Buckets[i].Direction == "down" {
+			switch batch.Buckets[i].Direction {
+			case "down":
 				down = &batch.Buckets[i]
+			case "up":
+				up = &batch.Buckets[i]
 			}
 		}
-		if down == nil {
-			t.Fatalf("no down bucket: %+v", batch.Buckets)
+		if down == nil || up == nil {
+			t.Fatalf("missing buckets: %+v", batch.Buckets)
 		}
 		if down.Packets != 2 || down.SeqGap != 1 {
 			t.Fatalf("down bucket %+v", *down)
+		}
+		if up.Packets != 2 || up.SeqGap != 1 {
+			t.Fatalf("up bucket %+v", *up)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("no batch")

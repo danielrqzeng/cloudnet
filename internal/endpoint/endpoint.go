@@ -405,7 +405,8 @@ func (s *udpSession) send(data []byte) error {
 	defer s.mu.Unlock()
 	s.seq++
 	return tunnel.WriteFrame(s.proxy, tunnel.Frame{
-		Type: tunnel.TypeDatagram, Session: s.id, Seq: s.seq, Payload: data,
+		Type: tunnel.TypeDatagram, Session: s.id, Seq: s.seq,
+		Stream: uint32(time.Now().UnixMilli()), Payload: data,
 	})
 }
 
@@ -559,6 +560,16 @@ type udpDelivery struct {
 	active  net.Conn
 	seen    map[uint32]time.Time
 	outSeq  uint32
+
+	upInit       bool
+	upBase       uint32
+	upHighest    uint32
+	upReceived   uint64
+	upLost       uint64
+	upReordered  uint64
+	upLastTS     int64
+	upLastArrive int64
+	upJitter     float64
 }
 
 func (d *udpDelivery) start(e *Endpoint, session uint64) {
@@ -603,6 +614,59 @@ func (d *udpDelivery) detach(conn net.Conn) {
 	d.mu.Unlock()
 }
 
+func (d *udpDelivery) observe(seq uint32, sendMS int64) {
+	now := time.Now().UnixMilli()
+	if !d.upInit {
+		d.upInit = true
+		d.upBase, d.upHighest = seq, seq
+		d.upReceived = 1
+	} else {
+		d.upReceived++
+		if seq < d.upHighest {
+			d.upReordered++
+		} else {
+			d.upHighest = seq
+		}
+	}
+	expected := uint64(d.upHighest-d.upBase) + 1
+	if expected > d.upReceived {
+		d.upLost = expected - d.upReceived
+	}
+	if sendMS != 0 && d.upLastTS != 0 {
+		transit := now - sendMS
+		prev := d.upLastArrive - d.upLastTS
+		diff := transit - prev
+		if diff < 0 {
+			diff = -diff
+		}
+		d.upJitter += (float64(diff) - d.upJitter) / 16
+	}
+	d.upLastTS, d.upLastArrive = sendMS, now
+}
+
+func (d *udpDelivery) startStats(session uint64) {
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			d.mu.Lock()
+			active := d.active
+			stats := tunnel.DatagramStats{
+				Received: d.upReceived, Lost: d.upLost,
+				Reordered: d.upReordered, JitterMS: d.upJitter,
+			}
+			d.mu.Unlock()
+			if active == nil {
+				continue
+			}
+			_ = tunnel.WriteFrame(active, tunnel.Frame{
+				Type: tunnel.TypeDatagramStats, Session: session,
+				Payload: tunnel.EncodeDatagramStats(stats),
+			})
+		}
+	}()
+}
+
 func (d *udpDelivery) handle(conn net.Conn, f tunnel.Frame) {
 	if f.Seq != 0 {
 		d.mu.Lock()
@@ -618,6 +682,7 @@ func (d *udpDelivery) handle(conn net.Conn, f tunnel.Frame) {
 		}
 		d.seen[f.Seq] = time.Now()
 		d.active = conn
+		d.observe(f.Seq, int64(f.Stream))
 		d.mu.Unlock()
 	} else {
 		d.attach(conn)
@@ -638,6 +703,7 @@ func (e *Endpoint) delivery(session uint64, port uint16) *udpDelivery {
 	d := &udpDelivery{port: port, backend: backend, outSeq: 1, seen: make(map[uint32]time.Time)}
 	e.deliveries[session] = d
 	d.start(e, session)
+	d.startStats(session)
 	return d
 }
 

@@ -33,6 +33,10 @@ type Tracker struct {
 	downLastTS      int64
 	downLastArrival int64
 	downLostSeen    uint64
+	upLost          uint64
+	upReordered     uint64
+	upJitter        float64
+	upLostSeen      uint64
 	mu              sync.Mutex
 	start           time.Time
 	bucketIndex     int
@@ -73,6 +77,12 @@ func (t *Tracker) AddIn(n uint64)  { t.in.Add(n) }
 func (t *Tracker) AddOut(n uint64) { t.out.Add(n) }
 
 func (t *Tracker) AddUpPacket() { t.upPackets.Add(1) }
+
+func (t *Tracker) SetUpStats(lost, reordered uint64, jitter float64) {
+	t.mu.Lock()
+	t.upLost, t.upReordered, t.upJitter = lost, reordered, jitter
+	t.mu.Unlock()
+}
 
 func (t *Tracker) AddDownPacket(seq uint32, sendMS int64) {
 	t.downPackets.Add(1)
@@ -121,16 +131,25 @@ func (t *Tracker) snapshot(final bool) {
 	t.mu.Lock()
 	lost := t.downLost
 	jitter := t.downJitter
+	upLost := t.upLost
+	upJitter := t.upJitter
 	t.mu.Unlock()
 	lostDelta := lost - t.downLostSeen
 	t.downLostSeen = lost
+	upLostDelta := upLost - t.upLostSeen
+	t.upLostSeen = upLost
 	start := t.start.Add(time.Duration(t.bucketIndex) * time.Second)
 	t.bucketIndex++
-	if di > 0 || upDelta > 0 {
+	if di > 0 || upDelta > 0 || upLostDelta > 0 {
+		loss := 0.0
+		if denom := upDelta + upLostDelta; denom > 0 {
+			loss = float64(upLostDelta) / float64(denom)
+		}
 		t.buckets = append(t.buckets, Bucket{
 			NodeID: t.stats.NodeID, Session: t.stats.Session, Start: start,
 			Direction: "up", Bytes: di, Packets: upDelta,
-			RTTms: t.stats.RTTms, Loss: t.stats.Loss,
+			RTTms: t.stats.RTTms, Loss: loss,
+			JitterMs: upJitter, SeqGap: upLostDelta,
 		})
 	}
 	if do > 0 || downDelta > 0 || lostDelta > 0 {

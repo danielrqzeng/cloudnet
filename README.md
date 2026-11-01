@@ -158,7 +158,7 @@ pc, _ := node.DialPacketMulti(ctx, 2, 5353, []string{
 
 当前是主备回退，不是双发/多路径并行。
 
-通道带 1s 心跳、3s 失活阈值；断线后自动切到下一个 ingress。endpoint 对 `PING` 回 `PONG`，同一个 `session_id` 复用后端 UDP socket。入口 proxy 解析 UDP 响应 datagram，把 `seq_gap / jitter` 写入会话时间桶。
+通道带 1s 心跳、3s 失活阈值；断线后自动切到下一个 ingress。endpoint 对 `PING` 回 `PONG`，同一个 `session_id` 复用后端 UDP socket。入口 proxy 解析 UDP 响应 datagram，endpoint 每秒回传上行 seq 统计，`up/down` 两个方向都写入 `seq_gap / jitter`。
 
 ## 会话级质量
 

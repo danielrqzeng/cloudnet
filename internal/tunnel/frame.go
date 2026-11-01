@@ -10,16 +10,17 @@ const (
 	Version    = 1
 	HeaderSize = 40
 
-	TypeOpen     uint8 = 1
-	TypeData     uint8 = 2
-	TypeFin      uint8 = 3
-	TypeRst      uint8 = 4
-	TypeDatagram uint8 = 5
-	TypePing     uint8 = 6
-	TypePong     uint8 = 7
-	TypeUnreach  uint8 = 8
-	TypeHello    uint8 = 9
-	TypeHelloAck uint8 = 10
+	TypeOpen          uint8 = 1
+	TypeData          uint8 = 2
+	TypeFin           uint8 = 3
+	TypeRst           uint8 = 4
+	TypeDatagram      uint8 = 5
+	TypePing          uint8 = 6
+	TypePong          uint8 = 7
+	TypeUnreach       uint8 = 8
+	TypeHello         uint8 = 9
+	TypeHelloAck      uint8 = 10
+	TypeDatagramStats uint8 = 11
 )
 
 const (

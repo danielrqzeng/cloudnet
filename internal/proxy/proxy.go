@@ -869,6 +869,14 @@ func bridgeUDP(a, b io.ReadWriteCloser, tracker *session.Tracker) (uint64, uint6
 				_ = b.Close()
 				return
 			}
+			if f.Type == tunnel.TypeDatagramStats {
+				if tracker != nil {
+					if st, ok := tunnel.DecodeDatagramStats(f.Payload); ok {
+						tracker.SetUpStats(st.Lost, st.Reordered, st.JitterMS)
+					}
+				}
+				continue
+			}
 			if f.Type == tunnel.TypeDatagram {
 				if tracker != nil {
 					tracker.AddDownPacket(f.Seq, int64(f.Stream))

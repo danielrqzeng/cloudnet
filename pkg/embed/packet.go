@@ -199,7 +199,8 @@ func (p *packetConn) WriteTo(b []byte, _ net.Addr) (int, error) {
 	p.mu.Unlock()
 
 	if err := tunnel.WriteFrame(conn, tunnel.Frame{
-		Type: tunnel.TypeDatagram, Session: p.session, Seq: seq, Payload: b,
+		Type: tunnel.TypeDatagram, Session: p.session, Seq: seq,
+		Stream: uint32(time.Now().UnixMilli()), Payload: b,
 	}); err != nil {
 		p.mu.Lock()
 		gen := p.gen
