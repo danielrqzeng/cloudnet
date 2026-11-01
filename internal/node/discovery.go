@@ -20,6 +20,8 @@ type Discovery struct {
 	selfLabels    map[string]string
 	add           func(index uint32, addr string)
 	addCandidates func(index uint32, cands []proxy.Candidate)
+	remove        func(index uint32)
+	known         map[string]uint32
 }
 
 func NewDiscovery(cli *clientv3.Client, prefix string, self uint32, add func(uint32, string)) *Discovery {
@@ -28,7 +30,14 @@ func NewDiscovery(cli *clientv3.Client, prefix string, self uint32, add func(uin
 
 // NewDiscoveryCandidates enables private-first candidate selection.
 func NewDiscoveryCandidates(cli *clientv3.Client, prefix string, self uint32, selfLabels map[string]string, add func(uint32, []proxy.Candidate)) *Discovery {
-	return &Discovery{cli: cli, prefix: prefix, self: self, selfLabels: selfLabels, addCandidates: add}
+	return NewDiscoveryCandidatesWithRemove(cli, prefix, self, selfLabels, add, nil)
+}
+
+func NewDiscoveryCandidatesWithRemove(cli *clientv3.Client, prefix string, self uint32, selfLabels map[string]string, add func(uint32, []proxy.Candidate), remove func(uint32)) *Discovery {
+	return &Discovery{
+		cli: cli, prefix: prefix, self: self, selfLabels: selfLabels,
+		addCandidates: add, remove: remove, known: make(map[string]uint32),
+	}
 }
 
 func (d *Discovery) Run(ctx context.Context) {
@@ -38,6 +47,7 @@ func (d *Discovery) Run(ctx context.Context) {
 		regs := make([]model.NodeRegistration, 0, len(resp.Events))
 		for _, ev := range resp.Events {
 			if ev.Type == clientv3.EventTypeDelete {
+				d.removeKey(string(ev.Kv.Key))
 				continue
 			}
 			var reg model.NodeRegistration
@@ -64,13 +74,34 @@ func (d *Discovery) list(ctx context.Context) {
 	d.apply(regs)
 }
 
+func (d *Discovery) removeKey(key string) {
+	id := strings.TrimPrefix(key, d.prefix+"/nodes/")
+	if id == "" || id == key {
+		return
+	}
+	idx, ok := d.known[id]
+	if !ok {
+		return
+	}
+	delete(d.known, id)
+	if d.remove != nil {
+		d.remove(idx)
+	}
+}
+
 func (d *Discovery) apply(regs []model.NodeRegistration) {
 	for _, r := range regs {
+		if d.known != nil {
+			d.known[r.ID] = r.Index
+		}
 		if r.Index == 0 || r.Index == d.self {
 			continue
 		}
 		if r.Inner.ExternalAddr == "" && r.Inner.InternalAddr == "" &&
 			r.Inner.WSExternalAddr == "" && r.Inner.WSInternalAddr == "" {
+			continue
+		}
+		if !d.allow(r.Labels) {
 			continue
 		}
 		if d.addCandidates != nil {
@@ -82,6 +113,27 @@ func (d *Discovery) apply(regs []model.NodeRegistration) {
 		}
 		d.add(r.Index, r.Inner.ExternalAddr)
 	}
+}
+
+func (d *Discovery) allow(peerLabels map[string]string) bool {
+	// No region configured: preserve the old connect-all behavior.
+	if d.selfLabels["region"] == "" {
+		return true
+	}
+	if sameRegion(d.selfLabels, peerLabels) {
+		return true
+	}
+	return peerLabels["transit"] == "true"
+}
+
+func sameRegion(a, b map[string]string) bool {
+	if a["region"] == "" || b["region"] == "" {
+		return false
+	}
+	if a["provider"] != "" && b["provider"] != "" && a["provider"] != b["provider"] {
+		return false
+	}
+	return a["region"] == b["region"]
 }
 
 func candidatesFor(selfLabels map[string]string, reg model.NodeRegistration) []proxy.Candidate {

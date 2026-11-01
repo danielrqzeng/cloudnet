@@ -85,6 +85,7 @@ func newProxyCmd() *cobra.Command {
 		wsListen        string
 		wsExternal      string
 		wsInternal      string
+		transit         bool
 		labelFlags      []string
 		mgrURL          string
 		autoRenew       bool
@@ -180,6 +181,9 @@ func newProxyCmd() *cobra.Command {
 				scheme = "ws"
 			}
 			labels := map[string]string{"role": "proxy", "transports": transport}
+			if transit {
+				labels["transit"] = "true"
+			}
 			switch transport {
 			case "both":
 				labels["transports"] = "quic,tcp"
@@ -252,7 +256,7 @@ func newProxyCmd() *cobra.Command {
 			p := proxy.New(cfg)
 			p.SetContext(ctx)
 			if etcdCli != nil {
-				go node.NewDiscoveryCandidates(etcdCli, "/cloudnet", nodeID, labels, p.AddPeerCandidates).Run(ctx)
+				go node.NewDiscoveryCandidatesWithRemove(etcdCli, "/cloudnet", nodeID, labels, p.AddPeerCandidates, p.RemovePeer).Run(ctx)
 			}
 			if autoRenew && mgrURL != "" {
 				go renew.Run(ctx, renew.Config{
@@ -278,6 +282,7 @@ func newProxyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&wsExternal, "ws-external", "", "WebSocket public address advertised to peers")
 	cmd.Flags().StringVar(&wsInternal, "ws-internal", "", "WebSocket private address advertised to peers")
 	cmd.Flags().StringArrayVar(&labelFlags, "label", nil, "node label key=value (repeatable)")
+	cmd.Flags().BoolVar(&transit, "transit", false, "act as a cross-region transit anchor")
 	cmd.Flags().StringVar(&transport, "transport", "quic", "transport: quic, tcp, both, ws, or all")
 	cmd.Flags().StringVar(&preferTransport, "prefer-transport", "", "preferred transport when --transport=both: quic or tcp")
 	cmd.Flags().BoolVar(&passive, "passive", false, "do not listen; only dial peers (QUIC)")

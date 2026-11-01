@@ -127,6 +127,20 @@ cloudnet proxy ... --transport all --ws-listen 0.0.0.0:8443 --ws-external mgr-vi
 - 节点通过 `transports` label 通告，Discovery 生成对应候选；
 - WS 仍是 TCP 之上的可靠通道，不解决丢包，只改善穿透。
 
+## 区域接入
+
+节点按 region/transit 组织：
+
+```bash
+cloudnet proxy ... --label provider=aliyun --label region=pk --label network=vpc-pk
+cloudnet proxy ... --transit --label provider=aliyun --label region=sg --label network=vpc-sg
+```
+
+- 同 region：互连；
+- 跨 region：只连 `transit=true` 的锚点；
+- 没有 region label 时保持旧的“连接所有节点”行为；
+- etcd delete 会触发 `RemovePeer`，不再保留死节点。
+
 ## 会话级质量
 
 入口 proxy 采样 1s/5s 桶，批量上报 mgr；mgr 用 SQLite 保存会话汇总与双向桶，默认保留 7 天，UI 可下钻时间线。见 [会话统计](docs/session-metrics.md)。

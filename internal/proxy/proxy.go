@@ -863,3 +863,15 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 }
 
 func (c *countingWriter) Load() uint64 { return c.n.Load() }
+
+func (p *Proxy) RemovePeer(id uint32) {
+	p.mu.Lock()
+	link := p.links[id]
+	delete(p.links, id)
+	delete(p.linkMeta, id)
+	delete(p.pending, id)
+	p.mu.Unlock()
+	if link != nil {
+		_ = link.Close()
+	}
+}

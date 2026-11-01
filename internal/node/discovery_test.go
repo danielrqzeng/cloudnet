@@ -85,3 +85,52 @@ func TestDiscoveryWebSocket(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestDiscoveryRegional(t *testing.T) {
+	self := map[string]string{"provider": "aliyun", "region": "pk", "network": "vpc-pk"}
+	var got []proxy.Candidate
+	d := NewDiscoveryCandidates(nil, "/cloudnet", 1, self, func(index uint32, cands []proxy.Candidate) {
+		got = append(got, cands...)
+	})
+	mk := func(index uint32, id, region string, transit bool) model.NodeRegistration {
+		labels := map[string]string{"provider": "aliyun", "region": region, "network": "vpc-" + region}
+		if transit {
+			labels["transit"] = "true"
+		}
+		return model.NodeRegistration{
+			ID: id, Index: index, Labels: labels,
+			Inner: model.Inner{ExternalAddr: "47.1.2.1:4433"},
+		}
+	}
+	d.apply([]model.NodeRegistration{
+		mk(2, "pk-peer", "pk", false),
+		mk(3, "hk-peer", "hk", false),
+		mk(4, "sg-transit", "sg", true),
+	})
+	if len(got) != 2 {
+		t.Fatalf("got %+v", got)
+	}
+
+	got = nil
+	d.apply([]model.NodeRegistration{
+		mk(3, "hk-peer", "hk", false),
+	})
+	if len(got) != 0 {
+		t.Fatalf("remote non-transit should be skipped: %+v", got)
+	}
+}
+
+func TestDiscoveryRemove(t *testing.T) {
+	var removed uint32
+	d := NewDiscoveryCandidatesWithRemove(nil, "/cloudnet", 1, nil,
+		func(uint32, []proxy.Candidate) {},
+		func(index uint32) { removed = index })
+	d.apply([]model.NodeRegistration{{
+		ID: "peer", Index: 7,
+		Inner: model.Inner{ExternalAddr: "47.1.2.7:4433"},
+	}})
+	d.removeKey("/cloudnet/nodes/peer")
+	if removed != 7 {
+		t.Fatalf("removed %d", removed)
+	}
+}
