@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 
@@ -80,12 +81,44 @@ func (d *Discovery) apply(regs []model.NodeRegistration) {
 }
 
 func candidatesFor(selfLabels map[string]string, reg model.NodeRegistration) []proxy.Candidate {
+	transports := transportsFor(reg.Labels["transports"])
 	var out []proxy.Candidate
-	if reg.Inner.InternalAddr != "" && sameNetwork(selfLabels, reg.Labels) {
-		out = append(out, proxy.Candidate{Addr: reg.Inner.InternalAddr, Scope: "private", Cost: 0})
+	add := func(addr, scope string, cost float64) {
+		if addr == "" {
+			return
+		}
+		for _, tr := range transports {
+			out = append(out, proxy.Candidate{Addr: addr, Scope: scope, Transport: tr, Cost: cost})
+		}
 	}
-	if reg.Inner.ExternalAddr != "" {
-		out = append(out, proxy.Candidate{Addr: reg.Inner.ExternalAddr, Scope: "public", Cost: 1})
+	if reg.Inner.InternalAddr != "" && sameNetwork(selfLabels, reg.Labels) {
+		add(reg.Inner.InternalAddr, "private", 0)
+	}
+	add(reg.Inner.ExternalAddr, "public", 1)
+	return out
+}
+
+func transportsFor(label string) []string {
+	hasQ, hasT := false, false
+	for _, part := range strings.Split(label, ",") {
+		switch strings.TrimSpace(part) {
+		case "quic":
+			hasQ = true
+		case "tcp":
+			hasT = true
+		case "both":
+			hasQ, hasT = true, true
+		}
+	}
+	var out []string
+	if hasQ {
+		out = append(out, "quic")
+	}
+	if hasT {
+		out = append(out, "tcp")
+	}
+	if len(out) == 0 {
+		return []string{"quic"}
 	}
 	return out
 }

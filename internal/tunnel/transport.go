@@ -53,6 +53,8 @@ func ListenTCP(addr string, tlsConf *tls.Config) (*TCPListener, error) {
 	return &TCPListener{ln: ln}, nil
 }
 
+func WrapTCPListener(ln net.Listener) *TCPListener { return &TCPListener{ln: ln} }
+
 func (l *TCPListener) Addr() net.Addr { return l.ln.Addr() }
 func (l *TCPListener) Close() error   { return l.ln.Close() }
 

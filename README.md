@@ -105,6 +105,17 @@ cloudnet proxy ... --internal 10.0.0.11:4433   --label provider=aliyun --label r
 
 Discovery 对同 `provider+region+network` 的节点优先生成 private 候选，失败回退 public；矩阵 cost 中 private=0、public=1。
 
+每条 link 可以选择传输：
+
+```bash
+cloudnet proxy ... --transport both --prefer-transport tcp
+```
+
+- `--transport both`：同一端口同时监听 QUIC/UDP 和 TLS/TCP；
+- 节点通过 `transports` label 通告自己的能力；
+- 候选按 private → public、preferred transport → 其它、cost 排序；
+- PK 这类 UDP 质量差的区域可以 `--prefer-transport tcp`，骨干节点用 QUIC。
+
 ## 会话级质量
 
 入口 proxy 采样 1s/5s 桶，批量上报 mgr；mgr 用 SQLite 保存会话汇总与双向桶，默认保留 7 天，UI 可下钻时间线。见 [会话统计](docs/session-metrics.md)。

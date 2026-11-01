@@ -22,9 +22,10 @@ import (
 
 // Candidate is one address option for a peer.
 type Candidate struct {
-	Addr  string
-	Scope string // private or public
-	Cost  float64
+	Addr      string
+	Scope     string // private or public
+	Transport string // quic or tcp; empty means use proxy default
+	Cost      float64
 }
 
 type Config struct {
@@ -47,7 +48,8 @@ type Config struct {
 	ServerTLS         *tls.Config
 	ClientTLS         *tls.Config
 	Passive           bool
-	Transport         string // quic (default) or tcp
+	Transport         string // quic (default), tcp, or both
+	PreferTransport   string // quic or tcp; used when Transport=both
 }
 
 // Proxy is the data plane. It accepts local ingress streams, computes a
@@ -155,6 +157,13 @@ func (p *Proxy) connectCandidates(ctx context.Context, id uint32, cands []Candid
 		if pi != pj {
 			return pi
 		}
+		if p.cfg.PreferTransport != "" {
+			pi = p.transportOf(cands[i]) == p.cfg.PreferTransport
+			pj = p.transportOf(cands[j]) == p.cfg.PreferTransport
+			if pi != pj {
+				return pi
+			}
+		}
 		return cands[i].Cost < cands[j].Cost
 	})
 	for {
@@ -162,7 +171,7 @@ func (p *Proxy) connectCandidates(ctx context.Context, id uint32, cands []Candid
 			dialCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			var link tunnel.Linker
 			var err error
-			if p.cfg.Transport == "tcp" {
+			if p.transportOf(c) == "tcp" {
 				link, err = tunnel.DialTCP(c.Addr, p.cfg.ClientTLS)
 			} else {
 				link, err = tunnel.Dial(dialCtx, c.Addr, p.cfg.ClientTLS)
@@ -213,12 +222,44 @@ func (p *Proxy) PeerScope(id uint32) string {
 	return p.linkMeta[id].Scope
 }
 
+func (p *Proxy) PeerTransport(id uint32) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.transportOf(p.linkMeta[id])
+}
+
+func (p *Proxy) transportOf(c Candidate) string {
+	if p.cfg.Transport == "tcp" {
+		return "tcp"
+	}
+	if p.cfg.Transport == "quic" {
+		return "quic"
+	}
+	if c.Transport != "" {
+		return c.Transport
+	}
+	return "quic"
+}
+
 func (p *Proxy) Run(ctx context.Context) error {
 	p.SetContext(ctx)
-	if p.cfg.Passive && p.cfg.Transport == "tcp" {
+	if p.cfg.Passive && p.cfg.Transport != "quic" {
 		return fmt.Errorf("passive mode requires QUIC")
 	}
-	if p.cfg.Transport == "tcp" {
+	if p.cfg.Transport == "both" {
+		tcpLn, quicLn, err := listenBoth(p.cfg.ListenAddr, p.cfg.ServerTLS)
+		if err != nil {
+			return err
+		}
+		p.mu.Lock()
+		p.tcpLn = tcpLn
+		p.ln = quicLn
+		p.mu.Unlock()
+		defer tcpLn.Close()
+		defer quicLn.Close()
+		go p.acceptTCP(ctx, tcpLn)
+		go p.acceptQUIC(ctx, quicLn)
+	} else if p.cfg.Transport == "tcp" {
 		tl, err := tunnel.ListenTCP(p.cfg.ListenAddr, p.cfg.ServerTLS)
 		if err != nil {
 			return fmt.Errorf("tcp listen: %w", err)
@@ -280,16 +321,47 @@ func (p *Proxy) Run(ctx context.Context) error {
 	}
 
 	if p.cfg.Transport == "quic" && !p.cfg.Passive {
-		for {
-			link, err := p.ln.Accept(ctx)
-			if err != nil {
-				return err
-			}
-			go p.acceptLink(ctx, link)
-		}
+		p.acceptQUIC(ctx, p.ln)
 	}
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+func (p *Proxy) acceptQUIC(ctx context.Context, ln *tunnel.Listener) {
+	for {
+		link, err := ln.Accept(ctx)
+		if err != nil {
+			return
+		}
+		go p.acceptLink(ctx, link)
+	}
+}
+
+func listenBoth(addr string, tlsConf *tls.Config) (*tunnel.TCPListener, *tunnel.Listener, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, nil, err
+	}
+	var tcpLn net.Listener
+	if port == "0" {
+		tcpLn, err = net.Listen("tcp", net.JoinHostPort(host, "0"))
+		if err != nil {
+			return nil, nil, err
+		}
+		port = fmt.Sprintf("%d", tcpLn.Addr().(*net.TCPAddr).Port)
+	} else {
+		tcpLn, err = net.Listen("tcp", addr)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	qaddr := net.JoinHostPort(host, port)
+	quicLn, err := tunnel.Listen(qaddr, tlsConf)
+	if err != nil {
+		_ = tcpLn.Close()
+		return nil, nil, err
+	}
+	return tunnel.WrapTCPListener(tls.NewListener(tcpLn, tlsConf)), quicLn, nil
 }
 
 func (p *Proxy) acceptTCP(ctx context.Context, tl *tunnel.TCPListener) {
@@ -404,6 +476,7 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 	if err != nil || open.Type != tunnel.TypeOpen {
 		return
 	}
+
 	if open.DstNode == p.cfg.NodeID {
 		p.serveLocal(ctx, conn, open)
 		return
@@ -540,6 +613,7 @@ func (p *Proxy) handleStream(ctx context.Context, stream tunnel.Stream) {
 		_ = stream.Close()
 		return
 	}
+
 	if open.Type == tunnel.TypePing {
 		if open.DstNode == p.cfg.NodeID || open.DstNode == 0 {
 			_ = tunnel.WriteFrame(stream, tunnel.Frame{

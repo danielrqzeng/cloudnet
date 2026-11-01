@@ -47,4 +47,26 @@ func TestDiscoveryCandidates(t *testing.T) {
 	if len(got) != 1 || got[0].Scope != "public" {
 		t.Fatalf("cross-vpc got %+v", got)
 	}
+
+	got = nil
+	d.apply([]model.NodeRegistration{{
+		ID: "peer3", Index: 4,
+		Labels: map[string]string{
+			"provider": "aliyun", "region": "cn-hangzhou", "network": "vpc-1",
+			"transports": "both",
+		},
+		Inner: model.Inner{ExternalAddr: "47.1.2.5:4433", InternalAddr: "10.0.0.3:4433"},
+	}})
+	if len(got) != 4 {
+		t.Fatalf("dual transport got %+v", got)
+	}
+	hasTCP := false
+	for _, c := range got {
+		if c.Transport == "tcp" {
+			hasTCP = true
+		}
+	}
+	if !hasTCP {
+		t.Fatalf("missing tcp candidate: %+v", got)
+	}
 }

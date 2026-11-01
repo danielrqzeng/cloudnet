@@ -64,31 +64,32 @@ func mgrHTTPClient(caFile string) (*http.Client, error) {
 
 func newProxyCmd() *cobra.Command {
 	var (
-		nodeID         uint32
-		listen         string
-		peer           string
-		ingress        string
-		endpointSocket string
-		certFile       string
-		keyFile        string
-		caFile         string
-		etcdEndpoints  string
-		nodeName       string
-		transport      string
-		passive        bool
-		etcdCA         string
-		etcdCert       string
-		etcdKey        string
-		crlFile        string
-		internalAddr   string
-		labelFlags     []string
-		mgrURL         string
-		autoRenew      bool
-		crlURL         string
-		crlRefresh     time.Duration
-		mgrCA          string
-		etcdUser       string
-		etcdPass       string
+		nodeID          uint32
+		listen          string
+		peer            string
+		ingress         string
+		endpointSocket  string
+		certFile        string
+		keyFile         string
+		caFile          string
+		etcdEndpoints   string
+		nodeName        string
+		transport       string
+		preferTransport string
+		passive         bool
+		etcdCA          string
+		etcdCert        string
+		etcdKey         string
+		crlFile         string
+		internalAddr    string
+		labelFlags      []string
+		mgrURL          string
+		autoRenew       bool
+		crlURL          string
+		crlRefresh      time.Duration
+		mgrCA           string
+		etcdUser        string
+		etcdPass        string
 	)
 	cmd := &cobra.Command{
 		Use:   "proxy",
@@ -169,7 +170,10 @@ func newProxyCmd() *cobra.Command {
 					}
 				}()
 			}
-			labels := map[string]string{"role": "proxy"}
+			labels := map[string]string{"role": "proxy", "transports": transport}
+			if transport == "both" {
+				labels["transports"] = "quic,tcp"
+			}
 			for _, raw := range labelFlags {
 				k, v, ok := strings.Cut(raw, "=")
 				if !ok || k == "" {
@@ -181,7 +185,7 @@ func newProxyCmd() *cobra.Command {
 				NodeID: nodeID, ListenAddr: listen, PeerAddr: peer,
 				IngressAddr: ingress, EndpointSocket: endpointSocket,
 				ServerTLS: serverTLS, ClientTLS: clientTLS,
-				Transport: transport, Passive: passive,
+				Transport: transport, PreferTransport: preferTransport, Passive: passive,
 			}
 			if mgrURL != "" {
 				client, err := mgrHTTPClient(mgrCA)
@@ -249,7 +253,8 @@ func newProxyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&nodeName, "node-name", "proxy-1", "node id written to etcd")
 	cmd.Flags().StringVar(&internalAddr, "internal", "", "private/VPC address advertised to peers")
 	cmd.Flags().StringArrayVar(&labelFlags, "label", nil, "node label key=value (repeatable)")
-	cmd.Flags().StringVar(&transport, "transport", "quic", "transport: quic or tcp")
+	cmd.Flags().StringVar(&transport, "transport", "quic", "transport: quic, tcp, or both")
+	cmd.Flags().StringVar(&preferTransport, "prefer-transport", "", "preferred transport when --transport=both: quic or tcp")
 	cmd.Flags().BoolVar(&passive, "passive", false, "do not listen; only dial peers (QUIC)")
 	cmd.Flags().StringVar(&etcdCA, "etcd-ca", "", "etcd CA certificate PEM")
 	cmd.Flags().StringVar(&etcdCert, "etcd-cert", "", "etcd client certificate PEM")
