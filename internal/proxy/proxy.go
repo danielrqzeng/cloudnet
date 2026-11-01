@@ -43,6 +43,7 @@ type Config struct {
 	Paths             *matrix.PathStore
 	ProbeInterval     time.Duration
 	PathProbeInterval time.Duration
+	WSListenAddr      string
 	IngressAddr       string
 	EndpointSocket    string
 	ServerTLS         *tls.Config
@@ -60,6 +61,7 @@ type Proxy struct {
 	mu       sync.Mutex
 	ln       *tunnel.Listener
 	tcpLn    *tunnel.TCPListener
+	wsLn     *tunnel.WSListener
 	ingress  net.Listener
 	peer     tunnel.Linker
 	links    map[uint32]tunnel.Linker
@@ -88,13 +90,25 @@ func New(cfg Config) *Proxy {
 func (p *Proxy) Addr() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.ln != nil {
+		return p.ln.Addr().String()
+	}
 	if p.tcpLn != nil {
 		return p.tcpLn.Addr().String()
 	}
-	if p.ln == nil {
+	if p.wsLn != nil {
+		return p.wsLn.Addr().String()
+	}
+	return ""
+}
+
+func (p *Proxy) WSAddr() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.wsLn == nil {
 		return ""
 	}
-	return p.ln.Addr().String()
+	return p.wsLn.Addr().String()
 }
 
 func (p *Proxy) IngressAddr() string {
@@ -171,9 +185,12 @@ func (p *Proxy) connectCandidates(ctx context.Context, id uint32, cands []Candid
 			dialCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			var link tunnel.Linker
 			var err error
-			if p.transportOf(c) == "tcp" {
+			switch p.transportOf(c) {
+			case "tcp":
 				link, err = tunnel.DialTCP(c.Addr, p.cfg.ClientTLS)
-			} else {
+			case "ws":
+				link, err = tunnel.DialWS(c.Addr, p.cfg.ClientTLS), nil
+			default:
 				link, err = tunnel.Dial(dialCtx, c.Addr, p.cfg.ClientTLS)
 			}
 			cancel()
@@ -229,11 +246,9 @@ func (p *Proxy) PeerTransport(id uint32) string {
 }
 
 func (p *Proxy) transportOf(c Candidate) string {
-	if p.cfg.Transport == "tcp" {
-		return "tcp"
-	}
-	if p.cfg.Transport == "quic" {
-		return "quic"
+	switch p.cfg.Transport {
+	case "tcp", "quic", "ws":
+		return p.cfg.Transport
 	}
 	if c.Transport != "" {
 		return c.Transport
@@ -246,7 +261,26 @@ func (p *Proxy) Run(ctx context.Context) error {
 	if p.cfg.Passive && p.cfg.Transport != "quic" {
 		return fmt.Errorf("passive mode requires QUIC")
 	}
+	switch p.cfg.Transport {
+	case "quic", "tcp", "both", "ws", "all":
+	default:
+		return fmt.Errorf("invalid transport %q", p.cfg.Transport)
+	}
+	needsWS := p.cfg.Transport == "ws" || p.cfg.Transport == "all" || p.cfg.WSListenAddr != ""
 	if p.cfg.Transport == "both" {
+		tcpLn, quicLn, err := listenBoth(p.cfg.ListenAddr, p.cfg.ServerTLS)
+		if err != nil {
+			return err
+		}
+		p.mu.Lock()
+		p.tcpLn = tcpLn
+		p.ln = quicLn
+		p.mu.Unlock()
+		defer tcpLn.Close()
+		defer quicLn.Close()
+		go p.acceptTCP(ctx, tcpLn)
+		go p.acceptQUIC(ctx, quicLn)
+	} else if p.cfg.Transport == "all" {
 		tcpLn, quicLn, err := listenBoth(p.cfg.ListenAddr, p.cfg.ServerTLS)
 		if err != nil {
 			return err
@@ -269,6 +303,8 @@ func (p *Proxy) Run(ctx context.Context) error {
 		p.mu.Unlock()
 		defer tl.Close()
 		go p.acceptTCP(ctx, tl)
+	} else if p.cfg.Transport == "ws" {
+		// handled below
 	} else if !p.cfg.Passive {
 		ln, err := tunnel.Listen(p.cfg.ListenAddr, p.cfg.ServerTLS)
 		if err != nil {
@@ -278,6 +314,21 @@ func (p *Proxy) Run(ctx context.Context) error {
 		p.ln = ln
 		p.mu.Unlock()
 		defer ln.Close()
+	}
+
+	if needsWS {
+		if p.cfg.WSListenAddr == "" {
+			return fmt.Errorf("ws transport requires --ws-listen")
+		}
+		wl, err := tunnel.ListenWS(p.cfg.WSListenAddr, p.cfg.ServerTLS)
+		if err != nil {
+			return fmt.Errorf("ws listen: %w", err)
+		}
+		p.mu.Lock()
+		p.wsLn = wl
+		p.mu.Unlock()
+		defer wl.Close()
+		go p.acceptWS(ctx, wl)
 	}
 
 	if p.cfg.IngressAddr != "" {
@@ -362,6 +413,16 @@ func listenBoth(addr string, tlsConf *tls.Config) (*tunnel.TCPListener, *tunnel.
 		return nil, nil, err
 	}
 	return tunnel.WrapTCPListener(tls.NewListener(tcpLn, tlsConf)), quicLn, nil
+}
+
+func (p *Proxy) acceptWS(ctx context.Context, wl *tunnel.WSListener) {
+	for {
+		stream, err := wl.Accept(ctx)
+		if err != nil {
+			return
+		}
+		go p.handleStream(ctx, stream)
+	}
 }
 
 func (p *Proxy) acceptTCP(ctx context.Context, tl *tunnel.TCPListener) {

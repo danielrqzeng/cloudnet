@@ -116,6 +116,17 @@ cloudnet proxy ... --transport both --prefer-transport tcp
 - 候选按 private → public、preferred transport → 其它、cost 排序；
 - PK 这类 UDP 质量差的区域可以 `--prefer-transport tcp`，骨干节点用 QUIC。
 
+WebSocket 作为可选通道：
+
+```bash
+cloudnet proxy ... --transport all --ws-listen 0.0.0.0:8443 --ws-external mgr-visible:8443
+```
+
+- `ws` 走 WSS，适合 HTTP 代理/受限网络；
+- 同一节点可同时监听 QUIC、TCP、WS；
+- 节点通过 `transports` label 通告，Discovery 生成对应候选；
+- WS 仍是 TCP 之上的可靠通道，不解决丢包，只改善穿透。
+
 ## 会话级质量
 
 入口 proxy 采样 1s/5s 桶，批量上报 mgr；mgr 用 SQLite 保存会话汇总与双向桶，默认保留 7 天，UI 可下钻时间线。见 [会话统计](docs/session-metrics.md)。

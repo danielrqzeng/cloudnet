@@ -66,7 +66,11 @@ func (d *Discovery) list(ctx context.Context) {
 
 func (d *Discovery) apply(regs []model.NodeRegistration) {
 	for _, r := range regs {
-		if r.Index == 0 || r.Index == d.self || r.Inner.ExternalAddr == "" {
+		if r.Index == 0 || r.Index == d.self {
+			continue
+		}
+		if r.Inner.ExternalAddr == "" && r.Inner.InternalAddr == "" &&
+			r.Inner.WSExternalAddr == "" && r.Inner.WSInternalAddr == "" {
 			continue
 		}
 		if d.addCandidates != nil {
@@ -95,11 +99,17 @@ func candidatesFor(selfLabels map[string]string, reg model.NodeRegistration) []p
 		add(reg.Inner.InternalAddr, "private", 0)
 	}
 	add(reg.Inner.ExternalAddr, "public", 1)
+	if reg.Inner.WSInternalAddr != "" && sameNetwork(selfLabels, reg.Labels) {
+		out = append(out, proxy.Candidate{Addr: reg.Inner.WSInternalAddr, Scope: "private", Transport: "ws", Cost: 0})
+	}
+	if reg.Inner.WSExternalAddr != "" {
+		out = append(out, proxy.Candidate{Addr: reg.Inner.WSExternalAddr, Scope: "public", Transport: "ws", Cost: 1})
+	}
 	return out
 }
 
 func transportsFor(label string) []string {
-	hasQ, hasT := false, false
+	hasQ, hasT, hasWS := false, false, false
 	for _, part := range strings.Split(label, ",") {
 		switch strings.TrimSpace(part) {
 		case "quic":
@@ -108,6 +118,10 @@ func transportsFor(label string) []string {
 			hasT = true
 		case "both":
 			hasQ, hasT = true, true
+		case "all":
+			hasQ, hasT, hasWS = true, true, true
+		case "ws":
+			hasWS = true
 		}
 	}
 	var out []string
@@ -117,7 +131,7 @@ func transportsFor(label string) []string {
 	if hasT {
 		out = append(out, "tcp")
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && !hasWS {
 		return []string{"quic"}
 	}
 	return out

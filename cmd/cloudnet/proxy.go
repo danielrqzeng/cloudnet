@@ -82,6 +82,9 @@ func newProxyCmd() *cobra.Command {
 		etcdKey         string
 		crlFile         string
 		internalAddr    string
+		wsListen        string
+		wsExternal      string
+		wsInternal      string
 		labelFlags      []string
 		mgrURL          string
 		autoRenew       bool
@@ -170,9 +173,24 @@ func newProxyCmd() *cobra.Command {
 					}
 				}()
 			}
+			scheme := "quic"
+			if transport == "tcp" {
+				scheme = "tcp"
+			} else if transport == "ws" {
+				scheme = "ws"
+			}
 			labels := map[string]string{"role": "proxy", "transports": transport}
-			if transport == "both" {
+			switch transport {
+			case "both":
 				labels["transports"] = "quic,tcp"
+			case "all":
+				labels["transports"] = "quic,tcp,ws"
+			}
+			if wsListen != "" && !strings.Contains(labels["transports"], "ws") {
+				labels["transports"] += ",ws"
+			}
+			if wsExternal == "" {
+				wsExternal = wsListen
 			}
 			for _, raw := range labelFlags {
 				k, v, ok := strings.Cut(raw, "=")
@@ -186,6 +204,7 @@ func newProxyCmd() *cobra.Command {
 				IngressAddr: ingress, EndpointSocket: endpointSocket,
 				ServerTLS: serverTLS, ClientTLS: clientTLS,
 				Transport: transport, PreferTransport: preferTransport, Passive: passive,
+				WSListenAddr: wsListen,
 			}
 			if mgrURL != "" {
 				client, err := mgrHTTPClient(mgrCA)
@@ -208,7 +227,10 @@ func newProxyCmd() *cobra.Command {
 						ID:     nodeName,
 						Index:  nodeID,
 						Labels: labels,
-						Inner:  model.Inner{Scheme: "quic", ExternalAddr: listen, InternalAddr: internalAddr},
+						Inner: model.Inner{
+							Scheme: scheme, ExternalAddr: listen, InternalAddr: internalAddr,
+							WSExternalAddr: wsExternal, WSInternalAddr: wsInternal,
+						},
 					}
 					go func() {
 						if err := node.NewAgent(cli, "/cloudnet", reg, 30*time.Second).Run(ctx); err != nil && ctx.Err() == nil {
@@ -252,8 +274,11 @@ func newProxyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&etcdEndpoints, "etcd", "", "comma-separated etcd endpoints (optional)")
 	cmd.Flags().StringVar(&nodeName, "node-name", "proxy-1", "node id written to etcd")
 	cmd.Flags().StringVar(&internalAddr, "internal", "", "private/VPC address advertised to peers")
+	cmd.Flags().StringVar(&wsListen, "ws-listen", "", "WebSocket listen address, e.g. 0.0.0.0:8443")
+	cmd.Flags().StringVar(&wsExternal, "ws-external", "", "WebSocket public address advertised to peers")
+	cmd.Flags().StringVar(&wsInternal, "ws-internal", "", "WebSocket private address advertised to peers")
 	cmd.Flags().StringArrayVar(&labelFlags, "label", nil, "node label key=value (repeatable)")
-	cmd.Flags().StringVar(&transport, "transport", "quic", "transport: quic, tcp, or both")
+	cmd.Flags().StringVar(&transport, "transport", "quic", "transport: quic, tcp, both, ws, or all")
 	cmd.Flags().StringVar(&preferTransport, "prefer-transport", "", "preferred transport when --transport=both: quic or tcp")
 	cmd.Flags().BoolVar(&passive, "passive", false, "do not listen; only dial peers (QUIC)")
 	cmd.Flags().StringVar(&etcdCA, "etcd-ca", "", "etcd CA certificate PEM")

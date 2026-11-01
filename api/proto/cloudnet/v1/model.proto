@@ -14,9 +14,11 @@ message ServiceCapability {
 }
 
 message Inner {
-  string scheme = 1;         // quic / tcp
+  string scheme = 1;         // quic / tcp / ws
   string external_addr = 2;  // empty = passive
   string internal_addr = 3;
+  string ws_external_addr = 4;
+  string ws_internal_addr = 5;
 }
 
 message NodeRegistration {

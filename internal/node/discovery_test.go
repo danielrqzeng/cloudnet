@@ -70,3 +70,18 @@ func TestDiscoveryCandidates(t *testing.T) {
 		t.Fatalf("missing tcp candidate: %+v", got)
 	}
 }
+
+func TestDiscoveryWebSocket(t *testing.T) {
+	var got []proxy.Candidate
+	d := NewDiscoveryCandidates(nil, "/cloudnet", 1, nil, func(index uint32, cands []proxy.Candidate) {
+		got = cands
+	})
+	d.apply([]model.NodeRegistration{{
+		ID: "ws-peer", Index: 5,
+		Labels: map[string]string{"transports": "ws"},
+		Inner:  model.Inner{Scheme: "ws", WSExternalAddr: "47.1.2.6:8443"},
+	}})
+	if len(got) != 1 || got[0].Transport != "ws" || got[0].Addr != "47.1.2.6:8443" {
+		t.Fatalf("got %+v", got)
+	}
+}

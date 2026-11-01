@@ -23,9 +23,11 @@ type ServiceCapability struct {
 
 // Inner is the node's underlay connectivity for overlay links.
 type Inner struct {
-	Scheme       string `json:"scheme"` // quic / tcp
-	ExternalAddr string `json:"external_addr"`
-	InternalAddr string `json:"internal_addr"`
+	Scheme         string `json:"scheme"` // quic / tcp / ws
+	ExternalAddr   string `json:"external_addr"`
+	InternalAddr   string `json:"internal_addr"`
+	WSExternalAddr string `json:"ws_external_addr,omitempty"`
+	WSInternalAddr string `json:"ws_internal_addr,omitempty"`
 }
 
 // NodeRegistration is the record a node writes to etcd.
@@ -41,12 +43,14 @@ func (r NodeRegistration) Validate() error {
 	if r.ID == "" {
 		return fmt.Errorf("id is required")
 	}
-	if r.Inner.Scheme != "quic" && r.Inner.Scheme != "tcp" {
-		return fmt.Errorf("inner.scheme must be quic or tcp")
+	if r.Inner.Scheme != "quic" && r.Inner.Scheme != "tcp" && r.Inner.Scheme != "ws" {
+		return fmt.Errorf("inner.scheme must be quic, tcp, or ws")
 	}
 	for name, addr := range map[string]string{
-		"external_addr": r.Inner.ExternalAddr,
-		"internal_addr": r.Inner.InternalAddr,
+		"external_addr":    r.Inner.ExternalAddr,
+		"internal_addr":    r.Inner.InternalAddr,
+		"ws_external_addr": r.Inner.WSExternalAddr,
+		"ws_internal_addr": r.Inner.WSInternalAddr,
 	} {
 		if addr == "" {
 			continue
