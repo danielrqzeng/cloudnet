@@ -107,7 +107,7 @@ Discovery 对同 `provider+region+network` 的节点优先生成 private 候选�
 
 ## 会话级质量
 
-入口 proxy 在通道关闭时写入 `SessionStats`，mgr API/UI/`ctl sessions` 可查，见 [会话统计](docs/session-metrics.md)。
+入口 proxy 采样 1s/5s 桶，批量上报 mgr；mgr 用 SQLite 保存会话汇总与双向桶，默认保留 7 天，UI 可下钻时间线。见 [会话统计](docs/session-metrics.md)。
 
 ## Embed 控制面
 

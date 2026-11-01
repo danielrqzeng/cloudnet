@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -271,5 +272,55 @@ func TestSessionsAPI(t *testing.T) {
 	}
 	if len(out.Sessions) != 1 || out.Sessions[0].Session != 7 {
 		t.Fatalf("got %+v", out.Sessions)
+	}
+}
+
+func TestSessionBatchAPI(t *testing.T) {
+	s, ts := testServer(t)
+	defer ts.Close()
+	store, err := session.OpenSQLite(filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	s.SetSessionStore(store)
+
+	now := time.Now()
+	st := session.Stats{
+		Session: 9, NodeID: 1, SrcNode: 1, DstNode: 2, Port: 9000,
+		Scheme: "tcp", Start: now, End: now.Add(time.Second),
+		DurationMS: 1000, BytesIn: 10, BytesOut: 20, CloseReason: "eof",
+	}
+	batch := session.Batch{
+		Stats: []session.Stats{st},
+		Buckets: []session.Bucket{
+			{NodeID: 1, Session: 9, Start: now, Direction: "up", Bytes: 10},
+		},
+	}
+	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/session-batches", "", batch)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ingest status %d", resp.StatusCode)
+	}
+	resp, err = http.Get(ts.URL + "/api/v1/sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var list struct {
+		Sessions []session.Stats `json:"sessions"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Sessions) != 1 {
+		t.Fatalf("sessions %d", len(list.Sessions))
+	}
+	detail, err := http.Get(ts.URL + "/api/v1/sessions/" + st.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detail.Body.Close()
+	if detail.StatusCode != http.StatusOK {
+		t.Fatalf("detail %d", detail.StatusCode)
 	}
 }

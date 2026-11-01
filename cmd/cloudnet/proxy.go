@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"log"
@@ -24,6 +26,7 @@ import (
 	"github.com/yourorg/cloudnet/internal/pki"
 	"github.com/yourorg/cloudnet/internal/proxy"
 	"github.com/yourorg/cloudnet/internal/renew"
+	"github.com/yourorg/cloudnet/internal/session"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
 
@@ -41,6 +44,22 @@ func fetchCRL(ctx context.Context, url string) ([]byte, error) {
 		return nil, fmt.Errorf("crl status %s", resp.Status)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+}
+
+func mgrHTTPClient(caFile string) (*http.Client, error) {
+	tr := &http.Transport{}
+	if caFile != "" {
+		pemBytes, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, err
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pemBytes) {
+			return nil, fmt.Errorf("invalid mgr CA")
+		}
+		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
+	}
+	return &http.Client{Transport: tr, Timeout: 10 * time.Second}, nil
 }
 
 func newProxyCmd() *cobra.Command {
@@ -67,6 +86,7 @@ func newProxyCmd() *cobra.Command {
 		autoRenew      bool
 		crlURL         string
 		crlRefresh     time.Duration
+		mgrCA          string
 		etcdUser       string
 		etcdPass       string
 	)
@@ -163,6 +183,15 @@ func newProxyCmd() *cobra.Command {
 				ServerTLS: serverTLS, ClientTLS: clientTLS,
 				Transport: transport, Passive: passive,
 			}
+			if mgrURL != "" {
+				client, err := mgrHTTPClient(mgrCA)
+				if err != nil {
+					return err
+				}
+				sink := session.NewHTTPSink(mgrURL+"/api/v1/session-batches", client)
+				defer sink.Close()
+				cfg.SessionSink = sink
+			}
 
 			var etcdCli *clientv3.Client
 			if etcdEndpoints != "" {
@@ -201,7 +230,7 @@ func newProxyCmd() *cobra.Command {
 			}
 			if autoRenew && mgrURL != "" {
 				go renew.Run(ctx, renew.Config{
-					MgrURL: mgrURL, StateDir: filepath.Dir(certFile),
+					MgrURL: mgrURL, MgrCA: mgrCA, StateDir: filepath.Dir(certFile),
 					RenewBefore: 24 * time.Hour, Interval: time.Hour,
 				})
 			}
@@ -229,6 +258,7 @@ func newProxyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&mgrURL, "mgr", "", "mgr base URL for certificate renewal")
 	cmd.Flags().BoolVar(&autoRenew, "auto-renew", false, "renew the certificate and reload it per handshake")
 	cmd.Flags().StringVar(&crlURL, "crl-url", "", "mgr CRL URL to fetch periodically")
+	cmd.Flags().StringVar(&mgrCA, "mgr-ca", "", "mgr HTTPS CA certificate")
 	cmd.Flags().DurationVar(&crlRefresh, "crl-refresh", time.Hour, "CRL refresh interval")
 	cmd.Flags().StringVar(&etcdUser, "etcd-user", "", "etcd username")
 	cmd.Flags().StringVar(&etcdPass, "etcd-password", "", "etcd password")

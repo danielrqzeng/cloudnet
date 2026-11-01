@@ -42,6 +42,9 @@ input[type=password]{width:16rem}
 <table id="nodes"><thead><tr><th>ID</th><th>Index</th><th>Labels</th><th>Inner</th></tr></thead><tbody></tbody></table>
 <h2>会话</h2>
 <table id="sessions"><thead><tr><th>时间</th><th>源→目标</th><th>协议</th><th>链路</th><th>耗时</th><th>字节 in/out</th><th>RTT</th><th>关闭</th></tr></thead><tbody></tbody></table>
+<h3 id="session-title"></h3>
+<table id="session-buckets"><thead><tr><th>时间</th><th>方向</th><th>字节</th><th>包</th><th>丢包</th><th>RTT</th><th>Jitter</th></tr></thead><tbody></tbody></table>
+
 <h2>矩阵</h2>
 <pre id="topology">loading…</pre>
 <h2>配置</h2>
@@ -69,6 +72,16 @@ function putConfig(){
   const v=document.getElementById('cval').value;
   call('PUT','/api/v1/config/'+encodeURIComponent(k),{value:v});
 }
+async function showSession(id){
+  const d=await (await fetch('/api/v1/sessions/'+encodeURIComponent(id))).json();
+  document.querySelector('#session-title').textContent='会话 '+id;
+  const tb=document.querySelector('#session-buckets tbody'); tb.innerHTML='';
+  for(const b of d.buckets||[]){
+    const tr=document.createElement('tr');
+    tr.innerHTML='<td>'+new Date(b.start).toLocaleTimeString()+'</td><td>'+b.direction+'</td><td>'+b.bytes+'</td><td>'+b.packets+'</td><td>'+(b.loss*100).toFixed(2)+'%</td><td>'+(b.rtt_ms?b.rtt_ms.toFixed(1)+'ms':'-')+'</td><td>'+(b.jitter_ms?b.jitter_ms.toFixed(1)+'ms':'-')+'</td>';
+    tb.appendChild(tr);
+  }
+}
 async function refresh(){
   try{
     const n=await (await fetch('/api/v1/nodes')).json();
@@ -82,6 +95,8 @@ async function refresh(){
     const stb=document.querySelector('#sessions tbody'); stb.innerHTML='';
     for(const x of ss.sessions||[]){
       const tr=document.createElement('tr');
+      tr.style.cursor='pointer';
+      tr.onclick=()=>showSession(x.node_id+'-'+x.session);
       tr.innerHTML='<td>'+new Date(x.start).toLocaleString()+'</td><td>'+x.src_node+'→'+x.dst_node+':'+x.port+'</td><td>'+x.scheme+'</td><td>'+(x.scope||'-')+'</td><td>'+x.duration_ms+'ms</td><td>'+x.bytes_in+' / '+x.bytes_out+'</td><td>'+(x.rtt_ms?x.rtt_ms.toFixed(1)+'ms':'-')+'</td><td>'+x.close_reason+'</td>';
       stb.appendChild(tr);
     }

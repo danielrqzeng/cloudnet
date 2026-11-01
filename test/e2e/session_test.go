@@ -47,10 +47,11 @@ func TestSessionStats(t *testing.T) {
 	waitFor(t, "proxy B", func() bool { return pB.Addr() != "" })
 
 	kv := matrix.NewMemoryKV()
+	sink := session.NewMemorySink()
 	pA := proxy.New(proxy.Config{
 		NodeID: 1, ListenAddr: "127.0.0.1:0", PeerAddr: pB.Addr(),
 		IngressAddr: "127.0.0.1:0", EndpointSocket: filepath.Join(t.TempDir(), "unused.sock"),
-		KV: kv, Prefix: "/cn",
+		KV: kv, Prefix: "/cn", SessionSink: sink,
 		ServerTLS: p1Server, ClientTLS: p1Client,
 	})
 	go func() { _ = pA.Run(ctx) }()
@@ -104,5 +105,17 @@ func TestSessionStats(t *testing.T) {
 	}
 	if st.BytesIn < 5 || st.BytesOut < 5 {
 		t.Fatalf("bytes in/out = %d/%d", st.BytesIn, st.BytesOut)
+	}
+
+	select {
+	case batch := <-sink.Batches:
+		if len(batch.Stats) != 1 || len(batch.Buckets) < 2 {
+			t.Fatalf("batch stats=%d buckets=%d", len(batch.Stats), len(batch.Buckets))
+		}
+		if batch.Stats[0].BytesIn < 5 || batch.Stats[0].BytesOut < 5 {
+			t.Fatalf("batch stats %+v", batch.Stats[0])
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no bucket batch")
 	}
 }

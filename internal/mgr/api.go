@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
@@ -314,6 +316,31 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	type response struct {
 		Sessions []session.Stats `json:"sessions"`
 	}
+	if s.sessionStore != nil {
+		filter := session.Filter{Since: time.Now().Add(-24 * time.Hour), Limit: 100}
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 1000 {
+				filter.Limit = n
+			}
+		}
+		if raw := r.URL.Query().Get("since"); raw != "" {
+			if d, err := time.ParseDuration(raw); err == nil {
+				filter.Since = time.Now().Add(-d)
+			}
+		}
+		if raw := r.URL.Query().Get("node"); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil {
+				filter.NodeID = uint32(n)
+			}
+		}
+		rows, err := s.sessionStore.List(r.Context(), filter)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, response{Sessions: rows})
+		return
+	}
 	if s.sessions == nil {
 		writeJSON(w, http.StatusOK, response{})
 		return
@@ -358,6 +385,40 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		out = out[:limit]
 	}
 	writeJSON(w, http.StatusOK, response{Sessions: out})
+}
+
+func (s *Server) ingestSessionBatch(w http.ResponseWriter, r *http.Request) {
+	if s.sessionStore == nil {
+		writeError(w, http.StatusNotImplemented, "session store not configured")
+		return
+	}
+	var batch session.Batch
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&batch); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.sessionStore.Ingest(r.Context(), batch); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"stats": len(batch.Stats), "buckets": len(batch.Buckets)})
+}
+
+func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
+	if s.sessionStore == nil {
+		writeError(w, http.StatusNotImplemented, "session store not configured")
+		return
+	}
+	st, buckets, err := s.sessionStore.Get(r.Context(), r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session": st, "buckets": buckets})
 }
 
 func (s *Server) topology(w http.ResponseWriter, _ *http.Request) {

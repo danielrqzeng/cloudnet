@@ -38,6 +38,7 @@ type Config struct {
 	KV                matrix.KV
 	Prefix            string
 	ConfigStore       *config.Store
+	SessionSink       session.Sink
 	Paths             *matrix.PathStore
 	ProbeInterval     time.Duration
 	PathProbeInterval time.Duration
@@ -421,7 +422,41 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 		return
 	}
 	start := time.Now()
-	outBytes, inBytes, reason := bridgeStats(conn, stream)
+	var tracker *session.Tracker
+	if p.cfg.SessionSink != nil {
+		port, _ := tunnel.ParsePort(open.Payload)
+		scheme := "tcp"
+		if open.Flags&tunnel.FlagUDP != 0 {
+			scheme = "udp"
+		}
+		st := session.Stats{
+			Session: open.Session, NodeID: p.cfg.NodeID,
+			SrcNode: p.cfg.NodeID, DstNode: open.DstNode, Port: port,
+			Scheme: scheme, Scope: p.PeerScope(open.DstNode),
+		}
+		if p.cfg.Paths != nil {
+			if m, ok := p.cfg.Paths.Get(p.cfg.NodeID, open.DstNode); ok {
+				st.RTTms, st.Loss = m.RTTms, m.Loss
+			}
+		}
+		tracker = session.NewTracker(st, p.cfg.SessionSink)
+		tracker.Start(ctx)
+	}
+	outBytes, inBytes, reason := bridgeStats(conn, stream,
+		func(n int) {
+			if tracker != nil {
+				tracker.AddOut(uint64(n))
+			}
+		},
+		func(n int) {
+			if tracker != nil {
+				tracker.AddIn(uint64(n))
+			}
+		},
+	)
+	if tracker != nil {
+		tracker.Stop(reason)
+	}
 	p.recordSession(open, start, inBytes, outBytes, reason)
 }
 
@@ -656,12 +691,12 @@ func (p *Proxy) serveLocal(_ context.Context, conn io.ReadWriteCloser, open tunn
 }
 
 func bridge(a, b io.ReadWriteCloser) {
-	_, _, _ = bridgeStats(a, b)
+	_, _, _ = bridgeStats(a, b, nil, nil)
 }
 
-func bridgeStats(a, b io.ReadWriteCloser) (uint64, uint64, string) {
-	ab := &countingWriter{w: a}
-	ba := &countingWriter{w: b}
+func bridgeStats(a, b io.ReadWriteCloser, onOut, onIn func(int)) (uint64, uint64, string) {
+	ab := &countingWriter{w: a, onWrite: onOut}
+	ba := &countingWriter{w: b, onWrite: onIn}
 	go func() {
 		_, _ = io.Copy(ab, b)
 		_ = a.Close()
@@ -678,13 +713,17 @@ func bridgeStats(a, b io.ReadWriteCloser) (uint64, uint64, string) {
 }
 
 type countingWriter struct {
-	w io.Writer
-	n atomic.Uint64
+	w       io.Writer
+	n       atomic.Uint64
+	onWrite func(int)
 }
 
 func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n.Add(uint64(n))
+	if c.onWrite != nil {
+		c.onWrite(n)
+	}
 	return n, err
 }
 

@@ -9,6 +9,7 @@ import (
 	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/pki"
 	"github.com/yourorg/cloudnet/internal/registry"
+	"github.com/yourorg/cloudnet/internal/session"
 )
 
 // Server is the CloudNet management plane: a small HTTP API over the
@@ -25,6 +26,7 @@ type Server struct {
 	ready         func(context.Context) error
 	provisioner   NodeProvisioner
 	sessions      matrix.KV
+	sessionStore  session.Store
 	sessionPrefix string
 	started       time.Time
 }
@@ -56,6 +58,8 @@ func (s *Server) SetSessions(kv matrix.KV, prefix string) {
 	s.sessions, s.sessionPrefix = kv, prefix
 }
 
+func (s *Server) SetSessionStore(store session.Store) { s.sessionStore = store }
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
@@ -68,6 +72,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/join", s.join)
 	mux.HandleFunc("GET /api/v1/topology", s.topology)
 	mux.HandleFunc("GET /api/v1/sessions", s.listSessions)
+	mux.HandleFunc("GET /api/v1/sessions/{id}", s.getSession)
+	mux.HandleFunc("POST /api/v1/session-batches", s.ingestSessionBatch)
 	mux.HandleFunc("GET /api/v1/config/{key}", s.getConfig)
 	mux.HandleFunc("PUT /api/v1/config/{key}", s.admin(s.putConfig))
 	mux.HandleFunc("POST /api/v1/revoke", s.admin(s.revoke))
@@ -84,4 +90,11 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+func (s *Server) CleanupSessions(ctx context.Context, retain time.Duration) error {
+	if s.sessionStore == nil {
+		return nil
+	}
+	return s.sessionStore.Cleanup(ctx, time.Now().Add(-retain))
 }

@@ -1,14 +1,16 @@
 # 会话级质量统计
 
-数据通道关闭时，入口 proxy 生成一条 `SessionStats`，写入 etcd：
+入口 proxy 把每条数据通道采样成 **1s 桶**，每 **5s** 批量上报 mgr；会话关闭时再补一条汇总和剩余桶。
+mgr 用 SQLite 保存，默认保留 **7 天**。
 
 ```text
-/cloudnet/sessions/{node_id}/{session_id}
+proxy: Tracker(1s buckets, 5s flush) --HTTP batch--> mgr: SQLite
+                                                   └── Web UI / ctl sessions
 ```
 
-mgr 读取并聚合，Web UI 和 `ctl sessions` 展示最近会话。
+## 数据模型
 
-## 字段
+汇总：
 
 ```json
 {
@@ -18,9 +20,10 @@ mgr 读取并聚合，Web UI 和 `ctl sessions` 展示最近会话。
   "dst_node": 2,
   "port": 9000,
   "scheme": "tcp",
-  "start": "2026-10-31T12:00:00Z",
-  "end": "2026-10-31T12:00:05Z",
-  "duration_ms": 5000,
+  "scope": "private",
+  "start": "2026-11-01T10:00:00Z",
+  "end": "2026-11-01T10:05:00Z",
+  "duration_ms": 300000,
   "bytes_in": 123456,
   "bytes_out": 654321,
   "rtt_ms": 12.4,
@@ -29,25 +32,69 @@ mgr 读取并聚合，Web UI 和 `ctl sessions` 展示最近会话。
 }
 ```
 
-- `bytes_in`：客户端 → overlay；
-- `bytes_out`：overlay → 客户端；
-- UDP 当前统计的是帧字节（含 datagram 头），不是纯 payload；
-- `rtt_ms/loss` 来自该节点上已有路径探测数据，没有则为 0；
-- `close_reason`：`eof` 或 `error`；
-- `scope`：入口链路是 `private` 还是 `public`。
+时间桶：
 
-## 查询
-
-```bash
-cloudnet ctl --mgr https://mgr:8443 sessions --limit 20
-curl -k https://mgr:8443/api/v1/sessions?limit=20
+```json
+{
+  "node_id": 1,
+  "session": 1740000000000000000,
+  "start": "2026-11-01T10:00:05Z",
+  "direction": "up",
+  "bytes": 12000,
+  "packets": 300,
+  "loss": 0.02,
+  "rtt_ms": 80,
+  "jitter_ms": 12,
+  "retransmits": 3,
+  "seq_gap": 0
+}
 ```
 
-mgr UI 首页有“会话”表。
+- `up`：客户端 → 目标；
+- `down`：目标 → 客户端；
+- 当前 TCP 的 `packets/retransmits` 为 0，后续接 QUIC 统计；
+- UDP datagram 的 `seq_gap/jitter` 在不可靠模式接入后填充。
 
-## 当前范围
+## 存储
 
-- 只有**入口 proxy**上报，目标 endpoint 不重复上报；
-- 不做逐包统计，只在关闭时写一条汇总；
-- 没有 TTL/自动清理；mgr 查询默认只看最近 24h；
-- 后续可加 endpoint 视角、p50/p95/p99 直方图、UDP 序号丢包统计。
+默认：
+
+```text
+mgr --session-db /var/lib/cloudnet/mgr/sessions.db
+```
+
+表：
+
+- `sessions`：汇总；
+- `session_buckets`：1s/5s 桶，主键 `(id, bucket_start, direction)`。
+
+7 天清理：
+
+- mgr 每小时执行 `Cleanup(now-7d)`；
+- 删除 `session_buckets.bucket_start < now-7d` 和 `sessions.end_at < now-7d`。
+
+`--session-db ""` 可关闭存储（只保留旧版 etcd 汇总）。
+
+## API / UI
+
+```text
+POST /api/v1/session-batches      # proxy 批量写入
+GET  /api/v1/sessions?limit=20&since=24h&node=1
+GET  /api/v1/sessions/{id}        # 汇总 + 桶
+```
+
+`cloudnet ctl sessions --limit 20` 查最近会话；mgr 首页点击会话行可看时间桶。
+
+## 批量与丢失策略
+
+- 每 5s flush 一次，避免逐秒写库；
+- sink 队列满时丢弃，指标不阻塞数据面；
+- 会话关闭强制 flush 汇总；
+- 允许短时间丢失最后几个桶，不影响主链路。
+
+## 边界
+
+- 只有入口 proxy 上报；
+- TCP 的 RTT/loss 来自路径探测，不是每流测量；
+- UDP 的 seq/jitter 要等不可靠模式；
+- SQLite 适合单 mgr/中小规模，规模更大切 PostgreSQL/TimescaleDB。

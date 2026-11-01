@@ -75,6 +75,7 @@ cloudnet mgr \
   --tls-cert /etc/cloudnet/mgr.pem \
   --tls-key /etc/cloudnet/mgr-key.pem \
   --state-dir /var/lib/cloudnet/mgr \
+  --session-db /var/lib/cloudnet/mgr/sessions.db \
   --admin-token "$CLOUDNET_ADMIN_TOKEN" \
   --join-secret "$CLOUDNET_JOIN_SECRET" \
   --etcd 127.0.0.1:2379 \
@@ -213,6 +214,9 @@ nc 127.0.0.1 18080
 ```bash
 # CA（最重要）
 tar czf cloudnet-ca-$(date +%F).tgz -C /var/lib/cloudnet/mgr ca.pem ca-key.pem
+
+# 会话质量库（可选）
+cp /var/lib/cloudnet/mgr/sessions.db /var/backups/sessions-$(date +%F).db
 
 # etcd
 etcdctl snapshot save /var/backups/etcd-$(date +%F).db

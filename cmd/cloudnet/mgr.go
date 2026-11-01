@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/yourorg/cloudnet/internal/mgr"
 	"github.com/yourorg/cloudnet/internal/pki"
 	"github.com/yourorg/cloudnet/internal/registry"
+	"github.com/yourorg/cloudnet/internal/session"
 )
 
 func newMgrCmd() *cobra.Command {
@@ -40,6 +42,7 @@ func newMgrCmd() *cobra.Command {
 		tlsKey     string
 		etcdUser   string
 		etcdPass   string
+		sessionDB  string
 	)
 	cmd := &cobra.Command{
 		Use:   "mgr",
@@ -81,6 +84,17 @@ func newMgrCmd() *cobra.Command {
 				tokens = pki.NewTokenStore(secret)
 			}
 			srv := mgr.NewServer(store, adminToken, ca, tokens, endpoints)
+			if sessionDB != "" {
+				if err := os.MkdirAll(filepath.Dir(sessionDB), 0o700); err != nil {
+					return err
+				}
+				sessionStore, err := session.OpenSQLite(sessionDB)
+				if err != nil {
+					return err
+				}
+				defer sessionStore.Close()
+				srv.SetSessionStore(sessionStore)
+			}
 			if etcdCli != nil {
 				srv.SetRevocations(pki.NewKVRevocations(matrix.NewEtcdKV(etcdCli), "/cloudnet"))
 			} else {
@@ -97,6 +111,21 @@ func newMgrCmd() *cobra.Command {
 
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+
+			if sessionDB != "" {
+				go func() {
+					ticker := time.NewTicker(time.Hour)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case <-ticker.C:
+							_ = srv.CleanupSessions(ctx, 7*24*time.Hour)
+						}
+					}
+				}()
+			}
 
 			if etcdCli != nil {
 				srv.SetReady(func(ctx context.Context) error {
@@ -151,6 +180,7 @@ func newMgrCmd() *cobra.Command {
 	cmd.Flags().StringVar(&tlsKey, "tls-key", "", "mgr HTTPS key")
 	cmd.Flags().StringVar(&etcdUser, "etcd-user", "", "etcd admin username (for RBAC provisioning)")
 	cmd.Flags().StringVar(&etcdPass, "etcd-password", "", "etcd admin password")
+	cmd.Flags().StringVar(&sessionDB, "session-db", "./var/mgr/sessions.db", "SQLite session store (empty disables)")
 	return cmd
 }
 
