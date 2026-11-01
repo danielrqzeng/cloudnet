@@ -96,7 +96,7 @@ func TestDialPacketThroughOverlay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pc, err := n.DialPacket(ctx, 2, uint16(backendPort))
+	pc, err := n.DialPacketMulti(ctx, 2, uint16(backendPort), []string{"127.0.0.1:1", pA.IngressAddr()})
 	if err != nil {
 		t.Fatal(err)
 	}

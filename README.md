@@ -142,6 +142,22 @@ cloudnet proxy ... --transit --label provider=aliyun --label region=sg --label n
 - etcd delete 会触发 `RemovePeer`，不再保留死节点；
 - 入口算路时如果下一跳不可用，会跳过该节点并在 3 次内选备选路径（`TestPathFailoverSkipsUnavailableHop`）。
 
+## UDP 多入口回退
+
+```go
+pc, _ := node.DialPacketMulti(ctx, 2, 5353, []string{
+    "proxy-a:17000",
+    "proxy-b:17000",
+})
+```
+
+- 使用同一个 `session_id` 连接第一个可用入口；
+- 连接/读写失败时切到下一个入口；
+- endpoint 按 session 复用同一个后端 UDP socket；
+- datagram 带 `Seq`，重复包按 seq 去重。
+
+当前是主备回退，不是双发/多路径并行。
+
 ## 会话级质量
 
 入口 proxy 采样 1s/5s 桶，批量上报 mgr；mgr 用 SQLite 保存会话汇总与双向桶，默认保留 7 天，UI 可下钻时间线。见 [会话统计](docs/session-metrics.md)。
