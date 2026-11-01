@@ -172,3 +172,20 @@ func (pq *priorityQueue) Pop() any {
 	*pq = old[:n-1]
 	return it
 }
+
+// ShortestPathAvoiding computes a path that does not traverse blocked nodes.
+func (g *Graph) ShortestPathAvoiding(src, dst uint32, blocked map[uint32]bool) ([]uint32, float64, error) {
+	if len(blocked) == 0 {
+		return g.ShortestPath(src, dst)
+	}
+	g.mu.RLock()
+	filtered := New()
+	for e, m := range g.links {
+		if blocked[e.From] || blocked[e.To] {
+			continue
+		}
+		filtered.links[e] = m
+	}
+	g.mu.RUnlock()
+	return filtered.ShortestPath(src, dst)
+}

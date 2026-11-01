@@ -139,7 +139,8 @@ cloudnet proxy ... --transit --label provider=aliyun --label region=sg --label n
 - 同 region：互连；
 - 跨 region：只连 `transit=true` 的锚点；
 - 没有 region label 时保持旧的“连接所有节点”行为；
-- etcd delete 会触发 `RemovePeer`，不再保留死节点。
+- etcd delete 会触发 `RemovePeer`，不再保留死节点；
+- 入口算路时如果下一跳不可用，会跳过该节点并在 3 次内选备选路径（`TestPathFailoverSkipsUnavailableHop`）。
 
 ## 会话级质量
 

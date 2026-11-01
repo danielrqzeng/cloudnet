@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,6 +22,8 @@ import (
 )
 
 // Candidate is one address option for a peer.
+var errNoRoute = errors.New("no route")
+
 type Candidate struct {
 	Addr      string
 	Scope     string // private or public
@@ -542,17 +545,38 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 		p.serveLocal(ctx, conn, open)
 		return
 	}
-	link := p.routeTo(&open)
-	if link == nil {
+	blocked := map[uint32]bool{}
+	var stream tunnel.Stream
+	for attempt := 0; attempt < 3; attempt++ {
+		link, path, err := p.routeTo(&open, blocked)
+		if err != nil || link == nil {
+			if len(path) > 1 {
+				blocked[path[1]] = true
+				continue
+			}
+			break
+		}
+		s, err := link.Open(ctx)
+		if err != nil {
+			if len(path) > 1 {
+				blocked[path[1]] = true
+				continue
+			}
+			break
+		}
+		if err := tunnel.WriteFrame(s, open); err != nil {
+			_ = s.Close()
+			if len(path) > 1 {
+				blocked[path[1]] = true
+				continue
+			}
+			break
+		}
+		stream = s
+		break
+	}
+	if stream == nil {
 		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
-		return
-	}
-	stream, err := link.Open(ctx)
-	if err != nil {
-		return
-	}
-	if err := tunnel.WriteFrame(stream, open); err != nil {
-		_ = stream.Close()
 		return
 	}
 	start := time.Now()
@@ -640,22 +664,25 @@ func (p *Proxy) currentGraph() *topology.Graph {
 }
 
 // routeTo applies the matrix graph (or M0 peer fallback) and fills the hop list.
-func (p *Proxy) routeTo(open *tunnel.Frame) tunnel.Linker {
+func (p *Proxy) routeTo(open *tunnel.Frame, blocked map[uint32]bool) (tunnel.Linker, []uint32, error) {
 	graph := p.currentGraph()
 	if graph != nil {
-		path, _, err := graph.ShortestPath(p.cfg.NodeID, open.DstNode)
+		path, _, err := graph.ShortestPathAvoiding(p.cfg.NodeID, open.DstNode, blocked)
 		if err != nil || len(path) < 2 {
-			return nil
+			return nil, nil, errNoRoute
 		}
 		open.HopList = append([]uint32(nil), path[1:]...)
 		open.Hops = 0
 		open.TTL = topology.MaxHops
-		return p.linkFor(open.HopList[0])
+		return p.linkFor(path[1]), path, nil
 	}
 	if l := p.linkFor(open.DstNode); l != nil {
-		return l
+		return l, nil, nil
 	}
-	return p.peerLink()
+	if peer := p.peerLink(); peer != nil {
+		return peer, nil, nil
+	}
+	return nil, nil, errNoRoute
 }
 
 func (p *Proxy) handleLink(ctx context.Context, link *tunnel.Link) {
@@ -786,8 +813,8 @@ func (p *Proxy) probePath(parent context.Context, dst uint32) {
 		Type: tunnel.TypePing, Session: uint64(time.Now().UnixNano()),
 		SrcNode: p.cfg.NodeID, DstNode: dst,
 	}
-	link := p.routeTo(&f)
-	if link == nil {
+	link, _, err := p.routeTo(&f, nil)
+	if err != nil || link == nil {
 		return
 	}
 	stream, err := link.Open(ctx)

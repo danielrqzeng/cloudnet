@@ -51,3 +51,17 @@ func TestShortestPathPrefersLowerLoss(t *testing.T) {
 		t.Fatalf("path %v", path)
 	}
 }
+
+func TestShortestPathAvoiding(t *testing.T) {
+	g := New()
+	g.SetLink(1, 3, Metrics{RTTms: 1})
+	g.SetLink(3, 2, Metrics{RTTms: 1})
+	g.SetLink(1, 2, Metrics{RTTms: 100})
+	path, _, err := g.ShortestPathAvoiding(1, 2, map[uint32]bool{3: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(path) != 2 || path[1] != 2 {
+		t.Fatalf("path %v", path)
+	}
+}
