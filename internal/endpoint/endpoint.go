@@ -656,6 +656,10 @@ func (e *Endpoint) deliverUDP(conn net.Conn, port uint16, session uint64) {
 		switch f.Type {
 		case tunnel.TypeDatagram:
 			d.handle(conn, f)
+		case tunnel.TypePing:
+			_ = tunnel.WriteFrame(conn, tunnel.Frame{
+				Type: tunnel.TypePong, Session: session, Payload: f.Payload,
+			})
 		case tunnel.TypeRst, tunnel.TypeFin:
 			return
 		}

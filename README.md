@@ -158,6 +158,8 @@ pc, _ := node.DialPacketMulti(ctx, 2, 5353, []string{
 
 当前是主备回退，不是双发/多路径并行。
 
+通道带 1s 心跳、3s 失活阈值；断线后自动切到下一个 ingress。endpoint 对 `PING` 回 `PONG`，同一个 `session_id` 复用后端 UDP socket。
+
 ## 会话级质量
 
 入口 proxy 采样 1s/5s 桶，批量上报 mgr；mgr 用 SQLite 保存会话汇总与双向桶，默认保留 7 天，UI 可下钻时间线。见 [会话统计](docs/session-metrics.md)。
