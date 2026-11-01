@@ -582,7 +582,8 @@ func (d *udpDelivery) start(e *Endpoint, session uint64) {
 				continue
 			}
 			_ = tunnel.WriteFrame(active, tunnel.Frame{
-				Type: tunnel.TypeDatagram, Session: session, Seq: seq, Payload: buf[:n],
+				Type: tunnel.TypeDatagram, Session: session, Seq: seq,
+				Stream: uint32(time.Now().UnixMilli()), Payload: buf[:n],
 			})
 		}
 	}()
@@ -634,7 +635,7 @@ func (e *Endpoint) delivery(session uint64, port uint16) *udpDelivery {
 	if err != nil {
 		return nil
 	}
-	d := &udpDelivery{port: port, backend: backend, seen: make(map[uint32]time.Time)}
+	d := &udpDelivery{port: port, backend: backend, outSeq: 1, seen: make(map[uint32]time.Time)}
 	e.deliveries[session] = d
 	d.start(e, session)
 	return d

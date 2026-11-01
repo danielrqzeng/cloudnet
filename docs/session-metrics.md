@@ -52,8 +52,9 @@ proxy: Tracker(1s buckets, 5s flush) --HTTP batch--> mgr: SQLite
 
 - `up`：客户端 → 目标；
 - `down`：目标 → 客户端；
-- 当前 TCP 的 `packets/retransmits` 为 0，后续接 QUIC 统计；
-- UDP datagram 的 `seq_gap/jitter` 在不可靠模式接入后填充。
+- TCP 的 `packets/retransmits` 仍为 0，后续接 QUIC 统计；
+- UDP 下行已统计 `packets / seq_gap / jitter`（入口 proxy 解析响应 datagram）；
+- UDP 上行目前只有发送包数，端到端丢包需要 endpoint 反馈后再填。
 
 ## 存储
 

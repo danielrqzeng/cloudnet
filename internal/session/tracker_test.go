@@ -30,3 +30,33 @@ func TestTrackerBuckets(t *testing.T) {
 		t.Fatal("no batch")
 	}
 }
+
+func TestTrackerUDPStats(t *testing.T) {
+	sink := NewMemorySink()
+	tr := NewTracker(Stats{Session: 2, NodeID: 1, SrcNode: 1, DstNode: 2, Port: 9, Scheme: "udp"}, sink)
+	tr.AddIn(100)
+	tr.AddOut(80)
+	tr.AddUpPacket()
+	now := time.Now().UnixMilli()
+	tr.AddDownPacket(1, now-20)
+	tr.AddDownPacket(3, now-10)
+	tr.Stop("eof")
+
+	select {
+	case batch := <-sink.Batches:
+		var down *Bucket
+		for i := range batch.Buckets {
+			if batch.Buckets[i].Direction == "down" {
+				down = &batch.Buckets[i]
+			}
+		}
+		if down == nil {
+			t.Fatalf("no down bucket: %+v", batch.Buckets)
+		}
+		if down.Packets != 2 || down.SeqGap != 1 {
+			t.Fatalf("down bucket %+v", *down)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no batch")
+	}
+}

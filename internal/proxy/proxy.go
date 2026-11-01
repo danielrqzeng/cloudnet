@@ -856,6 +856,55 @@ func bridge(a, b io.ReadWriteCloser) {
 	_, _, _ = bridgeStats(a, b, nil, nil)
 }
 
+// bridgeUDP parses datagram frames so the ingress proxy can measure loss and
+// jitter in the downstream direction.
+func bridgeUDP(a, b io.ReadWriteCloser, tracker *session.Tracker) (uint64, uint64, string) {
+	var out, in atomic.Uint64
+	reason := "eof"
+	go func() {
+		for {
+			f, err := tunnel.ReadFrame(b)
+			if err != nil {
+				_ = a.Close()
+				_ = b.Close()
+				return
+			}
+			if f.Type == tunnel.TypeDatagram {
+				if tracker != nil {
+					tracker.AddDownPacket(f.Seq, int64(f.Stream))
+					tracker.AddOut(uint64(len(f.Payload)))
+				}
+				out.Add(uint64(len(f.Payload)))
+			}
+			if err := tunnel.WriteFrame(a, f); err != nil {
+				_ = a.Close()
+				_ = b.Close()
+				return
+			}
+		}
+	}()
+	for {
+		f, err := tunnel.ReadFrame(a)
+		if err != nil {
+			_ = a.Close()
+			_ = b.Close()
+			return out.Load(), in.Load(), reason
+		}
+		if f.Type == tunnel.TypeDatagram {
+			if tracker != nil {
+				tracker.AddUpPacket()
+				tracker.AddIn(uint64(len(f.Payload)))
+			}
+			in.Add(uint64(len(f.Payload)))
+		}
+		if err := tunnel.WriteFrame(b, f); err != nil {
+			_ = a.Close()
+			_ = b.Close()
+			return out.Load(), in.Load(), "error"
+		}
+	}
+}
+
 func bridgeStats(a, b io.ReadWriteCloser, onOut, onIn func(int)) (uint64, uint64, string) {
 	ab := &countingWriter{w: a, onWrite: onOut}
 	ba := &countingWriter{w: b, onWrite: onIn}
