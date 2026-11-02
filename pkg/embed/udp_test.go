@@ -113,6 +113,26 @@ func TestDialPacketThroughOverlay(t *testing.T) {
 	if string(buf[:nn]) != "udp" {
 		t.Fatalf("got %q", buf[:nn])
 	}
+
+	dual, err := n.DialPacketDual(ctx, 2, uint16(backendPort), []string{pA.IngressAddr(), pA.IngressAddr()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dual.Close()
+	if got := dual.(*packetConn).PathCount(); got != 2 {
+		t.Fatalf("paths %d", got)
+	}
+	if _, err := dual.WriteTo([]byte("dual"), nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = dual.SetReadDeadline(time.Now().Add(3 * time.Second))
+	nn, _, err = dual.ReadFrom(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(buf[:nn]) != "dual" {
+		t.Fatalf("dual got %q", buf[:nn])
+	}
 }
 
 func waitFile(t *testing.T, path string) {

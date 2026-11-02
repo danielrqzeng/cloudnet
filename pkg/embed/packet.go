@@ -16,18 +16,29 @@ func (n *Node) DialPacket(ctx context.Context, nodeID uint32, port uint16) (net.
 	return n.DialPacketMulti(ctx, nodeID, port, n.ingresses())
 }
 
-// DialPacketMulti tries multiple proxy ingresses, using the first reachable.
+// DialPacketMulti opens the first reachable ingress as primary with the rest
+// as standby.
 func (n *Node) DialPacketMulti(ctx context.Context, nodeID uint32, port uint16, ingresses []string) (net.PacketConn, error) {
+	return newPacketConn(ctx, nodeID, port, ingresses, false)
+}
+
+// DialPacketDual opens every reachable ingress and duplicates datagrams.
+func (n *Node) DialPacketDual(ctx context.Context, nodeID uint32, port uint16, ingresses []string) (net.PacketConn, error) {
+	return newPacketConn(ctx, nodeID, port, ingresses, true)
+}
+
+func newPacketConn(ctx context.Context, nodeID uint32, port uint16, ingresses []string, dual bool) (*packetConn, error) {
 	if len(ingresses) == 0 {
 		return nil, fmt.Errorf("proxy ingress is not configured")
 	}
 	p := &packetConn{
-		ctx: ctx, nodeID: nodeID, port: port, ingresses: ingresses,
+		ctx: ctx, nodeID: nodeID, port: port, ingresses: ingresses, dual: dual,
 		session:   uint64(time.Now().UnixNano()),
 		remote:    packetAddr(fmt.Sprintf("node-%d:%d", nodeID, port)),
-		datagrams: make(chan []byte, 256),
+		datagrams: make(chan []byte, 512),
 		done:      make(chan struct{}),
 		wake:      make(chan struct{}, 1),
+		opened:    make(map[int]bool),
 	}
 	p.mu.Lock()
 	err := p.openLocked()
@@ -56,35 +67,44 @@ type packetAddr string
 func (a packetAddr) Network() string { return "udp" }
 func (a packetAddr) String() string  { return string(a) }
 
+type packetPath struct {
+	idx      int
+	conn     net.Conn
+	lastSeen atomic.Int64
+}
+
 type packetConn struct {
 	mu        sync.Mutex
-	conn      net.Conn
-	gen       uint64
 	ctx       context.Context
 	nodeID    uint32
 	port      uint16
 	ingresses []string
-	idx       int
+	opened    map[int]bool
+	paths     []*packetPath
+	dual      bool
 	session   uint64
 	remote    net.Addr
 	seq       uint32
 	wmu       sync.Mutex
+	rmu       sync.Mutex
 	closed    bool
 
 	datagrams chan []byte
 	done      chan struct{}
 	wake      chan struct{}
-	lastSeen  atomic.Int64
 	readDL    time.Time
 }
 
 func (p *packetConn) openLocked() error {
-	for p.idx < len(p.ingresses) {
-		addr := p.ingresses[p.idx]
+	for i := 0; i < len(p.ingresses); i++ {
+		if p.opened[i] {
+			continue
+		}
+		p.opened[i] = true
+		addr := p.ingresses[i]
 		var d net.Dialer
 		conn, err := d.DialContext(p.ctx, "tcp", addr)
 		if err != nil {
-			p.idx++
 			continue
 		}
 		open := tunnel.Frame{
@@ -94,26 +114,30 @@ func (p *packetConn) openLocked() error {
 		}
 		if err := tunnel.WriteFrame(conn, open); err != nil {
 			_ = conn.Close()
-			p.idx++
 			continue
 		}
-		p.conn = conn
-		p.gen++
-		p.lastSeen.Store(time.Now().UnixNano())
-		go p.readLoop(p.gen, conn)
-		return nil
+		path := &packetPath{idx: i, conn: conn}
+		path.lastSeen.Store(time.Now().UnixNano())
+		p.paths = append(p.paths, path)
+		go p.readLoop(path)
+		if !p.dual {
+			return nil
+		}
 	}
-	return fmt.Errorf("no reachable proxy ingress")
+	if len(p.paths) == 0 {
+		return fmt.Errorf("no reachable proxy ingress")
+	}
+	return nil
 }
 
-func (p *packetConn) readLoop(gen uint64, conn net.Conn) {
+func (p *packetConn) readLoop(path *packetPath) {
 	for {
-		f, err := tunnel.ReadFrame(conn)
+		f, err := tunnel.ReadFrame(path.conn)
 		if err != nil {
-			p.fail(gen)
+			p.dropPath(path)
 			return
 		}
-		p.lastSeen.Store(time.Now().UnixNano())
+		path.lastSeen.Store(time.Now().UnixNano())
 		switch f.Type {
 		case tunnel.TypeDatagram:
 			cp := append([]byte(nil), f.Payload...)
@@ -123,29 +147,39 @@ func (p *packetConn) readLoop(gen uint64, conn net.Conn) {
 				return
 			}
 		case tunnel.TypePong:
-			// heartbeat ack
 		case tunnel.TypeRst, tunnel.TypeFin:
-			p.fail(gen)
+			p.dropPath(path)
 			return
 		}
 	}
 }
 
-func (p *packetConn) fail(gen uint64) {
+func (p *packetConn) dropPath(path *packetPath) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closed || gen != p.gen {
+	found := false
+	for i, pp := range p.paths {
+		if pp == path {
+			p.paths = append(p.paths[:i], p.paths[i+1:]...)
+			found = true
+			break
+		}
+	}
+	if !found || p.closed {
+		p.mu.Unlock()
 		return
 	}
-	if p.conn != nil {
-		_ = p.conn.Close()
-		p.conn = nil
+	_ = path.conn.Close()
+	empty := len(p.paths) == 0
+	if empty {
+		if p.dual {
+			p.closed = true
+			close(p.done)
+		} else if err := p.openLocked(); err != nil {
+			p.closed = true
+			close(p.done)
+		}
 	}
-	p.idx++
-	if err := p.openLocked(); err != nil {
-		p.closed = true
-		close(p.done)
-	}
+	p.mu.Unlock()
 }
 
 func (p *packetConn) heartbeat() {
@@ -156,24 +190,21 @@ func (p *packetConn) heartbeat() {
 		case <-p.done:
 			return
 		case <-ticker.C:
-			if time.Since(time.Unix(0, p.lastSeen.Load())) > 3*time.Second {
-				p.mu.Lock()
-				gen := p.gen
-				p.mu.Unlock()
-				p.fail(gen)
-				continue
-			}
-			p.wmu.Lock()
 			p.mu.Lock()
-			conn := p.conn
+			paths := append([]*packetPath(nil), p.paths...)
 			p.mu.Unlock()
-			if conn != nil {
-				_ = tunnel.WriteFrame(conn, tunnel.Frame{
+			for _, path := range paths {
+				if time.Since(time.Unix(0, path.lastSeen.Load())) > 3*time.Second {
+					p.dropPath(path)
+					continue
+				}
+				p.wmu.Lock()
+				_ = tunnel.WriteFrame(path.conn, tunnel.Frame{
 					Type: tunnel.TypePing, Session: p.session,
 					Payload: []byte(time.Now().Format(time.RFC3339Nano)),
 				})
+				p.wmu.Unlock()
 			}
-			p.wmu.Unlock()
 		}
 	}
 }
@@ -186,27 +217,33 @@ func (p *packetConn) WriteTo(b []byte, _ net.Addr) (int, error) {
 		p.mu.Unlock()
 		return 0, fmt.Errorf("closed")
 	}
-	conn := p.conn
-	if conn == nil {
+	if len(p.paths) == 0 && !p.dual {
 		if err := p.openLocked(); err != nil {
 			p.mu.Unlock()
 			return 0, err
 		}
-		conn = p.conn
 	}
+	paths := append([]*packetPath(nil), p.paths...)
 	p.seq++
 	seq := p.seq
 	p.mu.Unlock()
 
-	if err := tunnel.WriteFrame(conn, tunnel.Frame{
-		Type: tunnel.TypeDatagram, Session: p.session, Seq: seq,
-		Stream: uint32(time.Now().UnixMilli()), Payload: b,
-	}); err != nil {
-		p.mu.Lock()
-		gen := p.gen
-		p.mu.Unlock()
-		p.fail(gen)
-		return 0, err
+	if len(paths) == 0 {
+		return 0, fmt.Errorf("no active path")
+	}
+	ok := false
+	for _, path := range paths {
+		if err := tunnel.WriteFrame(path.conn, tunnel.Frame{
+			Type: tunnel.TypeDatagram, Session: p.session, Seq: seq,
+			Stream: uint32(time.Now().UnixMilli()), Payload: b,
+		}); err != nil {
+			p.dropPath(path)
+			continue
+		}
+		ok = true
+	}
+	if !ok {
+		return 0, fmt.Errorf("write failed on all paths")
 	}
 	return len(b), nil
 }
@@ -255,10 +292,14 @@ func (p *packetConn) Close() error {
 	}
 	p.closed = true
 	close(p.done)
-	if p.conn != nil {
-		return p.conn.Close()
+	var err error
+	for _, path := range p.paths {
+		if e := path.conn.Close(); e != nil {
+			err = e
+		}
 	}
-	return nil
+	p.paths = nil
+	return err
 }
 
 func (p *packetConn) LocalAddr() net.Addr { return p.remote }
@@ -266,6 +307,9 @@ func (p *packetConn) LocalAddr() net.Addr { return p.remote }
 func (p *packetConn) SetDeadline(t time.Time) error {
 	p.mu.Lock()
 	p.readDL = t
+	for _, path := range p.paths {
+		_ = path.conn.SetDeadline(t)
+	}
 	p.mu.Unlock()
 	select {
 	case p.wake <- struct{}{}:
@@ -276,3 +320,9 @@ func (p *packetConn) SetDeadline(t time.Time) error {
 
 func (p *packetConn) SetReadDeadline(t time.Time) error { return p.SetDeadline(t) }
 func (p *packetConn) SetWriteDeadline(time.Time) error  { return nil }
+
+func (p *packetConn) PathCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.paths)
+}

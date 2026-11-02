@@ -156,7 +156,12 @@ pc, _ := node.DialPacketMulti(ctx, 2, 5353, []string{
 - endpoint 按 session 复用同一个后端 UDP socket；
 - datagram 带 `Seq`，重复包按 seq 去重。
 
-当前是主备回退，不是双发/多路径并行。
+主备：`DialPacketMulti`；双发：`DialPacketDual`。
+
+- 双发会向所有可用 ingress 发送同一个 seq；
+- endpoint 按 `(session, seq)` 去重；
+- 响应走当前活跃路径；
+- 任一路径失活会自动剔除，全部失效才报错。
 
 通道带 1s 心跳、3s 失活阈值；断线后自动切到下一个 ingress。endpoint 对 `PING` 回 `PONG`，同一个 `session_id` 复用后端 UDP socket。入口 proxy 解析 UDP 响应 datagram，endpoint 每秒回传上行 seq 统计，`up/down` 两个方向都写入 `seq_gap / jitter`。
 

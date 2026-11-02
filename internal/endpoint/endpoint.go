@@ -106,6 +106,7 @@ func (e *Endpoint) Run(ctx context.Context) error {
 		e.udp = pc
 		e.mu.Unlock()
 		go e.acceptUDP(ctx, pc)
+		go e.cleanupDeliveries(ctx)
 	}
 	if e.cfg.ListenAddr != "" {
 		ln, err := net.Listen("tcp", e.cfg.ListenAddr)
@@ -554,12 +555,14 @@ func (e *Endpoint) acceptUDPLease(pc, relay *net.UDPConn, data *net.UDPAddr, lea
 }
 
 type udpDelivery struct {
-	mu      sync.Mutex
-	port    uint16
-	backend *net.UDPConn
-	active  net.Conn
-	seen    map[uint32]time.Time
-	outSeq  uint32
+	mu       sync.Mutex
+	done     chan struct{}
+	lastSeen time.Time
+	port     uint16
+	backend  *net.UDPConn
+	active   net.Conn
+	seen     map[uint32]time.Time
+	outSeq   uint32
 
 	upInit       bool
 	upBase       uint32
@@ -648,7 +651,12 @@ func (d *udpDelivery) startStats(session uint64) {
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
+		for {
+			select {
+			case <-d.done:
+				return
+			case <-ticker.C:
+			}
 			d.mu.Lock()
 			active := d.active
 			stats := tunnel.DatagramStats{
@@ -668,6 +676,9 @@ func (d *udpDelivery) startStats(session uint64) {
 }
 
 func (d *udpDelivery) handle(conn net.Conn, f tunnel.Frame) {
+	d.mu.Lock()
+	d.lastSeen = time.Now()
+	d.mu.Unlock()
 	if f.Seq != 0 {
 		d.mu.Lock()
 		if d.seen == nil {
@@ -690,6 +701,30 @@ func (d *udpDelivery) handle(conn net.Conn, f tunnel.Frame) {
 	_, _ = d.backend.Write(f.Payload)
 }
 
+func (e *Endpoint) cleanupDeliveries(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			e.deliveryMu.Lock()
+			for id, d := range e.deliveries {
+				d.mu.Lock()
+				idle := time.Since(d.lastSeen)
+				d.mu.Unlock()
+				if idle > 60*time.Second {
+					delete(e.deliveries, id)
+					close(d.done)
+					_ = d.backend.Close()
+				}
+			}
+			e.deliveryMu.Unlock()
+		}
+	}
+}
+
 func (e *Endpoint) delivery(session uint64, port uint16) *udpDelivery {
 	e.deliveryMu.Lock()
 	defer e.deliveryMu.Unlock()
@@ -700,7 +735,10 @@ func (e *Endpoint) delivery(session uint64, port uint16) *udpDelivery {
 	if err != nil {
 		return nil
 	}
-	d := &udpDelivery{port: port, backend: backend, outSeq: 1, seen: make(map[uint32]time.Time)}
+	d := &udpDelivery{
+		port: port, backend: backend, outSeq: 1, seen: make(map[uint32]time.Time),
+		done: make(chan struct{}), lastSeen: time.Now(),
+	}
 	e.deliveries[session] = d
 	d.start(e, session)
 	d.startStats(session)
