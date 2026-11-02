@@ -50,16 +50,17 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 - endpoint 可靠 session 5 分钟空闲回收；
 - 切换后重发未确认数据。
 
-## 多路径并行
+## 多路径选路
 
 - `DialSession` 会打开所有可达 ingress；
-- 每个 DATA chunk 用同一个 seq 发到所有路径；
-- 任意路径的累计 ACK 都可以释放发送缓存；
-- endpoint 为同一个 session 维护多条 stream；
-- 响应 DATA 也发到所有 stream，embed 按 seq 去重；
-- 任一路径失活自动剔除，全部失效才关闭。
+- 每条路径 1s PING/PONG，测 RTT；
+- 只把 DATA 发到 RTT 最低的 **primary**；
+- 备路径只跑心跳，不占业务带宽；
+- 主路径失效/超时，切换 primary，重发未确认数据；
+- `TypeSelect` 通知 endpoint 新主路径，下行也切过去；
+- `PathStats()` 可查每条路径的 RTT、是否 primary。
 
-代价：带宽翻倍，当前没有按 RTT/带宽做路径调度。
+这不是按带宽加权，而是“主备 + RTT 选主”，避免双发翻倍。
 
 ## 当前边界
 

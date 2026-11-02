@@ -122,4 +122,17 @@ func TestReliableSession(t *testing.T) {
 	if string(dualOut) != "dual" {
 		t.Fatalf("got %q", dualOut)
 	}
+	paths := dual.(interface{ PathStats() []embed.PathStat }).PathStats()
+	if len(paths) != 2 {
+		t.Fatalf("paths %+v", paths)
+	}
+	primary := 0
+	for _, p := range paths {
+		if p.Primary {
+			primary++
+		}
+	}
+	if primary != 1 {
+		t.Fatalf("primary count %d: %+v", primary, paths)
+	}
 }

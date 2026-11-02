@@ -35,10 +35,20 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 	return s, nil
 }
 
+type PathStat struct {
+	Addr    string
+	RTT     time.Duration
+	Primary bool
+}
+
 type sessionPath struct {
 	conn     net.Conn
+	addr     string
 	idx      int
 	lastSeen time.Time
+	lastPing time.Time
+	rtt      time.Duration
+	rttSet   bool
 }
 
 type sessionConn struct {
@@ -51,6 +61,7 @@ type sessionConn struct {
 	mu         sync.Mutex
 	cond       *sync.Cond
 	paths      []*sessionPath
+	primary    *sessionPath
 	opened     map[int]bool
 	sendSeq    uint32
 	recvNext   uint32
@@ -85,13 +96,14 @@ func (s *sessionConn) openLocked() error {
 			_ = conn.Close()
 			continue
 		}
-		path := &sessionPath{conn: conn, idx: i, lastSeen: time.Now()}
+		path := &sessionPath{conn: conn, addr: addr, idx: i, lastSeen: time.Now()}
 		s.paths = append(s.paths, path)
 		go s.readLoop(path)
 	}
 	if len(s.paths) == 0 {
 		return fmt.Errorf("no reachable proxy ingress")
 	}
+	s.selectLocked()
 	return nil
 }
 
@@ -110,6 +122,19 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 			s.onData(path.conn, f)
 		case tunnel.TypeAck:
 			s.onAck(f.Seq)
+		case tunnel.TypePong:
+			s.mu.Lock()
+			if !path.lastPing.IsZero() {
+				rtt := time.Since(path.lastPing)
+				if path.rttSet {
+					path.rtt = (path.rtt*3 + rtt) / 4
+				} else {
+					path.rtt, path.rttSet = rtt, true
+				}
+				path.lastPing = time.Time{}
+			}
+			s.maybeSelectLocked()
+			s.mu.Unlock()
 		case tunnel.TypeRst, tunnel.TypeFin:
 			s.dropPath(path)
 			return
@@ -132,24 +157,70 @@ func (s *sessionConn) dropPath(path *sessionPath) {
 		return
 	}
 	_ = path.conn.Close()
+	if s.primary == path {
+		s.primary = nil
+	}
 	if len(s.paths) == 0 {
 		if err := s.openLocked(); err != nil {
 			s.closed = true
 			s.cond.Broadcast()
-		} else {
-			s.resendLocked()
 		}
+	}
+	if s.primary == nil {
+		s.selectLocked()
 	}
 	s.mu.Unlock()
 }
 
 func (s *sessionConn) resendLocked() {
+	if s.primary == nil {
+		return
+	}
 	for seq, payload := range s.sendBuf {
-		for _, path := range s.paths {
-			_ = tunnel.WriteFrame(path.conn, tunnel.Frame{
-				Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: payload,
-			})
+		_ = tunnel.WriteFrame(s.primary.conn, tunnel.Frame{
+			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: payload,
+		})
+	}
+}
+
+func (s *sessionConn) selectLocked() {
+	if len(s.paths) == 0 {
+		s.primary = nil
+		return
+	}
+	best := s.paths[0]
+	for _, p := range s.paths[1:] {
+		if p.rttSet && (!best.rttSet || p.rtt < best.rtt) {
+			best = p
 		}
+	}
+	if s.primary == best {
+		return
+	}
+	s.primary = best
+	_ = tunnel.WriteFrame(best.conn, tunnel.Frame{Type: tunnel.TypeSelect, Session: s.id})
+	s.resendLocked()
+}
+
+func (s *sessionConn) maybeSelectLocked() {
+	if len(s.paths) == 0 {
+		s.primary = nil
+		return
+	}
+	best := s.paths[0]
+	for _, p := range s.paths[1:] {
+		if p.rttSet && (!best.rttSet || p.rtt < best.rtt) {
+			best = p
+		}
+	}
+	if s.primary == nil || s.primary == best {
+		if s.primary == nil {
+			s.selectLocked()
+		}
+		return
+	}
+	if !s.primary.rttSet || best.rttSet && best.rtt*5 < s.primary.rtt*4 {
+		s.selectLocked()
 	}
 }
 
@@ -167,6 +238,7 @@ func (s *sessionConn) heartbeat() {
 		for _, path := range paths {
 			s.mu.Lock()
 			stale := time.Since(path.lastSeen) > 3*time.Second
+			path.lastPing = time.Now()
 			s.mu.Unlock()
 			if stale {
 				s.dropPath(path)
@@ -242,22 +314,18 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 		payload := append([]byte(nil), b[done:done+n]...)
 		s.sendBuf[seq] = payload
 		s.unacked += len(payload)
-		paths := append([]*sessionPath(nil), s.paths...)
+		primary := s.primary
 		s.mu.Unlock()
 
-		ok := false
-		for _, path := range paths {
-			if err := tunnel.WriteFrame(path.conn, tunnel.Frame{
-				Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: b[done : done+n],
-			}); err != nil {
-				s.dropPath(path)
-				continue
-			}
-			ok = true
+		if primary == nil {
+			return done, fmt.Errorf("no active path")
 		}
-		if !ok {
+		if err := tunnel.WriteFrame(primary.conn, tunnel.Frame{
+			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: b[done : done+n],
+		}); err != nil {
+			s.dropPath(primary)
 			s.mu.Lock()
-			if len(s.paths) == 0 {
+			if s.primary == nil {
 				s.mu.Unlock()
 				return done, fmt.Errorf("write failed on all paths")
 			}
@@ -307,6 +375,16 @@ func (s *sessionConn) Close() error {
 	}
 	s.paths = nil
 	return err
+}
+
+func (s *sessionConn) PathStats() []PathStat {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]PathStat, 0, len(s.paths))
+	for _, p := range s.paths {
+		out = append(out, PathStat{Addr: p.addr, RTT: p.rtt, Primary: p == s.primary})
+	}
+	return out
 }
 
 func (s *sessionConn) LocalAddr() net.Addr { return packetAddr(fmt.Sprintf("session-%d", s.id)) }

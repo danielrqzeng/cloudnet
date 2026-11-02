@@ -17,6 +17,7 @@ type reliableSession struct {
 	id         uint64
 	backend    net.Conn
 	conns      map[net.Conn]bool
+	sendConn   net.Conn
 	recvNext   uint32
 	recvBuf    map[uint32][]byte
 	sendNext   uint32
@@ -45,6 +46,8 @@ func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64) {
 			s.onData(conn, f)
 		case tunnel.TypeAck:
 			s.onAck(f.Seq)
+		case tunnel.TypeSelect:
+			s.selectConn(conn)
 		case tunnel.TypePing:
 			_ = tunnel.WriteFrame(conn, tunnel.Frame{
 				Type: tunnel.TypePong, Session: session, Payload: f.Payload,
@@ -93,6 +96,9 @@ func (s *reliableSession) attach(conn net.Conn) {
 		return
 	}
 	s.conns[conn] = true
+	if s.sendConn == nil {
+		s.sendConn = conn
+	}
 	s.lastSeen = time.Now()
 	next := s.recvNext
 	seqs := make([]uint32, 0, len(s.sendBuf))
@@ -116,6 +122,27 @@ func (s *reliableSession) attach(conn net.Conn) {
 	s.mu.Lock()
 	s.cond.Broadcast()
 	s.mu.Unlock()
+}
+
+func (s *reliableSession) selectConn(conn net.Conn) {
+	s.mu.Lock()
+	s.sendConn = conn
+	s.lastSeen = time.Now()
+	seqs := make([]uint32, 0, len(s.sendBuf))
+	for seq := range s.sendBuf {
+		seqs = append(seqs, seq)
+	}
+	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
+	payloads := make([][]byte, len(seqs))
+	for i, seq := range seqs {
+		payloads[i] = s.sendBuf[seq]
+	}
+	s.mu.Unlock()
+	for i, seq := range seqs {
+		_ = tunnel.WriteFrame(conn, tunnel.Frame{
+			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: payloads[i],
+		})
+	}
 }
 
 func (s *reliableSession) detach(conn net.Conn) {
@@ -191,12 +218,9 @@ func (s *reliableSession) readBackend(id uint64, e *Endpoint) {
 		for s.unacked > s.maxUnacked && !s.closed {
 			s.cond.Wait()
 		}
-		conns := make([]net.Conn, 0, len(s.conns))
-		for c := range s.conns {
-			conns = append(conns, c)
-		}
+		active := s.sendConn
 		s.mu.Unlock()
-		for _, active := range conns {
+		if active != nil {
 			_ = tunnel.WriteFrame(active, tunnel.Frame{
 				Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: buf[:n],
 			})
@@ -216,6 +240,7 @@ func (s *reliableSession) close() {
 		conns = append(conns, c)
 	}
 	s.conns = nil
+	s.sendConn = nil
 	s.mu.Unlock()
 	for _, c := range conns {
 		_ = c.Close()
