@@ -1,6 +1,7 @@
 package endpoint
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"sort"
@@ -11,14 +12,19 @@ import (
 )
 
 type reliableSession struct {
-	mu       sync.Mutex
-	id       uint64
-	backend  net.Conn
-	active   net.Conn
-	recvNext uint32
-	recvBuf  map[uint32][]byte
-	sendNext uint32
-	sendBuf  map[uint32][]byte
+	mu         sync.Mutex
+	cond       *sync.Cond
+	id         uint64
+	backend    net.Conn
+	active     net.Conn
+	recvNext   uint32
+	recvBuf    map[uint32][]byte
+	sendNext   uint32
+	sendBuf    map[uint32][]byte
+	unacked    int
+	maxUnacked int
+	lastSeen   time.Time
+	closed     bool
 }
 
 func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64) {
@@ -66,7 +72,9 @@ func (e *Endpoint) session(id uint64, port uint16) *reliableSession {
 	s := &reliableSession{
 		id: id, backend: backend, recvNext: 1, sendNext: 1,
 		recvBuf: make(map[uint32][]byte), sendBuf: make(map[uint32][]byte),
+		maxUnacked: 4 << 20, lastSeen: time.Now(),
 	}
+	s.cond = sync.NewCond(&s.mu)
 	e.reliable[id] = s
 	go s.readBackend(id, e)
 	return s
@@ -80,7 +88,12 @@ func (e *Endpoint) removeSession(id uint64) {
 
 func (s *reliableSession) attach(conn net.Conn) {
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	s.active = conn
+	s.lastSeen = time.Now()
 	next := s.recvNext
 	seqs := make([]uint32, 0, len(s.sendBuf))
 	for seq := range s.sendBuf {
@@ -100,6 +113,9 @@ func (s *reliableSession) attach(conn net.Conn) {
 			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: payloads[i],
 		})
 	}
+	s.mu.Lock()
+	s.cond.Broadcast()
+	s.mu.Unlock()
 }
 
 func (s *reliableSession) detach(conn net.Conn) {
@@ -112,6 +128,11 @@ func (s *reliableSession) detach(conn net.Conn) {
 
 func (s *reliableSession) onData(conn net.Conn, f tunnel.Frame) {
 	s.mu.Lock()
+	s.lastSeen = time.Now()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	if f.Seq < s.recvNext {
 		s.mu.Unlock()
 		return
@@ -138,11 +159,13 @@ func (s *reliableSession) onData(conn net.Conn, f tunnel.Frame) {
 
 func (s *reliableSession) onAck(ack uint32) {
 	s.mu.Lock()
-	for seq := range s.sendBuf {
+	for seq, payload := range s.sendBuf {
 		if seq <= ack {
+			s.unacked -= len(payload)
 			delete(s.sendBuf, seq)
 		}
 	}
+	s.cond.Broadcast()
 	s.mu.Unlock()
 }
 
@@ -158,9 +181,18 @@ func (s *reliableSession) readBackend(id uint64, e *Endpoint) {
 			continue
 		}
 		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
 		seq := s.sendNext
 		s.sendNext++
 		s.sendBuf[seq] = append([]byte(nil), buf[:n]...)
+		s.unacked += n
+		s.lastSeen = time.Now()
+		for s.unacked > s.maxUnacked && !s.closed {
+			s.cond.Wait()
+		}
 		active := s.active
 		s.mu.Unlock()
 		if active != nil {
@@ -173,8 +205,33 @@ func (s *reliableSession) readBackend(id uint64, e *Endpoint) {
 
 func (s *reliableSession) close() {
 	s.mu.Lock()
+	s.closed = true
+	s.cond.Broadcast()
 	if s.backend != nil {
 		_ = s.backend.Close()
 	}
 	s.mu.Unlock()
+}
+
+func (e *Endpoint) cleanupReliable(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			e.reliableMu.Lock()
+			for id, s := range e.reliable {
+				s.mu.Lock()
+				idle := time.Since(s.lastSeen)
+				s.mu.Unlock()
+				if idle > 5*time.Minute {
+					delete(e.reliable, id)
+					s.close()
+				}
+			}
+			e.reliableMu.Unlock()
+		}
+	}
 }

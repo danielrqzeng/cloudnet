@@ -111,6 +111,7 @@ func (e *Endpoint) Run(ctx context.Context) error {
 		e.mu.Unlock()
 		go e.acceptUDP(ctx, pc)
 		go e.cleanupDeliveries(ctx)
+		go e.cleanupReliable(ctx)
 	}
 	if e.cfg.ListenAddr != "" {
 		ln, err := net.Listen("tcp", e.cfg.ListenAddr)

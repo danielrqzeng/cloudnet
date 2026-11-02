@@ -42,14 +42,20 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
   - 回当前 ACK；
   - 重发未确认的下行数据。
 
+## 心跳与流控
+
+- 每 1s 发 PING，3s 无任何帧则重连；
+- 发送窗口上限 4MB，未确认数据超限时 Write 等待 ACK；
+- endpoint 下行方向同样有 4MB 窗口；
+- endpoint 可靠 session 5 分钟空闲回收；
+- 切换后重发未确认数据。
+
 ## 当前边界
 
 - 单 active 通道，不是并行多路径；
-- 没有心跳，切换依赖读写错误；
-- 没有流控/窗口，sendBuf 可能增长；
 - 没有 FIN-ACK 和优雅关闭；
-- endpoint session 没有空闲回收；
-- 没有端到端加密（仅逐跳 mTLS）。
+- 没有端到端加密（仅逐跳 mTLS）；
+- 重连只尝试下一个 ingress，不重试已失败入口。
 
 ## 验证
 
