@@ -169,6 +169,10 @@ pc, _ := node.DialPacketMulti(ctx, 2, 5353, []string{
 
 入口 proxy 采样 1s/5s 桶，批量上报 mgr；mgr 用 SQLite 保存会话汇总与双向桶，默认保留 7 天，UI 可下钻时间线。见 [会话统计](docs/session-metrics.md)。
 
+## TCP 可靠会话
+
+`embed.DialSession` 提供跨 ingress 可恢复的可靠字节流：seq/ack、未确认重发、endpoint 后端连接按 session 保持。见 [可靠会话](docs/reliable-session.md)。
+
 ## Embed 控制面
 
 embed ↔ 本地 endpoint 使用 HTTP/JSON over Unix socket，见 [控制面 API](docs/control-api.md)。数据面仍是裸 TCP/UDP socket。

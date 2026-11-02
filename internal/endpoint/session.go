@@ -1,0 +1,180 @@
+package endpoint
+
+import (
+	"fmt"
+	"net"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/yourorg/cloudnet/internal/tunnel"
+)
+
+type reliableSession struct {
+	mu       sync.Mutex
+	id       uint64
+	backend  net.Conn
+	active   net.Conn
+	recvNext uint32
+	recvBuf  map[uint32][]byte
+	sendNext uint32
+	sendBuf  map[uint32][]byte
+}
+
+func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64) {
+	s := e.session(session, port)
+	if s == nil {
+		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
+		return
+	}
+	s.attach(conn)
+	defer s.detach(conn)
+	for {
+		f, err := tunnel.ReadFrame(conn)
+		if err != nil {
+			return
+		}
+		switch f.Type {
+		case tunnel.TypeData:
+			s.onData(conn, f)
+		case tunnel.TypeAck:
+			s.onAck(f.Seq)
+		case tunnel.TypePing:
+			_ = tunnel.WriteFrame(conn, tunnel.Frame{
+				Type: tunnel.TypePong, Session: session, Payload: f.Payload,
+			})
+		case tunnel.TypeFin:
+			e.removeSession(session)
+			s.close()
+			return
+		case tunnel.TypeRst:
+			return
+		}
+	}
+}
+
+func (e *Endpoint) session(id uint64, port uint16) *reliableSession {
+	e.reliableMu.Lock()
+	defer e.reliableMu.Unlock()
+	if s := e.reliable[id]; s != nil {
+		return s
+	}
+	backend, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second)
+	if err != nil {
+		return nil
+	}
+	s := &reliableSession{
+		id: id, backend: backend, recvNext: 1, sendNext: 1,
+		recvBuf: make(map[uint32][]byte), sendBuf: make(map[uint32][]byte),
+	}
+	e.reliable[id] = s
+	go s.readBackend(id, e)
+	return s
+}
+
+func (e *Endpoint) removeSession(id uint64) {
+	e.reliableMu.Lock()
+	delete(e.reliable, id)
+	e.reliableMu.Unlock()
+}
+
+func (s *reliableSession) attach(conn net.Conn) {
+	s.mu.Lock()
+	s.active = conn
+	next := s.recvNext
+	seqs := make([]uint32, 0, len(s.sendBuf))
+	for seq := range s.sendBuf {
+		seqs = append(seqs, seq)
+	}
+	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
+	payloads := make([][]byte, len(seqs))
+	for i, seq := range seqs {
+		payloads[i] = s.sendBuf[seq]
+	}
+	s.mu.Unlock()
+	_ = tunnel.WriteFrame(conn, tunnel.Frame{
+		Type: tunnel.TypeAck, Session: s.id, Seq: next - 1,
+	})
+	for i, seq := range seqs {
+		_ = tunnel.WriteFrame(conn, tunnel.Frame{
+			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: payloads[i],
+		})
+	}
+}
+
+func (s *reliableSession) detach(conn net.Conn) {
+	s.mu.Lock()
+	if s.active == conn {
+		s.active = nil
+	}
+	s.mu.Unlock()
+}
+
+func (s *reliableSession) onData(conn net.Conn, f tunnel.Frame) {
+	s.mu.Lock()
+	if f.Seq < s.recvNext {
+		s.mu.Unlock()
+		return
+	}
+	if f.Seq == s.recvNext {
+		_, _ = s.backend.Write(f.Payload)
+		s.recvNext++
+		for {
+			next, ok := s.recvBuf[s.recvNext]
+			if !ok {
+				break
+			}
+			delete(s.recvBuf, s.recvNext)
+			_, _ = s.backend.Write(next)
+			s.recvNext++
+		}
+	} else {
+		s.recvBuf[f.Seq] = append([]byte(nil), f.Payload...)
+	}
+	ack := s.recvNext - 1
+	s.mu.Unlock()
+	_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeAck, Session: s.id, Seq: ack})
+}
+
+func (s *reliableSession) onAck(ack uint32) {
+	s.mu.Lock()
+	for seq := range s.sendBuf {
+		if seq <= ack {
+			delete(s.sendBuf, seq)
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *reliableSession) readBackend(id uint64, e *Endpoint) {
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := s.backend.Read(buf)
+		if err != nil {
+			e.removeSession(id)
+			return
+		}
+		if n == 0 {
+			continue
+		}
+		s.mu.Lock()
+		seq := s.sendNext
+		s.sendNext++
+		s.sendBuf[seq] = append([]byte(nil), buf[:n]...)
+		active := s.active
+		s.mu.Unlock()
+		if active != nil {
+			_ = tunnel.WriteFrame(active, tunnel.Frame{
+				Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: buf[:n],
+			})
+		}
+	}
+}
+
+func (s *reliableSession) close() {
+	s.mu.Lock()
+	if s.backend != nil {
+		_ = s.backend.Close()
+	}
+	s.mu.Unlock()
+}

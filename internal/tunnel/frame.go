@@ -21,12 +21,15 @@ const (
 	TypeHello         uint8 = 9
 	TypeHelloAck      uint8 = 10
 	TypeDatagramStats uint8 = 11
+	TypeAck           uint8 = 12
 )
 
 const (
 	tlvHopList uint8 = 1
 	// FlagUDP marks an OPEN frame whose payload is framed datagrams.
 	FlagUDP uint16 = 1
+	// FlagSession marks a reliable sequenced session.
+	FlagSession uint16 = 4
 )
 
 var (

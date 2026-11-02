@@ -53,12 +53,16 @@ type Endpoint struct {
 
 	deliveryMu sync.Mutex
 	deliveries map[uint64]*udpDelivery
+
+	reliableMu sync.Mutex
+	reliable   map[uint64]*reliableSession
 }
 
 func New(cfg Config) *Endpoint {
 	return &Endpoint{
 		cfg: cfg, leases: make(map[string]*lease), active: make(map[uint16]string),
 		udpConns: make(map[string]*udpSession), deliveries: make(map[uint64]*udpDelivery),
+		reliable: make(map[uint64]*reliableSession),
 	}
 }
 
@@ -376,6 +380,10 @@ func (e *Endpoint) deliver(conn net.Conn) {
 	}
 	port, err := tunnel.ParsePort(open.Payload)
 	if err != nil {
+		return
+	}
+	if open.Flags&tunnel.FlagSession != 0 {
+		e.deliverSession(conn, port, open.Session)
 		return
 	}
 	if open.Flags&tunnel.FlagUDP != 0 {
