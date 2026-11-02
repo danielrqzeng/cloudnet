@@ -50,12 +50,23 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 - endpoint 可靠 session 5 分钟空闲回收；
 - 切换后重发未确认数据。
 
+## 多路径并行
+
+- `DialSession` 会打开所有可达 ingress；
+- 每个 DATA chunk 用同一个 seq 发到所有路径；
+- 任意路径的累计 ACK 都可以释放发送缓存；
+- endpoint 为同一个 session 维护多条 stream；
+- 响应 DATA 也发到所有 stream，embed 按 seq 去重；
+- 任一路径失活自动剔除，全部失效才关闭。
+
+代价：带宽翻倍，当前没有按 RTT/带宽做路径调度。
+
 ## 当前边界
 
-- 单 active 通道，不是并行多路径；
+- 多路径是双发，不是加权调度；
 - 没有 FIN-ACK 和优雅关闭；
 - 没有端到端加密（仅逐跳 mTLS）；
-- 重连只尝试下一个 ingress，不重试已失败入口。
+- 已失败入口不会重试，只尝试尚未打开的入口。
 
 ## 验证
 

@@ -16,7 +16,7 @@ type reliableSession struct {
 	cond       *sync.Cond
 	id         uint64
 	backend    net.Conn
-	active     net.Conn
+	conns      map[net.Conn]bool
 	recvNext   uint32
 	recvBuf    map[uint32][]byte
 	sendNext   uint32
@@ -72,7 +72,7 @@ func (e *Endpoint) session(id uint64, port uint16) *reliableSession {
 	s := &reliableSession{
 		id: id, backend: backend, recvNext: 1, sendNext: 1,
 		recvBuf: make(map[uint32][]byte), sendBuf: make(map[uint32][]byte),
-		maxUnacked: 4 << 20, lastSeen: time.Now(),
+		maxUnacked: 4 << 20, lastSeen: time.Now(), conns: make(map[net.Conn]bool),
 	}
 	s.cond = sync.NewCond(&s.mu)
 	e.reliable[id] = s
@@ -92,7 +92,7 @@ func (s *reliableSession) attach(conn net.Conn) {
 		s.mu.Unlock()
 		return
 	}
-	s.active = conn
+	s.conns[conn] = true
 	s.lastSeen = time.Now()
 	next := s.recvNext
 	seqs := make([]uint32, 0, len(s.sendBuf))
@@ -120,9 +120,7 @@ func (s *reliableSession) attach(conn net.Conn) {
 
 func (s *reliableSession) detach(conn net.Conn) {
 	s.mu.Lock()
-	if s.active == conn {
-		s.active = nil
-	}
+	delete(s.conns, conn)
 	s.mu.Unlock()
 }
 
@@ -193,9 +191,12 @@ func (s *reliableSession) readBackend(id uint64, e *Endpoint) {
 		for s.unacked > s.maxUnacked && !s.closed {
 			s.cond.Wait()
 		}
-		active := s.active
+		conns := make([]net.Conn, 0, len(s.conns))
+		for c := range s.conns {
+			conns = append(conns, c)
+		}
 		s.mu.Unlock()
-		if active != nil {
+		for _, active := range conns {
 			_ = tunnel.WriteFrame(active, tunnel.Frame{
 				Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: buf[:n],
 			})
@@ -210,7 +211,15 @@ func (s *reliableSession) close() {
 	if s.backend != nil {
 		_ = s.backend.Close()
 	}
+	conns := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		conns = append(conns, c)
+	}
+	s.conns = nil
 	s.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
 }
 
 func (e *Endpoint) cleanupReliable(ctx context.Context) {

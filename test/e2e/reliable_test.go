@@ -106,4 +106,20 @@ func TestReliableSession(t *testing.T) {
 	if string(out) != "resume" {
 		t.Fatalf("got %q", out)
 	}
+
+	dual, err := node.DialSession(ctx, 2, backendPort, []string{pA.IngressAddr(), pA.IngressAddr()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dual.Close()
+	if _, err := dual.Write([]byte("dual")); err != nil {
+		t.Fatal(err)
+	}
+	dualOut := make([]byte, 4)
+	if _, err := io.ReadFull(dual, dualOut); err != nil {
+		t.Fatal(err)
+	}
+	if string(dualOut) != "dual" {
+		t.Fatalf("got %q", dualOut)
+	}
 }
