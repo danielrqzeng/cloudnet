@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math/rand"
 	"net"
 	"sync"
 	"time"
@@ -263,6 +264,39 @@ func (s *sessionConn) pathStatLocked(p *sessionPath) session.PathStat {
 	}
 }
 
+func (s *sessionConn) pickPathLocked() *sessionPath {
+	if len(s.paths) == 0 {
+		return nil
+	}
+	if len(s.paths) == 1 {
+		return s.paths[0]
+	}
+	total := 0.0
+	weights := make([]float64, len(s.paths))
+	for i, p := range s.paths {
+		w := 1.0
+		if p.rttSet && p.rtt > 0 {
+			w = float64(10*time.Millisecond) / float64(p.rtt+time.Millisecond)
+		}
+		if w < 0.05 {
+			w = 0.05
+		}
+		weights[i] = w
+		total += w
+	}
+	if total == 0 {
+		return s.paths[0]
+	}
+	r := rand.Float64() * total
+	for i, w := range weights {
+		if r < w {
+			return s.paths[i]
+		}
+		r -= w
+	}
+	return s.paths[len(s.paths)-1]
+}
+
 func (s *sessionConn) maybeSelectLocked() {
 	if len(s.paths) == 0 {
 		s.primary = nil
@@ -375,19 +409,19 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 		payload := append([]byte(nil), b[done:done+n]...)
 		s.sendBuf[seq] = payload
 		s.unacked += len(payload)
-		primary := s.primary
-		if primary != nil {
-			primary.sent++
+		path := s.pickPathLocked()
+		if path != nil {
+			path.sent++
 		}
 		s.mu.Unlock()
 
-		if primary == nil {
+		if path == nil {
 			return done, fmt.Errorf("no active path")
 		}
-		if err := tunnel.WriteFrame(primary.conn, tunnel.Frame{
+		if err := tunnel.WriteFrame(path.conn, tunnel.Frame{
 			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: b[done : done+n],
 		}); err != nil {
-			s.dropPath(primary)
+			s.dropPath(path)
 			s.mu.Lock()
 			if s.primary == nil {
 				s.mu.Unlock()

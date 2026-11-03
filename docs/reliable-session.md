@@ -54,10 +54,10 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 
 - `DialSession` 会打开所有可达 ingress；
 - 每条路径 1s PING/PONG，测 RTT；
-- 只把 DATA 发到 RTT 最低的 **primary**；
-- 备路径只跑心跳，不占业务带宽；
-- 主路径失效/超时，切换 primary，重发未确认数据；
-- `TypeSelect` 通知 endpoint 新主路径，下行也切过去；
+- DATA 按 `1/RTT` 权重分摊到所有存活路径；
+- primary 只决定**下行**返回路径；
+- 主路径失效/超时，重选 primary，下行切过去；
+- 上行某条路径失效，未确认数据在 primary 重发；
 - `PathStats()` 可查每条路径的 RTT、是否 primary；
 - 如果配置了 `embed.Config.SessionSink`，路径 RTT / primary / 切换次数 / 发送数 / 重传数 / 失败数会写入 mgr 的 `session_paths`，UI 会话详情可看。
 
