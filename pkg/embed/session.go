@@ -23,7 +23,8 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 		id:      uint64(time.Now().UnixNano()),
 		sendSeq: 1, recvNext: 1, maxUnacked: 4 << 20,
 		sendBuf: make(map[uint32][]byte), recvBuf: make(map[uint32][]byte),
-		opened: make(map[int]bool), sink: n.cfg.SessionSink, done: make(chan struct{}),
+		opened: make(map[int]bool), sink: n.cfg.SessionSink,
+		done: make(chan struct{}), finAck: make(chan struct{}),
 	}
 	s.cond = sync.NewCond(&s.mu)
 	s.mu.Lock()
@@ -76,6 +77,9 @@ type sessionConn struct {
 	switches   uint64
 	sink       session.Sink
 	done       chan struct{}
+	doneOnce   sync.Once
+	finAck     chan struct{}
+	finOnce    sync.Once
 }
 
 func (s *sessionConn) openLocked() error {
@@ -140,6 +144,8 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 			}
 			s.maybeSelectLocked()
 			s.mu.Unlock()
+		case tunnel.TypeFinAck:
+			s.finOnce.Do(func() { close(s.finAck) })
 		case tunnel.TypeRst, tunnel.TypeFin:
 			s.dropPath(path)
 			return
@@ -168,6 +174,7 @@ func (s *sessionConn) dropPath(path *sessionPath) {
 	if len(s.paths) == 0 {
 		if err := s.openLocked(); err != nil {
 			s.closed = true
+			s.doneOnce.Do(func() { close(s.done) })
 			s.cond.Broadcast()
 		}
 	}
@@ -400,22 +407,55 @@ func (s *sessionConn) Read(b []byte) (int, error) {
 }
 
 func (s *sessionConn) Close() error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		if s.closed || s.unacked == 0 {
+			s.mu.Unlock()
+			break
+		}
+		remaining := time.Until(deadline)
+		s.mu.Unlock()
+		if remaining <= 0 {
+			break
+		}
+		timer := time.AfterFunc(remaining, s.cond.Broadcast)
+		s.mu.Lock()
+		s.cond.Wait()
+		s.mu.Unlock()
+		timer.Stop()
+	}
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return nil
 	}
-	s.closed = true
-	close(s.done)
-	s.cond.Broadcast()
-	var err error
-	for _, path := range s.paths {
-		if e := path.conn.Close(); e != nil {
-			err = e
-		}
+	primary := s.primary
+	seq := s.sendSeq - 1
+	s.mu.Unlock()
+
+	if primary != nil {
+		_ = tunnel.WriteFrame(primary.conn, tunnel.Frame{
+			Type: tunnel.TypeFin, Session: s.id, Seq: seq,
+		})
 	}
+	select {
+	case <-s.finAck:
+	case <-time.After(2 * time.Second):
+	}
+
+	s.mu.Lock()
+	s.closed = true
+	s.doneOnce.Do(func() { close(s.done) })
+	s.cond.Broadcast()
+	paths := append([]*sessionPath(nil), s.paths...)
 	s.paths = nil
-	return err
+	s.mu.Unlock()
+	for _, p := range paths {
+		_ = p.conn.Close()
+	}
+	return nil
 }
 
 func (s *sessionConn) PathStats() []PathStat {

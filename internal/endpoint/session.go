@@ -53,6 +53,7 @@ func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64) {
 				Type: tunnel.TypePong, Session: session, Payload: f.Payload,
 			})
 		case tunnel.TypeFin:
+			_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeFinAck, Session: session})
 			e.removeSession(session)
 			s.close()
 			return

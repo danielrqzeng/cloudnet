@@ -23,6 +23,7 @@ const (
 	TypeDatagramStats uint8 = 11
 	TypeAck           uint8 = 12
 	TypeSelect        uint8 = 13
+	TypeFinAck        uint8 = 14
 )
 
 const (
