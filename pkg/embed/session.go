@@ -39,19 +39,25 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 }
 
 type PathStat struct {
-	Addr    string
-	RTT     time.Duration
-	Primary bool
+	Addr        string
+	RTT         time.Duration
+	Primary     bool
+	Sent        uint64
+	Retransmits uint64
+	Failures    uint64
 }
 
 type sessionPath struct {
-	conn     net.Conn
-	addr     string
-	idx      int
-	lastSeen time.Time
-	lastPing time.Time
-	rtt      time.Duration
-	rttSet   bool
+	conn        net.Conn
+	addr        string
+	idx         int
+	lastSeen    time.Time
+	lastPing    time.Time
+	rtt         time.Duration
+	rttSet      bool
+	sent        uint64
+	retransmits uint64
+	failures    uint64
 }
 
 type sessionConn struct {
@@ -75,6 +81,7 @@ type sessionConn struct {
 	unacked    int
 	maxUnacked int
 	switches   uint64
+	retired    []session.PathStat
 	sink       session.Sink
 	done       chan struct{}
 	doneOnce   sync.Once
@@ -182,6 +189,7 @@ func (s *sessionConn) dropPath(path *sessionPath) {
 		s.selectLocked()
 	}
 	s.mu.Unlock()
+	go s.emitPaths()
 }
 
 func (s *sessionConn) resendLocked() {
@@ -189,6 +197,7 @@ func (s *sessionConn) resendLocked() {
 		return
 	}
 	for seq, payload := range s.sendBuf {
+		s.primary.retransmits++
 		_ = tunnel.WriteFrame(s.primary.conn, tunnel.Frame{
 			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: payload,
 		})
@@ -234,18 +243,23 @@ func (s *sessionConn) emitPaths() {
 		return
 	}
 	s.mu.Lock()
-	stats := make([]session.PathStat, 0, len(s.paths))
+	stats := make([]session.PathStat, 0, len(s.paths)+len(s.retired))
+	stats = append(stats, s.retired...)
 	for _, p := range s.paths {
-		rtt := float64(p.rtt.Microseconds()) / 1000
-		stats = append(stats, session.PathStat{
-			NodeID: s.nodeID, Session: s.id, Addr: p.addr,
-			RTTms: rtt, Primary: p == s.primary, Switches: s.switches,
-			Updated: time.Now(),
-		})
+		stats = append(stats, s.pathStatLocked(p))
 	}
 	s.mu.Unlock()
 	if len(stats) > 0 {
 		s.sink.Write(session.Batch{Paths: stats})
+	}
+}
+
+func (s *sessionConn) pathStatLocked(p *sessionPath) session.PathStat {
+	return session.PathStat{
+		NodeID: s.nodeID, Session: s.id, Addr: p.addr,
+		RTTms: float64(p.rtt.Microseconds()) / 1000, Primary: p == s.primary,
+		Switches: s.switches, Sent: p.sent, Retransmits: p.retransmits,
+		Failures: p.failures, Updated: time.Now(),
 	}
 }
 
@@ -362,6 +376,9 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 		s.sendBuf[seq] = payload
 		s.unacked += len(payload)
 		primary := s.primary
+		if primary != nil {
+			primary.sent++
+		}
 		s.mu.Unlock()
 
 		if primary == nil {
@@ -463,7 +480,10 @@ func (s *sessionConn) PathStats() []PathStat {
 	defer s.mu.Unlock()
 	out := make([]PathStat, 0, len(s.paths))
 	for _, p := range s.paths {
-		out = append(out, PathStat{Addr: p.addr, RTT: p.rtt, Primary: p == s.primary})
+		out = append(out, PathStat{
+			Addr: p.addr, RTT: p.rtt, Primary: p == s.primary,
+			Sent: p.sent, Retransmits: p.retransmits, Failures: p.failures,
+		})
 	}
 	return out
 }

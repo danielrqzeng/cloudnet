@@ -108,6 +108,9 @@ GET  /api/v1/sessions/{id}        # 汇总 + 桶 + 可靠会话路径
 - `addr`：ingress 地址；
 - `rtt_ms`：该路径心跳 RTT；
 - `primary`：当前主路径；
-- `switches`：选主切换次数。
+- `switches`：选主切换次数；
+- `sent`：该路径发送 DATA 数；
+- `retransmits`：该路径重发 DATA 数；
+- `failures`：该路径失败/被剔除次数。
 
 mgr 存在 `session_paths` 表，`/api/v1/sessions/{id}` 和 UI 会话详情展示。

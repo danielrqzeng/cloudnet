@@ -171,7 +171,7 @@ pc, _ := node.DialPacketMulti(ctx, 2, 5353, []string{
 
 ## TCP 可靠会话
 
-`embed.DialSession` 提供跨 ingress 可恢复的可靠字节流：seq/ack、未确认重发、4MB 窗口、1s 心跳、RTT 选主、主备切换、FIN-ACK 优雅关闭、endpoint 后端连接按 session 保持，路径 RTT/切换可在 mgr 会话详情查看。见 [可靠会话](docs/reliable-session.md)。
+`embed.DialSession` 提供跨 ingress 可恢复的可靠字节流：seq/ack、未确认重发、4MB 窗口、1s 心跳、RTT 选主、主备切换、FIN-ACK 优雅关闭、endpoint 后端连接按 session 保持，路径 RTT/切换/发送/重传/失败可在 mgr 会话详情查看。见 [可靠会话](docs/reliable-session.md)。
 
 ## Embed 控制面
 

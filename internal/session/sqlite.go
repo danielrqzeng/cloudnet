@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS session_paths (
   rtt_ms REAL NOT NULL DEFAULT 0,
   is_primary INTEGER NOT NULL DEFAULT 0,
   switches INTEGER NOT NULL DEFAULT 0,
+  sent INTEGER NOT NULL DEFAULT 0,
+  retransmits INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (node_id, session, addr)
 );
@@ -74,6 +77,13 @@ func OpenSQLite(path string) (*SQLiteStore, error) {
 	if _, err := db.Exec(schema); err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	for _, q := range []string{
+		`ALTER TABLE session_paths ADD COLUMN sent INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE session_paths ADD COLUMN retransmits INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE session_paths ADD COLUMN failures INTEGER NOT NULL DEFAULT 0`,
+	} {
+		_, _ = db.Exec(q)
 	}
 	return &SQLiteStore{db: db}, nil
 }
@@ -113,12 +123,14 @@ ON CONFLICT(id) DO UPDATE SET
 			updated = time.Now()
 		}
 		_, err = tx.ExecContext(ctx, `
-INSERT INTO session_paths(node_id,session,addr,scope,rtt_ms,is_primary,switches,updated_at)
-VALUES (?,?,?,?,?,?,?,?)
+INSERT INTO session_paths(node_id,session,addr,scope,rtt_ms,is_primary,switches,sent,retransmits,failures,updated_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(node_id,session,addr) DO UPDATE SET
  scope=excluded.scope, rtt_ms=excluded.rtt_ms, is_primary=excluded.is_primary,
- switches=excluded.switches, updated_at=excluded.updated_at`,
-			ps.NodeID, ps.Session, ps.Addr, ps.Scope, ps.RTTms, primary, ps.Switches, updated.UnixMilli())
+ switches=excluded.switches, sent=excluded.sent, retransmits=excluded.retransmits,
+ failures=excluded.failures, updated_at=excluded.updated_at`,
+			ps.NodeID, ps.Session, ps.Addr, ps.Scope, ps.RTTms, primary, ps.Switches,
+			ps.Sent, ps.Retransmits, ps.Failures, updated.UnixMilli())
 		if err != nil {
 			return err
 		}
@@ -197,7 +209,7 @@ FROM session_buckets WHERE id = ? ORDER BY bucket_start ASC, direction ASC`, id)
 
 func (s *SQLiteStore) Paths(ctx context.Context, sessionID uint64) ([]PathStat, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT node_id,session,addr,scope,rtt_ms,is_primary,switches,updated_at
+SELECT node_id,session,addr,scope,rtt_ms,is_primary,switches,sent,retransmits,failures,updated_at
 FROM session_paths WHERE session = ? ORDER BY updated_at DESC`, sessionID)
 	if err != nil {
 		return nil, err
@@ -208,7 +220,8 @@ FROM session_paths WHERE session = ? ORDER BY updated_at DESC`, sessionID)
 		var ps PathStat
 		var primary int
 		var ms int64
-		if err := rows.Scan(&ps.NodeID, &ps.Session, &ps.Addr, &ps.Scope, &ps.RTTms, &primary, &ps.Switches, &ms); err != nil {
+		if err := rows.Scan(&ps.NodeID, &ps.Session, &ps.Addr, &ps.Scope, &ps.RTTms, &primary,
+			&ps.Switches, &ps.Sent, &ps.Retransmits, &ps.Failures, &ms); err != nil {
 			return nil, err
 		}
 		ps.Primary = primary != 0

@@ -21,14 +21,17 @@ type Bucket struct {
 }
 
 type PathStat struct {
-	NodeID   uint32    `json:"node_id"`
-	Session  uint64    `json:"session"`
-	Addr     string    `json:"addr"`
-	Scope    string    `json:"scope,omitempty"`
-	RTTms    float64   `json:"rtt_ms"`
-	Primary  bool      `json:"primary"`
-	Switches uint64    `json:"switches"`
-	Updated  time.Time `json:"updated"`
+	NodeID      uint32    `json:"node_id"`
+	Session     uint64    `json:"session"`
+	Addr        string    `json:"addr"`
+	Scope       string    `json:"scope,omitempty"`
+	RTTms       float64   `json:"rtt_ms"`
+	Primary     bool      `json:"primary"`
+	Switches    uint64    `json:"switches"`
+	Sent        uint64    `json:"sent"`
+	Retransmits uint64    `json:"retransmits"`
+	Failures    uint64    `json:"failures"`
+	Updated     time.Time `json:"updated"`
 }
 
 type Batch struct {
