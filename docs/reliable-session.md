@@ -58,7 +58,8 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 - 备路径只跑心跳，不占业务带宽；
 - 主路径失效/超时，切换 primary，重发未确认数据；
 - `TypeSelect` 通知 endpoint 新主路径，下行也切过去；
-- `PathStats()` 可查每条路径的 RTT、是否 primary。
+- `PathStats()` 可查每条路径的 RTT、是否 primary；
+- 如果配置了 `embed.Config.SessionSink`，路径 RTT / primary / 切换次数会写入 mgr 的 `session_paths`，UI 会话详情可看。
 
 这不是按带宽加权，而是“主备 + RTT 选主”，避免双发翻倍。
 

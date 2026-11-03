@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yourorg/cloudnet/internal/session"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
 
@@ -22,7 +23,7 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 		id:      uint64(time.Now().UnixNano()),
 		sendSeq: 1, recvNext: 1, maxUnacked: 4 << 20,
 		sendBuf: make(map[uint32][]byte), recvBuf: make(map[uint32][]byte),
-		opened: make(map[int]bool),
+		opened: make(map[int]bool), sink: n.cfg.SessionSink, done: make(chan struct{}),
 	}
 	s.cond = sync.NewCond(&s.mu)
 	s.mu.Lock()
@@ -32,6 +33,7 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 		return nil, err
 	}
 	go s.heartbeat()
+	go s.reportLoop()
 	return s, nil
 }
 
@@ -71,6 +73,9 @@ type sessionConn struct {
 	closed     bool
 	unacked    int
 	maxUnacked int
+	switches   uint64
+	sink       session.Sink
+	done       chan struct{}
 }
 
 func (s *sessionConn) openLocked() error {
@@ -198,8 +203,43 @@ func (s *sessionConn) selectLocked() {
 		return
 	}
 	s.primary = best
+	s.switches++
 	_ = tunnel.WriteFrame(best.conn, tunnel.Frame{Type: tunnel.TypeSelect, Session: s.id})
 	s.resendLocked()
+	go s.emitPaths()
+}
+
+func (s *sessionConn) reportLoop() {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-ticker.C:
+			s.emitPaths()
+		}
+	}
+}
+
+func (s *sessionConn) emitPaths() {
+	if s.sink == nil {
+		return
+	}
+	s.mu.Lock()
+	stats := make([]session.PathStat, 0, len(s.paths))
+	for _, p := range s.paths {
+		rtt := float64(p.rtt.Microseconds()) / 1000
+		stats = append(stats, session.PathStat{
+			NodeID: s.nodeID, Session: s.id, Addr: p.addr,
+			RTTms: rtt, Primary: p == s.primary, Switches: s.switches,
+			Updated: time.Now(),
+		})
+	}
+	s.mu.Unlock()
+	if len(stats) > 0 {
+		s.sink.Write(session.Batch{Paths: stats})
+	}
 }
 
 func (s *sessionConn) maybeSelectLocked() {
@@ -366,6 +406,7 @@ func (s *sessionConn) Close() error {
 		return nil
 	}
 	s.closed = true
+	close(s.done)
 	s.cond.Broadcast()
 	var err error
 	for _, path := range s.paths {

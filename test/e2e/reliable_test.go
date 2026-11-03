@@ -7,12 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/yourorg/cloudnet/internal/endpoint"
 	"github.com/yourorg/cloudnet/internal/pki"
 	"github.com/yourorg/cloudnet/internal/proxy"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 
+	"github.com/yourorg/cloudnet/internal/session"
 	"github.com/yourorg/cloudnet/pkg/embed"
 )
 
@@ -57,7 +59,8 @@ func TestReliableSession(t *testing.T) {
 	go func() { _ = pA.Run(ctx) }()
 	waitFor(t, "proxy A", func() bool { return pA.IngressAddr() != "" && pA.PeerReady() })
 
-	node, err := embed.New(embed.Config{NodeID: 1, ProxyIngress: pA.IngressAddr()})
+	sink := session.NewMemorySink()
+	node, err := embed.New(embed.Config{NodeID: 1, ProxyIngress: pA.IngressAddr(), SessionSink: sink})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,5 +137,13 @@ func TestReliableSession(t *testing.T) {
 	}
 	if primary != 1 {
 		t.Fatalf("primary count %d: %+v", primary, paths)
+	}
+	select {
+	case batch := <-sink.Batches:
+		if len(batch.Paths) == 0 {
+			t.Fatalf("empty path batch")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no path stats")
 	}
 }

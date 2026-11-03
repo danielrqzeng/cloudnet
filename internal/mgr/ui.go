@@ -43,6 +43,7 @@ input[type=password]{width:16rem}
 <h2>会话</h2>
 <table id="sessions"><thead><tr><th>时间</th><th>源→目标</th><th>协议</th><th>链路</th><th>耗时</th><th>字节 in/out</th><th>RTT</th><th>关闭</th></tr></thead><tbody></tbody></table>
 <h3 id="session-title"></h3>
+<table id="session-paths"><thead><tr><th>路径</th><th>RTT</th><th>主路径</th><th>切换</th></tr></thead><tbody></tbody></table>
 <table id="session-buckets"><thead><tr><th>时间</th><th>方向</th><th>字节</th><th>包</th><th>丢包</th><th>RTT</th><th>Jitter</th></tr></thead><tbody></tbody></table>
 
 <h2>矩阵</h2>
@@ -75,6 +76,12 @@ function putConfig(){
 async function showSession(id){
   const d=await (await fetch('/api/v1/sessions/'+encodeURIComponent(id))).json();
   document.querySelector('#session-title').textContent='会话 '+id;
+  const pb=document.querySelector('#session-paths tbody'); pb.innerHTML='';
+  for(const p of d.paths||[]){
+    const tr=document.createElement('tr');
+    tr.innerHTML='<td>'+p.addr+'</td><td>'+(p.rtt_ms?p.rtt_ms.toFixed(1)+'ms':'-')+'</td><td>'+(p.primary?'是':'-')+'</td><td>'+p.switches+'</td>';
+    pb.appendChild(tr);
+  }
   const tb=document.querySelector('#session-buckets tbody'); tb.innerHTML='';
   for(const b of d.buckets||[]){
     const tr=document.createElement('tr');

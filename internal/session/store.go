@@ -20,9 +20,21 @@ type Bucket struct {
 	SeqGap      uint64    `json:"seq_gap"`
 }
 
+type PathStat struct {
+	NodeID   uint32    `json:"node_id"`
+	Session  uint64    `json:"session"`
+	Addr     string    `json:"addr"`
+	Scope    string    `json:"scope,omitempty"`
+	RTTms    float64   `json:"rtt_ms"`
+	Primary  bool      `json:"primary"`
+	Switches uint64    `json:"switches"`
+	Updated  time.Time `json:"updated"`
+}
+
 type Batch struct {
-	Stats   []Stats  `json:"stats,omitempty"`
-	Buckets []Bucket `json:"buckets,omitempty"`
+	Stats   []Stats    `json:"stats,omitempty"`
+	Buckets []Bucket   `json:"buckets,omitempty"`
+	Paths   []PathStat `json:"paths,omitempty"`
 }
 
 type Filter struct {
@@ -35,6 +47,7 @@ type Store interface {
 	Ingest(ctx context.Context, batch Batch) error
 	List(ctx context.Context, filter Filter) ([]Stats, error)
 	Get(ctx context.Context, id string) (Stats, []Bucket, error)
+	Paths(ctx context.Context, session uint64) ([]PathStat, error)
 	Cleanup(ctx context.Context, before time.Time) error
 	Close() error
 }

@@ -24,7 +24,8 @@ func TestSQLiteStore(t *testing.T) {
 		{NodeID: 1, Session: 7, Start: start, Direction: "up", Bytes: 50},
 		{NodeID: 1, Session: 7, Start: start, Direction: "down", Bytes: 80},
 	}
-	if err := store.Ingest(ctx, Batch{Stats: []Stats{st}, Buckets: buckets}); err != nil {
+	paths := []PathStat{{NodeID: 1, Session: 7, Addr: "proxy-a:17000", RTTms: 12, Primary: true, Switches: 1, Updated: time.Now()}}
+	if err := store.Ingest(ctx, Batch{Stats: []Stats{st}, Buckets: buckets, Paths: paths}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := store.List(ctx, Filter{Since: start.Add(-time.Second)})
@@ -37,6 +38,10 @@ func TestSQLiteStore(t *testing.T) {
 	}
 	if got.ID() != st.ID() || len(gotBuckets) != 2 {
 		t.Fatalf("got %+v buckets %d", got, len(gotBuckets))
+	}
+	gotPaths, err := store.Paths(ctx, 7)
+	if err != nil || len(gotPaths) != 1 || !gotPaths[0].Primary {
+		t.Fatalf("paths %+v err %v", gotPaths, err)
 	}
 	if err := store.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)

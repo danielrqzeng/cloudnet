@@ -43,6 +43,18 @@ CREATE TABLE IF NOT EXISTS session_buckets (
   PRIMARY KEY (id, bucket_start, direction)
 );
 CREATE INDEX IF NOT EXISTS idx_buckets_time ON session_buckets(bucket_start);
+CREATE TABLE IF NOT EXISTS session_paths (
+  node_id INTEGER NOT NULL,
+  session INTEGER NOT NULL,
+  addr TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT '',
+  rtt_ms REAL NOT NULL DEFAULT 0,
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  switches INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (node_id, session, addr)
+);
+CREATE INDEX IF NOT EXISTS idx_paths_session ON session_paths(session, updated_at);
 `
 
 type SQLiteStore struct {
@@ -87,6 +99,26 @@ ON CONFLICT(id) DO UPDATE SET
 			st.ID(), st.NodeID, st.SrcNode, st.DstNode, st.Port, st.Scheme, st.Scope,
 			st.Start.UnixMilli(), st.End.UnixMilli(), st.DurationMS,
 			st.BytesIn, st.BytesOut, st.RTTms, st.Loss, st.CloseReason)
+		if err != nil {
+			return err
+		}
+	}
+	for _, ps := range batch.Paths {
+		primary := 0
+		if ps.Primary {
+			primary = 1
+		}
+		updated := ps.Updated
+		if updated.IsZero() {
+			updated = time.Now()
+		}
+		_, err = tx.ExecContext(ctx, `
+INSERT INTO session_paths(node_id,session,addr,scope,rtt_ms,is_primary,switches,updated_at)
+VALUES (?,?,?,?,?,?,?,?)
+ON CONFLICT(node_id,session,addr) DO UPDATE SET
+ scope=excluded.scope, rtt_ms=excluded.rtt_ms, is_primary=excluded.is_primary,
+ switches=excluded.switches, updated_at=excluded.updated_at`,
+			ps.NodeID, ps.Session, ps.Addr, ps.Scope, ps.RTTms, primary, ps.Switches, updated.UnixMilli())
 		if err != nil {
 			return err
 		}
@@ -163,8 +195,34 @@ FROM session_buckets WHERE id = ? ORDER BY bucket_start ASC, direction ASC`, id)
 	return st, buckets, rows.Err()
 }
 
+func (s *SQLiteStore) Paths(ctx context.Context, sessionID uint64) ([]PathStat, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT node_id,session,addr,scope,rtt_ms,is_primary,switches,updated_at
+FROM session_paths WHERE session = ? ORDER BY updated_at DESC`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PathStat
+	for rows.Next() {
+		var ps PathStat
+		var primary int
+		var ms int64
+		if err := rows.Scan(&ps.NodeID, &ps.Session, &ps.Addr, &ps.Scope, &ps.RTTms, &primary, &ps.Switches, &ms); err != nil {
+			return nil, err
+		}
+		ps.Primary = primary != 0
+		ps.Updated = time.UnixMilli(ms)
+		out = append(out, ps)
+	}
+	return out, rows.Err()
+}
+
 func (s *SQLiteStore) Cleanup(ctx context.Context, before time.Time) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM session_buckets WHERE bucket_start < ?`, before.UnixMilli()); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM session_paths WHERE updated_at < ?`, before.UnixMilli()); err != nil {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE end_at < ?`, before.UnixMilli())

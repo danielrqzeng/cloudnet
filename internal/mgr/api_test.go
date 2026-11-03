@@ -296,6 +296,9 @@ func TestSessionBatchAPI(t *testing.T) {
 		Buckets: []session.Bucket{
 			{NodeID: 1, Session: 9, Start: now, Direction: "up", Bytes: 10},
 		},
+		Paths: []session.PathStat{
+			{NodeID: 1, Session: 9, Addr: "proxy-a:17000", RTTms: 10, Primary: true, Switches: 1, Updated: now},
+		},
 	}
 	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/session-batches", "", batch)
 	if resp.StatusCode != http.StatusOK {
@@ -322,5 +325,14 @@ func TestSessionBatchAPI(t *testing.T) {
 	defer detail.Body.Close()
 	if detail.StatusCode != http.StatusOK {
 		t.Fatalf("detail %d", detail.StatusCode)
+	}
+	var detailBody struct {
+		Paths []session.PathStat `json:"paths"`
+	}
+	if err := json.NewDecoder(detail.Body).Decode(&detailBody); err != nil {
+		t.Fatal(err)
+	}
+	if len(detailBody.Paths) != 1 || !detailBody.Paths[0].Primary {
+		t.Fatalf("paths %+v", detailBody.Paths)
 	}
 }

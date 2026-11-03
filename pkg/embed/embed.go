@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yourorg/cloudnet/internal/session"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
 
@@ -21,6 +22,7 @@ type Config struct {
 	ProxyIngress   string
 	ProxyIngresses []string
 	ControlSocket  string
+	SessionSink    session.Sink
 }
 
 // Node is the embed SDK client. The data plane is raw sockets; the control

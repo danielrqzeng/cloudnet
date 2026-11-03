@@ -418,7 +418,8 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"session": st, "buckets": buckets})
+	paths, _ := s.sessionStore.Paths(r.Context(), st.Session)
+	writeJSON(w, http.StatusOK, map[string]any{"session": st, "buckets": buckets, "paths": paths})
 }
 
 func (s *Server) topology(w http.ResponseWriter, _ *http.Request) {

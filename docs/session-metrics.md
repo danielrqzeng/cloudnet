@@ -81,7 +81,7 @@ mgr --session-db /var/lib/cloudnet/mgr/sessions.db
 ```text
 POST /api/v1/session-batches      # proxy 批量写入
 GET  /api/v1/sessions?limit=20&since=24h&node=1
-GET  /api/v1/sessions/{id}        # 汇总 + 桶
+GET  /api/v1/sessions/{id}        # 汇总 + 桶 + 可靠会话路径
 ```
 
 `cloudnet ctl sessions --limit 20` 查最近会话；mgr 首页点击会话行可看时间桶。
@@ -99,3 +99,15 @@ GET  /api/v1/sessions/{id}        # 汇总 + 桶
 - TCP 的 RTT/loss 来自路径探测，不是每流测量；
 - UDP 的 seq/jitter 要等不可靠模式；
 - SQLite 适合单 mgr/中小规模，规模更大切 PostgreSQL/TimescaleDB。
+
+
+## 可靠会话路径
+
+`SessionSink` 还会接收 `Batch.Paths`：
+
+- `addr`：ingress 地址；
+- `rtt_ms`：该路径心跳 RTT；
+- `primary`：当前主路径；
+- `switches`：选主切换次数。
+
+mgr 存在 `session_paths` 表，`/api/v1/sessions/{id}` 和 UI 会话详情展示。
