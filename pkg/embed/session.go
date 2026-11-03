@@ -23,8 +23,9 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 		ctx: ctx, nodeID: nodeID, port: port, ingresses: ingresses,
 		id:      uint64(time.Now().UnixNano()),
 		sendSeq: 1, recvNext: 1, maxUnacked: 4 << 20,
-		sendBuf: make(map[uint32][]byte), recvBuf: make(map[uint32][]byte),
-		opened: make(map[int]bool), sink: n.cfg.SessionSink,
+		sendBuf: make(map[uint32][]byte), sentOn: make(map[uint32]*sessionPath),
+		recvBuf: make(map[uint32][]byte),
+		opened:  make(map[int]bool), sink: n.cfg.SessionSink,
 		done: make(chan struct{}), finAck: make(chan struct{}),
 	}
 	s.cond = sync.NewCond(&s.mu)
@@ -46,6 +47,8 @@ type PathStat struct {
 	Sent        uint64
 	Retransmits uint64
 	Failures    uint64
+	InFlight    uint64
+	BWKBps      float64
 }
 
 type sessionPath struct {
@@ -59,6 +62,11 @@ type sessionPath struct {
 	sent        uint64
 	retransmits uint64
 	failures    uint64
+	inFlight    uint64
+	acked       uint64
+	lastAcked   uint64
+	lastBW      time.Time
+	bwKBps      float64
 }
 
 type sessionConn struct {
@@ -76,6 +84,7 @@ type sessionConn struct {
 	sendSeq    uint32
 	recvNext   uint32
 	sendBuf    map[uint32][]byte
+	sentOn     map[uint32]*sessionPath
 	recvBuf    map[uint32][]byte
 	readBuf    bytes.Buffer
 	closed     bool
@@ -188,6 +197,8 @@ func (s *sessionConn) dropPath(path *sessionPath) {
 	}
 	if s.primary == nil {
 		s.selectLocked()
+	} else {
+		s.resendLocked()
 	}
 	s.mu.Unlock()
 	go s.emitPaths()
@@ -198,6 +209,18 @@ func (s *sessionConn) resendLocked() {
 		return
 	}
 	for seq, payload := range s.sendBuf {
+		if old := s.sentOn[seq]; old != nil && old != s.primary {
+			if old.inFlight >= uint64(len(payload)) {
+				old.inFlight -= uint64(len(payload))
+			} else {
+				old.inFlight = 0
+			}
+			s.primary.inFlight += uint64(len(payload))
+			s.sentOn[seq] = s.primary
+		} else if old == nil {
+			s.primary.inFlight += uint64(len(payload))
+			s.sentOn[seq] = s.primary
+		}
 		s.primary.retransmits++
 		_ = tunnel.WriteFrame(s.primary.conn, tunnel.Frame{
 			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: payload,
@@ -260,22 +283,32 @@ func (s *sessionConn) pathStatLocked(p *sessionPath) session.PathStat {
 		NodeID: s.nodeID, Session: s.id, Addr: p.addr,
 		RTTms: float64(p.rtt.Microseconds()) / 1000, Primary: p == s.primary,
 		Switches: s.switches, Sent: p.sent, Retransmits: p.retransmits,
-		Failures: p.failures, Updated: time.Now(),
+		Failures: p.failures, InFlight: p.inFlight, BWKBps: p.bwKBps,
+		Updated: time.Now(),
 	}
 }
 
-func (s *sessionConn) pickPathLocked() *sessionPath {
-	if len(s.paths) == 0 {
+func (s *sessionConn) pickPathLocked(size int) *sessionPath {
+	const maxPerPath = 1 << 20
+	var candidates []*sessionPath
+	for _, p := range s.paths {
+		if p.inFlight+uint64(size) <= maxPerPath {
+			candidates = append(candidates, p)
+		}
+	}
+	if len(candidates) == 0 {
 		return nil
 	}
-	if len(s.paths) == 1 {
-		return s.paths[0]
+	if len(candidates) == 1 {
+		return candidates[0]
 	}
 	total := 0.0
-	weights := make([]float64, len(s.paths))
-	for i, p := range s.paths {
+	weights := make([]float64, len(candidates))
+	for i, p := range candidates {
 		w := 1.0
-		if p.rttSet && p.rtt > 0 {
+		if p.bwKBps > 0 {
+			w = p.bwKBps
+		} else if p.rttSet && p.rtt > 0 {
 			w = float64(10*time.Millisecond) / float64(p.rtt+time.Millisecond)
 		}
 		if w < 0.05 {
@@ -284,17 +317,14 @@ func (s *sessionConn) pickPathLocked() *sessionPath {
 		weights[i] = w
 		total += w
 	}
-	if total == 0 {
-		return s.paths[0]
-	}
 	r := rand.Float64() * total
 	for i, w := range weights {
 		if r < w {
-			return s.paths[i]
+			return candidates[i]
 		}
 		r -= w
 	}
-	return s.paths[len(s.paths)-1]
+	return candidates[len(candidates)-1]
 }
 
 func (s *sessionConn) maybeSelectLocked() {
@@ -375,9 +405,25 @@ func (s *sessionConn) onData(conn net.Conn, f tunnel.Frame) {
 }
 
 func (s *sessionConn) onAck(ack uint32) {
+	now := time.Now()
 	s.mu.Lock()
 	for seq, payload := range s.sendBuf {
 		if seq <= ack {
+			if path := s.sentOn[seq]; path != nil {
+				if path.inFlight >= uint64(len(payload)) {
+					path.inFlight -= uint64(len(payload))
+				} else {
+					path.inFlight = 0
+				}
+				path.acked += uint64(len(payload))
+				if path.lastBW.IsZero() {
+					path.lastBW, path.lastAcked = now, path.acked
+				} else if elapsed := now.Sub(path.lastBW); elapsed >= time.Second {
+					path.bwKBps = float64(path.acked-path.lastAcked) / 1024 / elapsed.Seconds()
+					path.lastBW, path.lastAcked = now, path.acked
+				}
+			}
+			delete(s.sentOn, seq)
 			s.unacked -= len(payload)
 			delete(s.sendBuf, seq)
 		}
@@ -409,15 +455,23 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 		payload := append([]byte(nil), b[done:done+n]...)
 		s.sendBuf[seq] = payload
 		s.unacked += len(payload)
-		path := s.pickPathLocked()
-		if path != nil {
-			path.sent++
+		var path *sessionPath
+		for {
+			if s.closed {
+				s.mu.Unlock()
+				return done, fmt.Errorf("closed")
+			}
+			path = s.pickPathLocked(n)
+			if path != nil {
+				break
+			}
+			s.cond.Wait()
 		}
+		path.sent++
+		path.inFlight += uint64(n)
+		s.sentOn[seq] = path
 		s.mu.Unlock()
 
-		if path == nil {
-			return done, fmt.Errorf("no active path")
-		}
 		if err := tunnel.WriteFrame(path.conn, tunnel.Frame{
 			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: b[done : done+n],
 		}); err != nil {
@@ -517,6 +571,7 @@ func (s *sessionConn) PathStats() []PathStat {
 		out = append(out, PathStat{
 			Addr: p.addr, RTT: p.rtt, Primary: p == s.primary,
 			Sent: p.sent, Retransmits: p.retransmits, Failures: p.failures,
+			InFlight: p.inFlight, BWKBps: p.bwKBps,
 		})
 	}
 	return out

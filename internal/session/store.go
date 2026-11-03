@@ -31,6 +31,8 @@ type PathStat struct {
 	Sent        uint64    `json:"sent"`
 	Retransmits uint64    `json:"retransmits"`
 	Failures    uint64    `json:"failures"`
+	InFlight    uint64    `json:"in_flight"`
+	BWKBps      float64   `json:"bw_kbps"`
 	Updated     time.Time `json:"updated"`
 }
 

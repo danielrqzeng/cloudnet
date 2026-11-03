@@ -54,7 +54,9 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 
 - `DialSession` 会打开所有可达 ingress；
 - 每条路径 1s PING/PONG，测 RTT；
-- DATA 按 `1/RTT` 权重分摊到所有存活路径；
+- 每条路径独立 1MB 未确认窗口；
+- 按 ACK 吞吐估算每条路径 `BWKBps`，有带宽样本时按带宽加权，否则按 `1/RTT`；
+- DATA 按权重分摊到所有有窗口的路径；
 - primary 只决定**下行**返回路径；
 - 主路径失效/超时，重选 primary，下行切过去；
 - 上行某条路径失效，未确认数据在 primary 重发；
