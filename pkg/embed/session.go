@@ -3,6 +3,7 @@ package embed
 import (
 	"bytes"
 	"context"
+	"crypto/cipher"
 	"fmt"
 	"io"
 	"math/rand"
@@ -32,6 +33,13 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 		done: make(chan struct{}), finAck: make(chan struct{}),
 	}
 	s.cond = sync.NewCond(&s.mu)
+	if len(n.cfg.SessionKey) > 0 {
+		aead, err := tunnel.NewAEAD(n.cfg.SessionKey)
+		if err != nil {
+			return nil, err
+		}
+		s.aead, s.encrypted = aead, true
+	}
 	s.mu.Lock()
 	err := s.openLocked()
 	s.mu.Unlock()
@@ -117,6 +125,8 @@ type sessionConn struct {
 	doneOnce      sync.Once
 	finAck        chan struct{}
 	finOnce       sync.Once
+	aead          cipher.AEAD
+	encrypted     bool
 }
 
 func (s *sessionConn) openLocked() error {
@@ -133,8 +143,12 @@ func (s *sessionConn) openLocked() error {
 		if err != nil {
 			continue
 		}
+		flags := tunnel.FlagSession
+		if s.encrypted {
+			flags |= tunnel.FlagEncrypted
+		}
 		open := tunnel.Frame{
-			Type: tunnel.TypeOpen, Flags: tunnel.FlagSession,
+			Type: tunnel.TypeOpen, Flags: flags,
 			Session: s.id, DstNode: s.nodeID,
 			Payload: tunnel.PortPayload(s.port),
 		}
@@ -261,6 +275,7 @@ func (s *sessionConn) resendLocked() {
 		return
 	}
 	for seq, payload := range s.sendBuf {
+		wire := s.encode(seq, payload)
 		if old := s.sentOn[seq]; old != nil && old != s.primary {
 			if old.inFlight >= uint64(len(payload)) {
 				old.inFlight -= uint64(len(payload))
@@ -275,7 +290,7 @@ func (s *sessionConn) resendLocked() {
 		}
 		s.primary.retransmits++
 		_ = tunnel.WriteFrame(s.primary.conn, tunnel.Frame{
-			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: payload,
+			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: wire,
 		})
 	}
 }
@@ -447,12 +462,21 @@ func (s *sessionConn) heartbeat() {
 
 func (s *sessionConn) onData(conn net.Conn, f tunnel.Frame) {
 	s.mu.Lock()
+	payload := f.Payload
+	if s.aead != nil {
+		plain, err := tunnel.OpenSession(s.aead, s.id, 1, f.Seq, f.Payload)
+		if err != nil {
+			s.mu.Unlock()
+			return
+		}
+		payload = plain
+	}
 	if f.Seq < s.recvNext {
 		s.mu.Unlock()
 		return
 	}
 	if f.Seq == s.recvNext {
-		s.readBuf.Write(f.Payload)
+		s.readBuf.Write(payload)
 		s.recvNext++
 		for {
 			next, ok := s.recvBuf[s.recvNext]
@@ -464,12 +488,19 @@ func (s *sessionConn) onData(conn net.Conn, f tunnel.Frame) {
 			s.recvNext++
 		}
 	} else {
-		s.recvBuf[f.Seq] = append([]byte(nil), f.Payload...)
+		s.recvBuf[f.Seq] = append([]byte(nil), payload...)
 	}
 	ack := s.recvNext - 1
 	s.cond.Broadcast()
 	s.mu.Unlock()
 	_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeAck, Session: s.id, Seq: ack})
+}
+
+func (s *sessionConn) encode(seq uint32, plaintext []byte) []byte {
+	if s.aead == nil {
+		return plaintext
+	}
+	return tunnel.SealSession(s.aead, s.id, 0, seq, plaintext)
 }
 
 func (s *sessionConn) releaseLocked(seq uint32, payload []byte, now time.Time) {
@@ -617,8 +648,9 @@ func (s *sessionConn) retransmitLocked(seq uint32, payload []byte, now time.Time
 	}
 	path.retransmits++
 	s.retransmitAt[seq] = now
+	wire := s.encode(seq, payload)
 	_ = tunnel.WriteFrame(path.conn, tunnel.Frame{
-		Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: payload,
+		Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: wire,
 	})
 }
 
@@ -698,10 +730,11 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 		s.totalInFlight += uint64(n)
 		s.sentOn[seq] = path
 		s.sentAt[seq] = time.Now()
+		wire := s.encode(seq, payload)
 		s.mu.Unlock()
 
 		if err := tunnel.WriteFrame(path.conn, tunnel.Frame{
-			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: b[done : done+n],
+			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: wire,
 		}); err != nil {
 			s.dropPath(path)
 			s.mu.Lock()

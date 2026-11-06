@@ -73,6 +73,15 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 
 这不是按带宽加权，而是“主备 + RTT 选主”，避免双发翻倍。
 
+## 端到端加密
+
+- embed 和 endpoint 配置同一个 `SessionKey`（16/24/32 字节）；
+- 只有 DATA payload 用 AES-GCM 加密；
+- nonce = 方向 + seq，AAD = session + 方向 + seq；
+- `FlagEncrypted` 标记 OPEN；
+- 逐跳 mTLS 只保护链路，端到端密钥只存在于两端；
+- endpoint CLI：`--session-key <base64>`；embed：`Config.SessionKey`。
+
 ## CloseWrite 半关闭
 
 `conn.(interface{ CloseWrite() error }).CloseWrite()`：

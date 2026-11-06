@@ -2,6 +2,7 @@ package endpoint
 
 import (
 	"context"
+	"crypto/cipher"
 	"fmt"
 	"net"
 	"sort"
@@ -16,6 +17,8 @@ type reliableSession struct {
 	cond       *sync.Cond
 	id         uint64
 	backend    net.Conn
+	aead       cipher.AEAD
+	encrypted  bool
 	conns      map[net.Conn]bool
 	sendConn   net.Conn
 	recvNext   uint32
@@ -28,8 +31,8 @@ type reliableSession struct {
 	closed     bool
 }
 
-func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64) {
-	s := e.session(session, port)
+func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64, encrypted bool) {
+	s := e.session(session, port, encrypted)
 	if s == nil {
 		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
 		return
@@ -65,18 +68,30 @@ func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64) {
 	}
 }
 
-func (e *Endpoint) session(id uint64, port uint16) *reliableSession {
+func (e *Endpoint) session(id uint64, port uint16, encrypted bool) *reliableSession {
 	e.reliableMu.Lock()
 	defer e.reliableMu.Unlock()
 	if s := e.reliable[id]; s != nil {
 		return s
+	}
+	var aead cipher.AEAD
+	if encrypted {
+		if len(e.cfg.SessionKey) == 0 {
+			return nil
+		}
+		a, err := tunnel.NewAEAD(e.cfg.SessionKey)
+		if err != nil {
+			return nil
+		}
+		aead = a
 	}
 	backend, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second)
 	if err != nil {
 		return nil
 	}
 	s := &reliableSession{
-		id: id, backend: backend, recvNext: 1, sendNext: 1,
+		id: id, backend: backend, aead: aead, encrypted: encrypted,
+		recvNext: 1, sendNext: 1,
 		recvBuf: make(map[uint32][]byte), sendBuf: make(map[uint32][]byte),
 		maxUnacked: 4 << 20, lastSeen: time.Now(), conns: make(map[net.Conn]bool),
 	}
@@ -111,7 +126,7 @@ func (s *reliableSession) attach(conn net.Conn) {
 	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
 	payloads := make([][]byte, len(seqs))
 	for i, seq := range seqs {
-		payloads[i] = s.sendBuf[seq]
+		payloads[i] = s.encode(seq, s.sendBuf[seq])
 	}
 	s.mu.Unlock()
 	_ = tunnel.WriteFrame(conn, tunnel.Frame{
@@ -127,6 +142,13 @@ func (s *reliableSession) attach(conn net.Conn) {
 	s.mu.Unlock()
 }
 
+func (s *reliableSession) encode(seq uint32, plaintext []byte) []byte {
+	if s.aead == nil {
+		return plaintext
+	}
+	return tunnel.SealSession(s.aead, s.id, 1, seq, plaintext)
+}
+
 func (s *reliableSession) selectConn(conn net.Conn) {
 	s.mu.Lock()
 	s.sendConn = conn
@@ -138,7 +160,7 @@ func (s *reliableSession) selectConn(conn net.Conn) {
 	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
 	payloads := make([][]byte, len(seqs))
 	for i, seq := range seqs {
-		payloads[i] = s.sendBuf[seq]
+		payloads[i] = s.encode(seq, s.sendBuf[seq])
 	}
 	s.mu.Unlock()
 	for i, seq := range seqs {
@@ -170,12 +192,21 @@ func (s *reliableSession) onData(conn net.Conn, f tunnel.Frame) {
 		s.mu.Unlock()
 		return
 	}
+	payload := f.Payload
+	if s.aead != nil {
+		plain, err := tunnel.OpenSession(s.aead, s.id, 0, f.Seq, f.Payload)
+		if err != nil {
+			s.mu.Unlock()
+			return
+		}
+		payload = plain
+	}
 	if f.Seq < s.recvNext {
 		s.mu.Unlock()
 		return
 	}
 	if f.Seq == s.recvNext {
-		_, _ = s.backend.Write(f.Payload)
+		_, _ = s.backend.Write(payload)
 		s.recvNext++
 		for {
 			next, ok := s.recvBuf[s.recvNext]
@@ -187,7 +218,7 @@ func (s *reliableSession) onData(conn net.Conn, f tunnel.Frame) {
 			s.recvNext++
 		}
 	} else {
-		s.recvBuf[f.Seq] = append([]byte(nil), f.Payload...)
+		s.recvBuf[f.Seq] = append([]byte(nil), payload...)
 	}
 	ack := s.recvNext - 1
 	ranges := s.sackRangesLocked()
@@ -265,11 +296,12 @@ func (s *reliableSession) readBackend(id uint64, e *Endpoint) {
 		for s.unacked > s.maxUnacked && !s.closed {
 			s.cond.Wait()
 		}
+		wire := s.encode(seq, buf[:n])
 		active := s.sendConn
 		s.mu.Unlock()
 		if active != nil {
 			_ = tunnel.WriteFrame(active, tunnel.Frame{
-				Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: buf[:n],
+				Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: wire,
 			})
 		}
 	}

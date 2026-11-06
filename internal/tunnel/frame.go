@@ -34,6 +34,8 @@ const (
 	FlagUDP uint16 = 1
 	// FlagSession marks a reliable sequenced session.
 	FlagSession uint16 = 4
+	// FlagEncrypted marks an OPEN frame whose DATA payloads use end-to-end AEAD.
+	FlagEncrypted uint16 = 8
 )
 
 var (

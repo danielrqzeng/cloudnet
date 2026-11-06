@@ -27,6 +27,7 @@ type Config struct {
 	Socket        string
 	ControlSocket string
 	PortRanges    []model.PortRange
+	SessionKey    []byte
 }
 
 type lease struct {
@@ -384,7 +385,7 @@ func (e *Endpoint) deliver(conn net.Conn) {
 		return
 	}
 	if open.Flags&tunnel.FlagSession != 0 {
-		e.deliverSession(conn, port, open.Session)
+		e.deliverSession(conn, port, open.Session, open.Flags&tunnel.FlagEncrypted != 0)
 		return
 	}
 	if open.Flags&tunnel.FlagUDP != 0 {

@@ -23,6 +23,7 @@ type Config struct {
 	ProxyIngresses []string
 	ControlSocket  string
 	SessionSink    session.Sink
+	SessionKey     []byte
 }
 
 // Node is the embed SDK client. The data plane is raw sockets; the control

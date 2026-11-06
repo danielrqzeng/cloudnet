@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 	"os/signal"
 	"syscall"
 	"time"
@@ -28,14 +30,23 @@ func newEndpointCmd() *cobra.Command {
 		httpTimeout  time.Duration
 		httpRPS      float64
 		httpBurst    int
+		sessionKey   string
 	)
 	cmd := &cobra.Command{
 		Use:   "endpoint",
 		Short: "Run a local endpoint agent",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var key []byte
+			if sessionKey != "" {
+				k, err := base64.StdEncoding.DecodeString(sessionKey)
+				if err != nil || (len(k) != 16 && len(k) != 24 && len(k) != 32) {
+					return fmt.Errorf("session-key must be base64 16/24/32 bytes")
+				}
+				key = k
+			}
 			e := endpoint.New(endpoint.Config{
 				ListenAddr: listen, UDPListenAddr: udpListen, ForwardNode: forwardNode, ForwardPort: forwardPort,
-				ProxyIngress: proxyIngress, Socket: socket,
+				ProxyIngress: proxyIngress, Socket: socket, SessionKey: key,
 			})
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
@@ -73,5 +84,6 @@ func newEndpointCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&httpTimeout, "http-timeout", 30*time.Second, "upstream timeout")
 	cmd.Flags().Float64Var(&httpRPS, "http-rps", 0, "requests per second limit (0 = unlimited)")
 	cmd.Flags().IntVar(&httpBurst, "http-burst", 1, "rate limit burst")
+	cmd.Flags().StringVar(&sessionKey, "session-key", "", "base64 end-to-end session key (16/24/32 bytes)")
 	return cmd
 }

@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -40,7 +41,8 @@ func TestReliableSession(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	epB := endpoint.New(endpoint.Config{Socket: sockB})
+	key := bytes.Repeat([]byte{0x42}, 32)
+	epB := endpoint.New(endpoint.Config{Socket: sockB, SessionKey: key})
 	go func() { _ = epB.Run(ctx) }()
 	waitFor(t, "endpoint B", func() bool { _, err := os.Stat(sockB); return err == nil })
 
@@ -60,7 +62,9 @@ func TestReliableSession(t *testing.T) {
 	waitFor(t, "proxy A", func() bool { return pA.IngressAddr() != "" && pA.PeerReady() })
 
 	sink := session.NewMemorySink()
-	node, err := embed.New(embed.Config{NodeID: 1, ProxyIngress: pA.IngressAddr(), SessionSink: sink})
+	node, err := embed.New(embed.Config{
+		NodeID: 1, ProxyIngress: pA.IngressAddr(), SessionSink: sink, SessionKey: key,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
