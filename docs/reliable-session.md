@@ -86,6 +86,8 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 - endpoint CLI：`--session-private-key <base64>`、`--session-signing-key <base64>`；
 - embed：`Config.EndpointPublicKey`、`Config.EndpointSigningKey`；
 - `FlagAuth` 要求 endpoint 对 KeyExchange 签名，签名覆盖 session + embed 临时公钥 + endpoint 静态公钥；
+- `FlagClientAuth` 要求 embed 对 KeyExchange 签名，endpoint 用预置的 embed 公钥验证；
+- endpoint `--embed-public-key`，embed `Config.EmbedSigningKey`；
 - 兼容 PSK：endpoint `--session-key`，embed `Config.SessionKey`。
 
 ## CloseWrite 半关闭

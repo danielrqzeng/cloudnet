@@ -59,8 +59,23 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 			return nil, err
 		}
 		s.aead, s.encrypted, s.ecdh = aead, true, true
-		s.keyExchange = priv.PublicKey().Bytes()
+		s.embedPub = priv.PublicKey().Bytes()
+		s.keyExchange = append([]byte(nil), s.embedPub...)
 		s.endpointPub = n.cfg.EndpointPublicKey
+		if len(n.cfg.EmbedSigningKey) > 0 {
+			var signKey ed25519.PrivateKey
+			switch len(n.cfg.EmbedSigningKey) {
+			case ed25519.SeedSize:
+				signKey = ed25519.NewKeyFromSeed(n.cfg.EmbedSigningKey)
+			case ed25519.PrivateKeySize:
+				signKey = ed25519.PrivateKey(append([]byte(nil), n.cfg.EmbedSigningKey...))
+			default:
+				return nil, fmt.Errorf("embed signing key must be 32/64 bytes")
+			}
+			sig := tunnel.SignSessionClientAuth(signKey, id, s.embedPub, s.endpointPub)
+			s.keyExchange = append(s.keyExchange, sig...)
+			s.clientAuth = true
+		}
 		if len(n.cfg.EndpointSigningKey) > 0 {
 			if len(n.cfg.EndpointSigningKey) != ed25519.PublicKeySize {
 				return nil, fmt.Errorf("endpoint signing key must be 32 bytes")
@@ -164,7 +179,9 @@ type sessionConn struct {
 	encrypted     bool
 	ecdh          bool
 	keyExchange   []byte
+	embedPub      []byte
 	endpointPub   []byte
+	clientAuth    bool
 	signingKey    ed25519.PublicKey
 	authRequired  bool
 	keyVerified   bool
@@ -194,6 +211,9 @@ func (s *sessionConn) openLocked() error {
 		}
 		if s.authRequired {
 			flags |= tunnel.FlagAuth
+		}
+		if s.clientAuth {
+			flags |= tunnel.FlagClientAuth
 		}
 		open := tunnel.Frame{
 			Type: tunnel.TypeOpen, Flags: flags,
@@ -280,7 +300,7 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 		case tunnel.TypeKeyExchangeAck:
 			s.mu.Lock()
 			if s.signingKey != nil {
-				if !tunnel.VerifySessionAuth(s.signingKey, s.id, s.keyExchange, s.endpointPub, f.Payload) {
+				if !tunnel.VerifySessionAuth(s.signingKey, s.id, s.embedPub, s.endpointPub, f.Payload) {
 					s.keyErr = fmt.Errorf("endpoint key exchange signature invalid")
 				} else {
 					s.keyVerified = true

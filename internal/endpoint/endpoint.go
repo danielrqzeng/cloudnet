@@ -32,6 +32,7 @@ type Config struct {
 	SessionKey        []byte
 	SessionPrivateKey []byte
 	SessionSigningKey []byte
+	EmbedPublicKey    []byte
 }
 
 type lease struct {
@@ -63,6 +64,7 @@ type Endpoint struct {
 	reliable   map[uint64]*reliableSession
 	ecdhPriv   *ecdh.PrivateKey
 	signKey    ed25519.PrivateKey
+	embedPub   ed25519.PublicKey
 }
 
 func New(cfg Config) *Endpoint {
@@ -72,6 +74,10 @@ func New(cfg Config) *Endpoint {
 			ecdhPriv = k
 		}
 	}
+	var embedPub ed25519.PublicKey
+	if len(cfg.EmbedPublicKey) == ed25519.PublicKeySize {
+		embedPub = ed25519.PublicKey(append([]byte(nil), cfg.EmbedPublicKey...))
+	}
 	var signKey ed25519.PrivateKey
 	switch len(cfg.SessionSigningKey) {
 	case ed25519.SeedSize:
@@ -80,7 +86,7 @@ func New(cfg Config) *Endpoint {
 		signKey = ed25519.PrivateKey(append([]byte(nil), cfg.SessionSigningKey...))
 	}
 	return &Endpoint{
-		ecdhPriv: ecdhPriv, signKey: signKey,
+		ecdhPriv: ecdhPriv, signKey: signKey, embedPub: embedPub,
 		cfg: cfg, leases: make(map[string]*lease), active: make(map[uint16]string),
 		udpConns: make(map[string]*udpSession), deliveries: make(map[uint64]*udpDelivery),
 		reliable: make(map[uint64]*reliableSession),
@@ -407,7 +413,7 @@ func (e *Endpoint) deliver(conn net.Conn) {
 	if open.Flags&tunnel.FlagSession != 0 {
 		e.deliverSession(conn, port, open.Session,
 			open.Flags&tunnel.FlagEncrypted != 0, open.Flags&tunnel.FlagECDH != 0,
-			open.Flags&tunnel.FlagAuth != 0)
+			open.Flags&tunnel.FlagAuth != 0, open.Flags&tunnel.FlagClientAuth != 0)
 		return
 	}
 	if open.Flags&tunnel.FlagUDP != 0 {

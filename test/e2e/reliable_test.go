@@ -51,8 +51,13 @@ func TestReliableSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	embedPub, embedPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	epB := endpoint.New(endpoint.Config{
 		Socket: sockB, SessionPrivateKey: endpointKey.Bytes(), SessionSigningKey: signPriv,
+		EmbedPublicKey: embedPub,
 	})
 	go func() { _ = epB.Run(ctx) }()
 	waitFor(t, "endpoint B", func() bool { _, err := os.Stat(sockB); return err == nil })
@@ -76,6 +81,7 @@ func TestReliableSession(t *testing.T) {
 	node, err := embed.New(embed.Config{
 		NodeID: 1, ProxyIngress: pA.IngressAddr(), SessionSink: sink,
 		EndpointPublicKey: endpointKey.PublicKey().Bytes(), EndpointSigningKey: signPub,
+		EmbedSigningKey: embedPriv,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -27,3 +27,19 @@ func TestSessionAuthSignature(t *testing.T) {
 		t.Fatal("tamper accepted")
 	}
 }
+
+func TestSessionClientAuthSignature(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedPub := bytes.Repeat([]byte{3}, 32)
+	endpointPub := bytes.Repeat([]byte{4}, 32)
+	sig := SignSessionClientAuth(priv, 11, embedPub, endpointPub)
+	if !VerifySessionClientAuth(pub, 11, embedPub, endpointPub, sig) {
+		t.Fatal("client signature rejected")
+	}
+	if VerifySessionClientAuth(pub, 12, embedPub, endpointPub, sig) {
+		t.Fatal("session mismatch accepted")
+	}
+}

@@ -42,6 +42,8 @@ const (
 	FlagECDH uint16 = 16
 	// FlagAuth requires the endpoint to sign the key exchange.
 	FlagAuth uint16 = 32
+	// FlagClientAuth requires the embed to sign the key exchange.
+	FlagClientAuth uint16 = 64
 )
 
 var (
