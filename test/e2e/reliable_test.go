@@ -146,4 +146,23 @@ func TestReliableSession(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("no path stats")
 	}
+
+	half, err := node.DialSession(ctx, 2, backendPort, []string{pA.IngressAddr()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer half.Close()
+	if _, err := half.Write([]byte("half")); err != nil {
+		t.Fatal(err)
+	}
+	if err := half.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	halfOut := make([]byte, 4)
+	if _, err := io.ReadFull(half, halfOut); err != nil {
+		t.Fatal(err)
+	}
+	if string(halfOut) != "half" {
+		t.Fatalf("got %q", halfOut)
+	}
 }

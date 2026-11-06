@@ -73,6 +73,17 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 
 这不是按带宽加权，而是“主备 + RTT 选主”，避免双发翻倍。
 
+## CloseWrite 半关闭
+
+`conn.(interface{ CloseWrite() error }).CloseWrite()`：
+
+1. 等待发送缓存清空；
+2. 发送 `TypeHalfFin`；
+3. endpoint 对 backend 调 `CloseWrite`；
+4. endpoint 继续把 backend 剩余数据回传；
+5. backend EOF 后 endpoint 发 `TypeFin`；
+6. source 读完数据后 `Read` 返回 EOF。
+
 ## FIN-ACK
 
 `Close()`：

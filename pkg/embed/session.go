@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"math/rand"
 	"net"
 	"sync"
@@ -102,6 +103,8 @@ type sessionConn struct {
 	recvBuf       map[uint32][]byte
 	readBuf       bytes.Buffer
 	closed        bool
+	writeClosed   bool
+	readEOF       bool
 	unacked       int
 	maxUnacked    int
 	totalCWND     uint64
@@ -206,7 +209,13 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 			s.mu.Unlock()
 		case tunnel.TypeFinAck:
 			s.finOnce.Do(func() { close(s.finAck) })
-		case tunnel.TypeRst, tunnel.TypeFin:
+		case tunnel.TypeFin:
+			s.mu.Lock()
+			s.readEOF = true
+			s.cond.Broadcast()
+			s.mu.Unlock()
+			_ = tunnel.WriteFrame(path.conn, tunnel.Frame{Type: tunnel.TypeFinAck, Session: s.id})
+		case tunnel.TypeRst:
 			s.dropPath(path)
 			return
 		}
@@ -657,7 +666,7 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 			n = 32 * 1024
 		}
 		s.mu.Lock()
-		if s.closed {
+		if s.closed || s.writeClosed {
 			s.mu.Unlock()
 			return done, fmt.Errorf("closed")
 		}
@@ -722,12 +731,51 @@ func (s *sessionConn) Read(b []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for s.readBuf.Len() == 0 {
+		if s.readEOF {
+			return 0, io.EOF
+		}
 		if s.closed {
 			return 0, fmt.Errorf("closed")
 		}
 		s.cond.Wait()
 	}
 	return s.readBuf.Read(b)
+}
+
+func (s *sessionConn) CloseWrite() error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		if s.closed || s.writeClosed || s.unacked == 0 {
+			s.mu.Unlock()
+			break
+		}
+		remaining := time.Until(deadline)
+		s.mu.Unlock()
+		if remaining <= 0 {
+			break
+		}
+		timer := time.AfterFunc(remaining, s.cond.Broadcast)
+		s.mu.Lock()
+		s.cond.Wait()
+		s.mu.Unlock()
+		timer.Stop()
+	}
+	s.mu.Lock()
+	if s.closed || s.writeClosed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.writeClosed = true
+	primary := s.primary
+	seq := s.sendSeq - 1
+	s.mu.Unlock()
+	if primary != nil {
+		_ = tunnel.WriteFrame(primary.conn, tunnel.Frame{
+			Type: tunnel.TypeHalfFin, Session: s.id, Seq: seq,
+		})
+	}
+	return nil
 }
 
 func (s *sessionConn) Close() error {
@@ -771,6 +819,7 @@ func (s *sessionConn) Close() error {
 
 	s.mu.Lock()
 	s.closed = true
+	s.writeClosed = true
 	s.doneOnce.Do(func() { close(s.done) })
 	s.cond.Broadcast()
 	paths := append([]*sessionPath(nil), s.paths...)

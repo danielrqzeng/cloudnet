@@ -52,6 +52,8 @@ func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64) {
 			_ = tunnel.WriteFrame(conn, tunnel.Frame{
 				Type: tunnel.TypePong, Session: session, Payload: f.Payload,
 			})
+		case tunnel.TypeHalfFin:
+			s.halfClose()
 		case tunnel.TypeFin:
 			_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeFinAck, Session: session})
 			e.removeSession(session)
@@ -146,6 +148,15 @@ func (s *reliableSession) selectConn(conn net.Conn) {
 	}
 }
 
+func (s *reliableSession) halfClose() {
+	s.mu.Lock()
+	backend := s.backend
+	s.mu.Unlock()
+	if cw, ok := backend.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
+	}
+}
+
 func (s *reliableSession) detach(conn net.Conn) {
 	s.mu.Lock()
 	delete(s.conns, conn)
@@ -229,6 +240,12 @@ func (s *reliableSession) readBackend(id uint64, e *Endpoint) {
 	for {
 		n, err := s.backend.Read(buf)
 		if err != nil {
+			s.mu.Lock()
+			active := s.sendConn
+			s.mu.Unlock()
+			if active != nil {
+				_ = tunnel.WriteFrame(active, tunnel.Frame{Type: tunnel.TypeFin, Session: s.id})
+			}
 			e.removeSession(id)
 			return
 		}
