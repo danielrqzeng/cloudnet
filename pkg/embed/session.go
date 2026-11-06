@@ -72,8 +72,8 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 			default:
 				return nil, fmt.Errorf("embed signing key must be 32/64 bytes")
 			}
-			sig := tunnel.SignSessionClientAuth(signKey, id, s.embedPub, s.endpointPub)
-			s.keyExchange = append(s.keyExchange, sig...)
+			auth := tunnel.SignSessionClientAuthPayload(signKey, id, s.embedPub, s.endpointPub)
+			s.keyExchange = append(s.keyExchange, auth...)
 			s.clientAuth = true
 		}
 		for _, raw := range append([][]byte{n.cfg.EndpointSigningKey}, n.cfg.EndpointSigningKeys...) {
@@ -305,7 +305,7 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 		case tunnel.TypeKeyExchangeAck:
 			s.mu.Lock()
 			if len(s.signingKeys) > 0 {
-				if !tunnel.VerifySessionAuthAny(s.signingKeys, s.id, s.embedPub, s.endpointPub, f.Payload) {
+				if !tunnel.VerifySessionAuthAck(s.signingKeys, s.id, s.embedPub, s.endpointPub, f.Payload) {
 					s.keyErr = fmt.Errorf("endpoint key exchange signature invalid")
 				} else {
 					s.keyVerified = true

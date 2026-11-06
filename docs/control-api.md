@@ -138,3 +138,19 @@ write OPEN frame(dst_node, port)
 - 数据面是流式和字节透传，protobuf 反而增加边界和缓冲成本。
 
 节点之间的数据面仍然是自定义二进制帧 + QUIC/TLS，不走这个 API，也不走 protobuf。
+
+## 会话签名密钥
+
+```text
+GET    /api/v1/session-keys?role=endpoint|embed
+POST   /api/v1/session-keys        (admin)
+DELETE /api/v1/session-keys/{id}   (admin)
+```
+
+POST body：
+
+```json
+{"role":"endpoint","public_key":"<base64 Ed25519 public key>"}
+```
+
+返回 `id`（KeyID hex）、`role`、`public_key`、`created`。DELETE 标记吊销。

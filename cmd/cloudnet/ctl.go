@@ -88,6 +88,34 @@ func newCtlCmd() *cobra.Command {
 	sessions.Flags().IntVar(&sessionLimit, "limit", 20, "max sessions")
 	cmd.AddCommand(sessions)
 
+	var keyRole string
+	keys := &cobra.Command{Use: "keys", Short: "Manage trusted session signing keys"}
+	keysList := &cobra.Command{
+		Use: "list", Short: "List trusted session keys",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return get("/api/v1/session-keys?role=" + keyRole)
+		},
+	}
+	keysList.Flags().StringVar(&keyRole, "role", "", "filter role (endpoint|embed)")
+	keysAdd := &cobra.Command{
+		Use: "add <role> <base64-public-key>", Short: "Trust a session signing key",
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return admin("POST", "/api/v1/session-keys", map[string]string{
+				"role": args[0], "public_key": args[1],
+			}, os.Stdout)
+		},
+	}
+	keysRevoke := &cobra.Command{
+		Use: "revoke <id>", Short: "Revoke a trusted session key",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return admin("DELETE", "/api/v1/session-keys/"+args[0], nil, os.Stdout)
+		},
+	}
+	keys.AddCommand(keysList, keysAdd, keysRevoke)
+	cmd.AddCommand(keys)
+
 	configCmd := &cobra.Command{Use: "config", Short: "Get or set configuration"}
 	configCmd.AddCommand(&cobra.Command{
 		Use:   "get KEY",

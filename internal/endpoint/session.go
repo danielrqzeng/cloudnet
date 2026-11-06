@@ -197,7 +197,7 @@ func (s *reliableSession) onKeyExchange(payload []byte) ([]byte, bool) {
 		return nil, false
 	}
 	if requireClient {
-		if !tunnel.VerifySessionClientAuthAny(embedKeys, s.id, pub, s.endpointPub, clientSig) {
+		if !tunnel.VerifySessionClientAuthPayload(embedKeys, s.id, pub, s.endpointPub, clientSig) {
 			return nil, false
 		}
 	}
@@ -219,7 +219,7 @@ func (s *reliableSession) onKeyExchange(payload []byte) ([]byte, bool) {
 	}
 	var sig []byte
 	if len(s.signKey) > 0 {
-		sig = tunnel.SignSessionAuth(s.signKey, s.id, pub, s.endpointPub)
+		sig = tunnel.SignSessionAuthAck(s.signKey, s.id, pub, s.endpointPub)
 	}
 	s.mu.Lock()
 	s.aead = aead

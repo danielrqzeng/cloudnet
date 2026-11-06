@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/binary"
 )
 
@@ -62,6 +63,68 @@ func VerifySessionAuthAny(pubs []ed25519.PublicKey, session uint64, embedPub, en
 }
 
 func VerifySessionClientAuthAny(pubs []ed25519.PublicKey, session uint64, embedPub, endpointPub, sig []byte) bool {
+	for _, pub := range pubs {
+		if VerifySessionClientAuth(pub, session, embedPub, endpointPub, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+func KeyID(pub []byte) [8]byte {
+	sum := sha256.Sum256(pub)
+	var id [8]byte
+	copy(id[:], sum[:8])
+	return id
+}
+
+func SignSessionAuthAck(priv ed25519.PrivateKey, session uint64, embedPub, endpointPub []byte) []byte {
+	id := KeyID(priv.Public().(ed25519.PublicKey))
+	sig := SignSessionAuth(priv, session, embedPub, endpointPub)
+	return append(id[:], sig...)
+}
+
+func VerifySessionAuthAck(pubs []ed25519.PublicKey, session uint64, embedPub, endpointPub, payload []byte) bool {
+	if len(payload) != 8+ed25519.SignatureSize {
+		return false
+	}
+	var id [8]byte
+	copy(id[:], payload[:8])
+	sig := payload[8:]
+	for _, pub := range pubs {
+		if KeyID(pub) == id && VerifySessionAuth(pub, session, embedPub, endpointPub, sig) {
+			return true
+		}
+	}
+	for _, pub := range pubs {
+		if VerifySessionAuth(pub, session, embedPub, endpointPub, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+func SignSessionClientAuthPayload(priv ed25519.PrivateKey, session uint64, embedPub, endpointPub []byte) []byte {
+	id := KeyID(priv.Public().(ed25519.PublicKey))
+	sig := SignSessionClientAuth(priv, session, embedPub, endpointPub)
+	out := make([]byte, 0, 8+ed25519.SignatureSize)
+	out = append(out, id[:]...)
+	out = append(out, sig...)
+	return out
+}
+
+func VerifySessionClientAuthPayload(pubs []ed25519.PublicKey, session uint64, embedPub, endpointPub, payload []byte) bool {
+	if len(payload) != 8+ed25519.SignatureSize {
+		return false
+	}
+	var id [8]byte
+	copy(id[:], payload[:8])
+	sig := payload[8:]
+	for _, pub := range pubs {
+		if KeyID(pub) == id && VerifySessionClientAuth(pub, session, embedPub, endpointPub, sig) {
+			return true
+		}
+	}
 	for _, pub := range pubs {
 		if VerifySessionClientAuth(pub, session, embedPub, endpointPub, sig) {
 			return true

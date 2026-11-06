@@ -3,7 +3,10 @@ package mgr
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -335,4 +338,48 @@ func TestSessionBatchAPI(t *testing.T) {
 	if len(detailBody.Paths) != 1 || !detailBody.Paths[0].Primary {
 		t.Fatalf("paths %+v", detailBody.Paths)
 	}
+}
+
+func TestSessionKeyAPI(t *testing.T) {
+	_, ts := testServer(t)
+	defer ts.Close()
+
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]string{"role": "embed", "public_key": base64.StdEncoding.EncodeToString(pub)}
+	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/session-keys", "admin-token", body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("add %d", resp.StatusCode)
+	}
+	var key SessionKey
+	if err := json.NewDecoder(resp.Body).Decode(&key); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if key.ID == "" || key.Revoked {
+		t.Fatalf("key %+v", key)
+	}
+
+	resp = doJSON(t, http.MethodGet, ts.URL+"/api/v1/session-keys?role=embed", "", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list %d", resp.StatusCode)
+	}
+	var list struct {
+		Keys []SessionKey `json:"keys"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if len(list.Keys) != 1 {
+		t.Fatalf("keys %+v", list.Keys)
+	}
+
+	resp = doJSON(t, http.MethodDelete, ts.URL+"/api/v1/session-keys/"+key.ID, "admin-token", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke %d", resp.StatusCode)
+	}
+	resp.Body.Close()
 }

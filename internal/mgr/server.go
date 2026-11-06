@@ -28,6 +28,7 @@ type Server struct {
 	sessions      matrix.KV
 	sessionStore  session.Store
 	sessionPrefix string
+	keys          *keyRegistry
 	started       time.Time
 }
 
@@ -38,6 +39,7 @@ func NewServer(store registry.Store, adminToken string, ca *pki.CA, tokens pki.J
 		ca:         ca,
 		tokens:     tokens,
 		etcd:       etcdEndpoints,
+		keys:       newKeyRegistry(),
 		started:    time.Now(),
 	}
 }
@@ -78,6 +80,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/config/{key}", s.admin(s.putConfig))
 	mux.HandleFunc("POST /api/v1/revoke", s.admin(s.revoke))
 	mux.HandleFunc("GET /api/v1/crl", s.crl)
+	mux.HandleFunc("GET /api/v1/session-keys", s.listSessionKeys)
+	mux.HandleFunc("POST /api/v1/session-keys", s.admin(s.addSessionKey))
+	mux.HandleFunc("DELETE /api/v1/session-keys/{id}", s.admin(s.revokeSessionKey))
 	mux.HandleFunc("POST /api/v1/renew", s.renew)
 	return mux
 }
