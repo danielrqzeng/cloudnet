@@ -3,6 +3,7 @@ package endpoint
 import (
 	"context"
 	"crypto/cipher"
+	"crypto/ecdh"
 	"fmt"
 	"net"
 	"sort"
@@ -19,6 +20,8 @@ type reliableSession struct {
 	backend    net.Conn
 	aead       cipher.AEAD
 	encrypted  bool
+	ecdh       bool
+	ecdhPriv   *ecdh.PrivateKey
 	conns      map[net.Conn]bool
 	sendConn   net.Conn
 	recvNext   uint32
@@ -31,8 +34,8 @@ type reliableSession struct {
 	closed     bool
 }
 
-func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64, encrypted bool) {
-	s := e.session(session, port, encrypted)
+func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64, encrypted, useECDH bool) {
+	s := e.session(session, port, encrypted, useECDH)
 	if s == nil {
 		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
 		return
@@ -55,6 +58,11 @@ func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64, en
 			_ = tunnel.WriteFrame(conn, tunnel.Frame{
 				Type: tunnel.TypePong, Session: session, Payload: f.Payload,
 			})
+		case tunnel.TypeKeyExchange:
+			if !s.onKeyExchange(f.Payload) {
+				_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
+				return
+			}
 		case tunnel.TypeHalfFin:
 			s.halfClose()
 		case tunnel.TypeFin:
@@ -68,14 +76,19 @@ func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64, en
 	}
 }
 
-func (e *Endpoint) session(id uint64, port uint16, encrypted bool) *reliableSession {
+func (e *Endpoint) session(id uint64, port uint16, encrypted, useECDH bool) *reliableSession {
 	e.reliableMu.Lock()
 	defer e.reliableMu.Unlock()
 	if s := e.reliable[id]; s != nil {
 		return s
 	}
 	var aead cipher.AEAD
-	if encrypted {
+	if useECDH {
+		if e.ecdhPriv == nil {
+			return nil
+		}
+		encrypted = true
+	} else if encrypted {
 		if len(e.cfg.SessionKey) == 0 {
 			return nil
 		}
@@ -91,6 +104,7 @@ func (e *Endpoint) session(id uint64, port uint16, encrypted bool) *reliableSess
 	}
 	s := &reliableSession{
 		id: id, backend: backend, aead: aead, encrypted: encrypted,
+		ecdh: useECDH, ecdhPriv: e.ecdhPriv,
 		recvNext: 1, sendNext: 1,
 		recvBuf: make(map[uint32][]byte), sendBuf: make(map[uint32][]byte),
 		maxUnacked: 4 << 20, lastSeen: time.Now(), conns: make(map[net.Conn]bool),
@@ -140,6 +154,36 @@ func (s *reliableSession) attach(conn net.Conn) {
 	s.mu.Lock()
 	s.cond.Broadcast()
 	s.mu.Unlock()
+}
+
+func (s *reliableSession) onKeyExchange(pub []byte) bool {
+	s.mu.Lock()
+	priv := s.ecdhPriv
+	s.mu.Unlock()
+	if priv == nil || len(pub) != 32 {
+		return false
+	}
+	peer, err := ecdh.X25519().NewPublicKey(pub)
+	if err != nil {
+		return false
+	}
+	shared, err := priv.ECDH(peer)
+	if err != nil {
+		return false
+	}
+	key, err := tunnel.DeriveSessionKey(shared, s.id)
+	if err != nil {
+		return false
+	}
+	aead, err := tunnel.NewAEAD(key)
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	s.aead = aead
+	s.cond.Broadcast()
+	s.mu.Unlock()
+	return true
 }
 
 func (s *reliableSession) encode(seq uint32, plaintext []byte) []byte {
@@ -269,6 +313,15 @@ func (s *reliableSession) onAck(ack uint32) {
 func (s *reliableSession) readBackend(id uint64, e *Endpoint) {
 	buf := make([]byte, 32*1024)
 	for {
+		s.mu.Lock()
+		for s.encrypted && s.aead == nil && !s.closed {
+			s.cond.Wait()
+		}
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Unlock()
 		n, err := s.backend.Read(buf)
 		if err != nil {
 			s.mu.Lock()

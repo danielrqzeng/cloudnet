@@ -31,6 +31,7 @@ func newEndpointCmd() *cobra.Command {
 		httpRPS      float64
 		httpBurst    int
 		sessionKey   string
+		sessionPriv  string
 	)
 	cmd := &cobra.Command{
 		Use:   "endpoint",
@@ -44,9 +45,17 @@ func newEndpointCmd() *cobra.Command {
 				}
 				key = k
 			}
+			var priv []byte
+			if sessionPriv != "" {
+				k, err := base64.StdEncoding.DecodeString(sessionPriv)
+				if err != nil || len(k) != 32 {
+					return fmt.Errorf("session-private-key must be base64 32 bytes")
+				}
+				priv = k
+			}
 			e := endpoint.New(endpoint.Config{
 				ListenAddr: listen, UDPListenAddr: udpListen, ForwardNode: forwardNode, ForwardPort: forwardPort,
-				ProxyIngress: proxyIngress, Socket: socket, SessionKey: key,
+				ProxyIngress: proxyIngress, Socket: socket, SessionKey: key, SessionPrivateKey: priv,
 			})
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
@@ -84,6 +93,7 @@ func newEndpointCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&httpTimeout, "http-timeout", 30*time.Second, "upstream timeout")
 	cmd.Flags().Float64Var(&httpRPS, "http-rps", 0, "requests per second limit (0 = unlimited)")
 	cmd.Flags().IntVar(&httpBurst, "http-burst", 1, "rate limit burst")
-	cmd.Flags().StringVar(&sessionKey, "session-key", "", "base64 end-to-end session key (16/24/32 bytes)")
+	cmd.Flags().StringVar(&sessionKey, "session-key", "", "base64 end-to-end PSK (16/24/32 bytes)")
+	cmd.Flags().StringVar(&sessionPriv, "session-private-key", "", "base64 X25519 private key (32 bytes)")
 	return cmd
 }

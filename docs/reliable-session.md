@@ -75,12 +75,17 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 
 ## 端到端加密
 
-- embed 和 endpoint 配置同一个 `SessionKey`（16/24/32 字节）；
+- 推荐 X25519：endpoint 配置静态私钥，embed 配置对应公钥；
+- embed 每会话生成临时 X25519 密钥，HKDF-SHA256 派生 32B 会话密钥；
+- PSK 作为兼容回退；
 - 只有 DATA payload 用 AES-GCM 加密；
 - nonce = 方向 + seq，AAD = session + 方向 + seq；
 - `FlagEncrypted` 标记 OPEN；
 - 逐跳 mTLS 只保护链路，端到端密钥只存在于两端；
-- endpoint CLI：`--session-key <base64>`；embed：`Config.SessionKey`。
+- 生成密钥：`cloudnet session-key`（输出 private/public）；
+- endpoint CLI：`--session-private-key <base64>`；
+- embed：`Config.EndpointPublicKey`；
+- 兼容 PSK：endpoint `--session-key`，embed `Config.SessionKey`。
 
 ## CloseWrite 半关闭
 

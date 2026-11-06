@@ -1,8 +1,9 @@
 package e2e
 
 import (
-	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"io"
 	"net"
 	"os"
@@ -41,8 +42,11 @@ func TestReliableSession(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	key := bytes.Repeat([]byte{0x42}, 32)
-	epB := endpoint.New(endpoint.Config{Socket: sockB, SessionKey: key})
+	endpointKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epB := endpoint.New(endpoint.Config{Socket: sockB, SessionPrivateKey: endpointKey.Bytes()})
 	go func() { _ = epB.Run(ctx) }()
 	waitFor(t, "endpoint B", func() bool { _, err := os.Stat(sockB); return err == nil })
 
@@ -63,7 +67,8 @@ func TestReliableSession(t *testing.T) {
 
 	sink := session.NewMemorySink()
 	node, err := embed.New(embed.Config{
-		NodeID: 1, ProxyIngress: pA.IngressAddr(), SessionSink: sink, SessionKey: key,
+		NodeID: 1, ProxyIngress: pA.IngressAddr(), SessionSink: sink,
+		EndpointPublicKey: endpointKey.PublicKey().Bytes(),
 	})
 	if err != nil {
 		t.Fatal(err)

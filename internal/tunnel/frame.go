@@ -26,6 +26,7 @@ const (
 	TypeFinAck        uint8 = 14
 	TypeSack          uint8 = 15
 	TypeHalfFin       uint8 = 16
+	TypeKeyExchange   uint8 = 17
 )
 
 const (
@@ -36,6 +37,8 @@ const (
 	FlagSession uint16 = 4
 	// FlagEncrypted marks an OPEN frame whose DATA payloads use end-to-end AEAD.
 	FlagEncrypted uint16 = 8
+	// FlagECDH marks an OPEN frame that negotiates a per-session X25519 key.
+	FlagECDH uint16 = 16
 )
 
 var (

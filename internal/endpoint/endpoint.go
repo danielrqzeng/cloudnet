@@ -2,6 +2,7 @@ package endpoint
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
@@ -19,15 +20,16 @@ import (
 )
 
 type Config struct {
-	ListenAddr    string
-	UDPListenAddr string
-	ForwardNode   uint32
-	ForwardPort   uint16
-	ProxyIngress  string
-	Socket        string
-	ControlSocket string
-	PortRanges    []model.PortRange
-	SessionKey    []byte
+	ListenAddr        string
+	UDPListenAddr     string
+	ForwardNode       uint32
+	ForwardPort       uint16
+	ProxyIngress      string
+	Socket            string
+	ControlSocket     string
+	PortRanges        []model.PortRange
+	SessionKey        []byte
+	SessionPrivateKey []byte
 }
 
 type lease struct {
@@ -57,11 +59,19 @@ type Endpoint struct {
 
 	reliableMu sync.Mutex
 	reliable   map[uint64]*reliableSession
+	ecdhPriv   *ecdh.PrivateKey
 }
 
 func New(cfg Config) *Endpoint {
+	var ecdhPriv *ecdh.PrivateKey
+	if len(cfg.SessionPrivateKey) == 32 {
+		if k, err := ecdh.X25519().NewPrivateKey(cfg.SessionPrivateKey); err == nil {
+			ecdhPriv = k
+		}
+	}
 	return &Endpoint{
-		cfg: cfg, leases: make(map[string]*lease), active: make(map[uint16]string),
+		ecdhPriv: ecdhPriv,
+		cfg:      cfg, leases: make(map[string]*lease), active: make(map[uint16]string),
 		udpConns: make(map[string]*udpSession), deliveries: make(map[uint64]*udpDelivery),
 		reliable: make(map[uint64]*reliableSession),
 	}
@@ -385,7 +395,8 @@ func (e *Endpoint) deliver(conn net.Conn) {
 		return
 	}
 	if open.Flags&tunnel.FlagSession != 0 {
-		e.deliverSession(conn, port, open.Session, open.Flags&tunnel.FlagEncrypted != 0)
+		e.deliverSession(conn, port, open.Session,
+			open.Flags&tunnel.FlagEncrypted != 0, open.Flags&tunnel.FlagECDH != 0)
 		return
 	}
 	if open.Flags&tunnel.FlagUDP != 0 {

@@ -3,8 +3,12 @@ package tunnel
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"io"
+
+	"golang.org/x/crypto/hkdf"
 )
 
 // NewAEAD builds AES-GCM for an end-to-end session key.
@@ -38,6 +42,18 @@ func sessionAAD(session uint64, dir byte, seq uint32) []byte {
 func SealSession(aead cipher.AEAD, session uint64, dir byte, seq uint32, plaintext []byte) []byte {
 	nonce := sessionNonce(dir, seq)
 	return aead.Seal(nil, nonce[:], plaintext, sessionAAD(session, dir, seq))
+}
+
+// DeriveSessionKey expands an X25519 shared secret into a per-session key.
+func DeriveSessionKey(shared []byte, session uint64) ([]byte, error) {
+	var salt [8]byte
+	binary.BigEndian.PutUint64(salt[:], session)
+	r := hkdf.New(sha256.New, shared, salt[:], []byte("cloudnet-session-v1"))
+	key := make([]byte, 32)
+	if _, err := io.ReadFull(r, key); err != nil {
+		return nil, err
+	}
+	return key, nil
 }
 
 // OpenSession decrypts a reliable-session DATA payload.

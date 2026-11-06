@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/cipher"
+	"crypto/ecdh"
+	crand "crypto/rand"
 	"fmt"
 	"io"
 	"math/rand"
@@ -21,9 +23,10 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 	if len(ingresses) == 0 {
 		return nil, fmt.Errorf("no proxy ingress")
 	}
+	id := uint64(time.Now().UnixNano())
 	s := &sessionConn{
 		ctx: ctx, nodeID: nodeID, port: port, ingresses: ingresses,
-		id:      uint64(time.Now().UnixNano()),
+		id:      id,
 		sendSeq: 1, recvNext: 1, maxUnacked: 4 << 20,
 		totalCWND: 128 << 10, totalSsthresh: 512 << 10,
 		sendBuf: make(map[uint32][]byte), sentOn: make(map[uint32]*sessionPath),
@@ -33,7 +36,30 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 		done: make(chan struct{}), finAck: make(chan struct{}),
 	}
 	s.cond = sync.NewCond(&s.mu)
-	if len(n.cfg.SessionKey) > 0 {
+	if len(n.cfg.EndpointPublicKey) > 0 {
+		priv, err := ecdh.X25519().GenerateKey(crand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		peer, err := ecdh.X25519().NewPublicKey(n.cfg.EndpointPublicKey)
+		if err != nil {
+			return nil, err
+		}
+		shared, err := priv.ECDH(peer)
+		if err != nil {
+			return nil, err
+		}
+		key, err := tunnel.DeriveSessionKey(shared, id)
+		if err != nil {
+			return nil, err
+		}
+		aead, err := tunnel.NewAEAD(key)
+		if err != nil {
+			return nil, err
+		}
+		s.aead, s.encrypted, s.ecdh = aead, true, true
+		s.keyExchange = priv.PublicKey().Bytes()
+	} else if len(n.cfg.SessionKey) > 0 {
 		aead, err := tunnel.NewAEAD(n.cfg.SessionKey)
 		if err != nil {
 			return nil, err
@@ -127,6 +153,8 @@ type sessionConn struct {
 	finOnce       sync.Once
 	aead          cipher.AEAD
 	encrypted     bool
+	ecdh          bool
+	keyExchange   []byte
 }
 
 func (s *sessionConn) openLocked() error {
@@ -147,6 +175,9 @@ func (s *sessionConn) openLocked() error {
 		if s.encrypted {
 			flags |= tunnel.FlagEncrypted
 		}
+		if s.ecdh {
+			flags |= tunnel.FlagECDH
+		}
 		open := tunnel.Frame{
 			Type: tunnel.TypeOpen, Flags: flags,
 			Session: s.id, DstNode: s.nodeID,
@@ -155,6 +186,14 @@ func (s *sessionConn) openLocked() error {
 		if err := tunnel.WriteFrame(conn, open); err != nil {
 			_ = conn.Close()
 			continue
+		}
+		if s.keyExchange != nil {
+			if err := tunnel.WriteFrame(conn, tunnel.Frame{
+				Type: tunnel.TypeKeyExchange, Session: s.id, Payload: s.keyExchange,
+			}); err != nil {
+				_ = conn.Close()
+				continue
+			}
 		}
 		path := &sessionPath{
 			conn: conn, addr: addr, idx: i, lastSeen: time.Now(),
