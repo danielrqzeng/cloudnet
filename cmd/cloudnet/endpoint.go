@@ -32,6 +32,7 @@ func newEndpointCmd() *cobra.Command {
 		httpBurst    int
 		sessionKey   string
 		sessionPriv  string
+		sessionSign  string
 	)
 	cmd := &cobra.Command{
 		Use:   "endpoint",
@@ -53,9 +54,18 @@ func newEndpointCmd() *cobra.Command {
 				}
 				priv = k
 			}
+			var sign []byte
+			if sessionSign != "" {
+				k, err := base64.StdEncoding.DecodeString(sessionSign)
+				if err != nil || (len(k) != 32 && len(k) != 64) {
+					return fmt.Errorf("session-signing-key must be base64 32/64 bytes")
+				}
+				sign = k
+			}
 			e := endpoint.New(endpoint.Config{
 				ListenAddr: listen, UDPListenAddr: udpListen, ForwardNode: forwardNode, ForwardPort: forwardPort,
 				ProxyIngress: proxyIngress, Socket: socket, SessionKey: key, SessionPrivateKey: priv,
+				SessionSigningKey: sign,
 			})
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
@@ -95,5 +105,6 @@ func newEndpointCmd() *cobra.Command {
 	cmd.Flags().IntVar(&httpBurst, "http-burst", 1, "rate limit burst")
 	cmd.Flags().StringVar(&sessionKey, "session-key", "", "base64 end-to-end PSK (16/24/32 bytes)")
 	cmd.Flags().StringVar(&sessionPriv, "session-private-key", "", "base64 X25519 private key (32 bytes)")
+	cmd.Flags().StringVar(&sessionSign, "session-signing-key", "", "base64 Ed25519 signing key (32/64 bytes)")
 	return cmd
 }

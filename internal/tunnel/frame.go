@@ -10,23 +10,24 @@ const (
 	Version    = 1
 	HeaderSize = 40
 
-	TypeOpen          uint8 = 1
-	TypeData          uint8 = 2
-	TypeFin           uint8 = 3
-	TypeRst           uint8 = 4
-	TypeDatagram      uint8 = 5
-	TypePing          uint8 = 6
-	TypePong          uint8 = 7
-	TypeUnreach       uint8 = 8
-	TypeHello         uint8 = 9
-	TypeHelloAck      uint8 = 10
-	TypeDatagramStats uint8 = 11
-	TypeAck           uint8 = 12
-	TypeSelect        uint8 = 13
-	TypeFinAck        uint8 = 14
-	TypeSack          uint8 = 15
-	TypeHalfFin       uint8 = 16
-	TypeKeyExchange   uint8 = 17
+	TypeOpen           uint8 = 1
+	TypeData           uint8 = 2
+	TypeFin            uint8 = 3
+	TypeRst            uint8 = 4
+	TypeDatagram       uint8 = 5
+	TypePing           uint8 = 6
+	TypePong           uint8 = 7
+	TypeUnreach        uint8 = 8
+	TypeHello          uint8 = 9
+	TypeHelloAck       uint8 = 10
+	TypeDatagramStats  uint8 = 11
+	TypeAck            uint8 = 12
+	TypeSelect         uint8 = 13
+	TypeFinAck         uint8 = 14
+	TypeSack           uint8 = 15
+	TypeHalfFin        uint8 = 16
+	TypeKeyExchange    uint8 = 17
+	TypeKeyExchangeAck uint8 = 18
 )
 
 const (
@@ -39,6 +40,8 @@ const (
 	FlagEncrypted uint16 = 8
 	// FlagECDH marks an OPEN frame that negotiates a per-session X25519 key.
 	FlagECDH uint16 = 16
+	// FlagAuth requires the endpoint to sign the key exchange.
+	FlagAuth uint16 = 32
 )
 
 var (

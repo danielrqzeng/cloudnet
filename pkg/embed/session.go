@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	crand "crypto/rand"
 	"fmt"
 	"io"
@@ -59,6 +60,14 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 		}
 		s.aead, s.encrypted, s.ecdh = aead, true, true
 		s.keyExchange = priv.PublicKey().Bytes()
+		s.endpointPub = n.cfg.EndpointPublicKey
+		if len(n.cfg.EndpointSigningKey) > 0 {
+			if len(n.cfg.EndpointSigningKey) != ed25519.PublicKeySize {
+				return nil, fmt.Errorf("endpoint signing key must be 32 bytes")
+			}
+			s.signingKey = ed25519.PublicKey(append([]byte(nil), n.cfg.EndpointSigningKey...))
+			s.authRequired = true
+		}
 	} else if len(n.cfg.SessionKey) > 0 {
 		aead, err := tunnel.NewAEAD(n.cfg.SessionKey)
 		if err != nil {
@@ -155,6 +164,11 @@ type sessionConn struct {
 	encrypted     bool
 	ecdh          bool
 	keyExchange   []byte
+	endpointPub   []byte
+	signingKey    ed25519.PublicKey
+	authRequired  bool
+	keyVerified   bool
+	keyErr        error
 }
 
 func (s *sessionConn) openLocked() error {
@@ -177,6 +191,9 @@ func (s *sessionConn) openLocked() error {
 		}
 		if s.ecdh {
 			flags |= tunnel.FlagECDH
+		}
+		if s.authRequired {
+			flags |= tunnel.FlagAuth
 		}
 		open := tunnel.Frame{
 			Type: tunnel.TypeOpen, Flags: flags,
@@ -259,6 +276,17 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 				}
 			}
 			s.maybeSelectLocked()
+			s.mu.Unlock()
+		case tunnel.TypeKeyExchangeAck:
+			s.mu.Lock()
+			if s.signingKey != nil {
+				if !tunnel.VerifySessionAuth(s.signingKey, s.id, s.keyExchange, s.endpointPub, f.Payload) {
+					s.keyErr = fmt.Errorf("endpoint key exchange signature invalid")
+				} else {
+					s.keyVerified = true
+				}
+			}
+			s.cond.Broadcast()
 			s.mu.Unlock()
 		case tunnel.TypeFinAck:
 			s.finOnce.Do(func() { close(s.finAck) })
@@ -740,6 +768,21 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 		if s.closed || s.writeClosed {
 			s.mu.Unlock()
 			return done, fmt.Errorf("closed")
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for s.authRequired && !s.keyVerified && s.keyErr == nil && !s.closed {
+			if time.Now().After(deadline) {
+				s.mu.Unlock()
+				return done, fmt.Errorf("key exchange timeout")
+			}
+			timer := time.AfterFunc(100*time.Millisecond, s.cond.Broadcast)
+			s.cond.Wait()
+			timer.Stop()
+		}
+		if s.keyErr != nil {
+			err := s.keyErr
+			s.mu.Unlock()
+			return done, err
 		}
 		if len(s.paths) == 0 {
 			if err := s.openLocked(); err != nil {

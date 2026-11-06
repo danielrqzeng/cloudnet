@@ -82,9 +82,10 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 - nonce = 方向 + seq，AAD = session + 方向 + seq；
 - `FlagEncrypted` 标记 OPEN；
 - 逐跳 mTLS 只保护链路，端到端密钥只存在于两端；
-- 生成密钥：`cloudnet session-key`（输出 private/public）；
-- endpoint CLI：`--session-private-key <base64>`；
-- embed：`Config.EndpointPublicKey`；
+- 生成密钥：`cloudnet session-key`（输出 X25519 private/public + Ed25519 signing-private/public）；
+- endpoint CLI：`--session-private-key <base64>`、`--session-signing-key <base64>`；
+- embed：`Config.EndpointPublicKey`、`Config.EndpointSigningKey`；
+- `FlagAuth` 要求 endpoint 对 KeyExchange 签名，签名覆盖 session + embed 临时公钥 + endpoint 静态公钥；
 - 兼容 PSK：endpoint `--session-key`，embed `Config.SessionKey`。
 
 ## CloseWrite 半关闭

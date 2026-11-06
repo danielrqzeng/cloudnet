@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"fmt"
 	"net"
 	"sort"
@@ -14,28 +15,30 @@ import (
 )
 
 type reliableSession struct {
-	mu         sync.Mutex
-	cond       *sync.Cond
-	id         uint64
-	backend    net.Conn
-	aead       cipher.AEAD
-	encrypted  bool
-	ecdh       bool
-	ecdhPriv   *ecdh.PrivateKey
-	conns      map[net.Conn]bool
-	sendConn   net.Conn
-	recvNext   uint32
-	recvBuf    map[uint32][]byte
-	sendNext   uint32
-	sendBuf    map[uint32][]byte
-	unacked    int
-	maxUnacked int
-	lastSeen   time.Time
-	closed     bool
+	mu          sync.Mutex
+	cond        *sync.Cond
+	id          uint64
+	backend     net.Conn
+	aead        cipher.AEAD
+	encrypted   bool
+	ecdh        bool
+	ecdhPriv    *ecdh.PrivateKey
+	signKey     ed25519.PrivateKey
+	endpointPub []byte
+	conns       map[net.Conn]bool
+	sendConn    net.Conn
+	recvNext    uint32
+	recvBuf     map[uint32][]byte
+	sendNext    uint32
+	sendBuf     map[uint32][]byte
+	unacked     int
+	maxUnacked  int
+	lastSeen    time.Time
+	closed      bool
 }
 
-func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64, encrypted, useECDH bool) {
-	s := e.session(session, port, encrypted, useECDH)
+func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64, encrypted, useECDH, requireAuth bool) {
+	s := e.session(session, port, encrypted, useECDH, requireAuth)
 	if s == nil {
 		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
 		return
@@ -59,9 +62,15 @@ func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64, en
 				Type: tunnel.TypePong, Session: session, Payload: f.Payload,
 			})
 		case tunnel.TypeKeyExchange:
-			if !s.onKeyExchange(f.Payload) {
+			sig, ok := s.onKeyExchange(f.Payload)
+			if !ok {
 				_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
 				return
+			}
+			if sig != nil {
+				_ = tunnel.WriteFrame(conn, tunnel.Frame{
+					Type: tunnel.TypeKeyExchangeAck, Session: session, Payload: sig,
+				})
 			}
 		case tunnel.TypeHalfFin:
 			s.halfClose()
@@ -76,7 +85,7 @@ func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64, en
 	}
 }
 
-func (e *Endpoint) session(id uint64, port uint16, encrypted, useECDH bool) *reliableSession {
+func (e *Endpoint) session(id uint64, port uint16, encrypted, useECDH, requireAuth bool) *reliableSession {
 	e.reliableMu.Lock()
 	defer e.reliableMu.Unlock()
 	if s := e.reliable[id]; s != nil {
@@ -85,6 +94,9 @@ func (e *Endpoint) session(id uint64, port uint16, encrypted, useECDH bool) *rel
 	var aead cipher.AEAD
 	if useECDH {
 		if e.ecdhPriv == nil {
+			return nil
+		}
+		if requireAuth && len(e.signKey) == 0 {
 			return nil
 		}
 		encrypted = true
@@ -102,10 +114,15 @@ func (e *Endpoint) session(id uint64, port uint16, encrypted, useECDH bool) *rel
 	if err != nil {
 		return nil
 	}
+	var endpointPub []byte
+	if e.ecdhPriv != nil {
+		endpointPub = e.ecdhPriv.PublicKey().Bytes()
+	}
 	s := &reliableSession{
 		id: id, backend: backend, aead: aead, encrypted: encrypted,
-		ecdh: useECDH, ecdhPriv: e.ecdhPriv,
-		recvNext: 1, sendNext: 1,
+		ecdh: useECDH, ecdhPriv: e.ecdhPriv, signKey: e.signKey,
+		endpointPub: endpointPub,
+		recvNext:    1, sendNext: 1,
 		recvBuf: make(map[uint32][]byte), sendBuf: make(map[uint32][]byte),
 		maxUnacked: 4 << 20, lastSeen: time.Now(), conns: make(map[net.Conn]bool),
 	}
@@ -156,34 +173,38 @@ func (s *reliableSession) attach(conn net.Conn) {
 	s.mu.Unlock()
 }
 
-func (s *reliableSession) onKeyExchange(pub []byte) bool {
+func (s *reliableSession) onKeyExchange(pub []byte) ([]byte, bool) {
 	s.mu.Lock()
 	priv := s.ecdhPriv
 	s.mu.Unlock()
 	if priv == nil || len(pub) != 32 {
-		return false
+		return nil, false
 	}
 	peer, err := ecdh.X25519().NewPublicKey(pub)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	shared, err := priv.ECDH(peer)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	key, err := tunnel.DeriveSessionKey(shared, s.id)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	aead, err := tunnel.NewAEAD(key)
 	if err != nil {
-		return false
+		return nil, false
+	}
+	var sig []byte
+	if len(s.signKey) > 0 {
+		sig = tunnel.SignSessionAuth(s.signKey, s.id, pub, s.endpointPub)
 	}
 	s.mu.Lock()
 	s.aead = aead
 	s.cond.Broadcast()
 	s.mu.Unlock()
-	return true
+	return sig, true
 }
 
 func (s *reliableSession) encode(seq uint32, plaintext []byte) []byte {
