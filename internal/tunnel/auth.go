@@ -51,3 +51,21 @@ func VerifySessionAuth(pub ed25519.PublicKey, session uint64, embedPub, endpoint
 	}
 	return ed25519.Verify(pub, SessionAuthTranscript(session, embedPub, endpointPub), sig)
 }
+
+func VerifySessionAuthAny(pubs []ed25519.PublicKey, session uint64, embedPub, endpointPub, sig []byte) bool {
+	for _, pub := range pubs {
+		if VerifySessionAuth(pub, session, embedPub, endpointPub, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+func VerifySessionClientAuthAny(pubs []ed25519.PublicKey, session uint64, embedPub, endpointPub, sig []byte) bool {
+	for _, pub := range pubs {
+		if VerifySessionClientAuth(pub, session, embedPub, endpointPub, sig) {
+			return true
+		}
+	}
+	return false
+}

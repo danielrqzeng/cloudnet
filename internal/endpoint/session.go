@@ -24,7 +24,7 @@ type reliableSession struct {
 	ecdh          bool
 	ecdhPriv      *ecdh.PrivateKey
 	signKey       ed25519.PrivateKey
-	embedKey      ed25519.PublicKey
+	embedKeys     []ed25519.PublicKey
 	requireClient bool
 	endpointPub   []byte
 	conns         map[net.Conn]bool
@@ -101,7 +101,7 @@ func (e *Endpoint) session(id uint64, port uint16, encrypted, useECDH, requireAu
 		if requireAuth && len(e.signKey) == 0 {
 			return nil
 		}
-		if (clientAuth || e.embedPub != nil) && e.embedPub == nil {
+		if (clientAuth || len(e.embedPubs) > 0) && len(e.embedPubs) == 0 {
 			return nil
 		}
 		encrypted = true
@@ -126,7 +126,7 @@ func (e *Endpoint) session(id uint64, port uint16, encrypted, useECDH, requireAu
 	s := &reliableSession{
 		id: id, backend: backend, aead: aead, encrypted: encrypted,
 		ecdh: useECDH, ecdhPriv: e.ecdhPriv, signKey: e.signKey,
-		embedKey: e.embedPub, requireClient: clientAuth || e.embedPub != nil,
+		embedKeys: e.embedPubs, requireClient: clientAuth || len(e.embedPubs) > 0,
 		endpointPub: endpointPub,
 		recvNext:    1, sendNext: 1,
 		recvBuf: make(map[uint32][]byte), sendBuf: make(map[uint32][]byte),
@@ -191,13 +191,13 @@ func (s *reliableSession) onKeyExchange(payload []byte) ([]byte, bool) {
 	s.mu.Lock()
 	priv := s.ecdhPriv
 	requireClient := s.requireClient
-	embedKey := s.embedKey
+	embedKeys := s.embedKeys
 	s.mu.Unlock()
 	if priv == nil {
 		return nil, false
 	}
 	if requireClient {
-		if !tunnel.VerifySessionClientAuth(embedKey, s.id, pub, s.endpointPub, clientSig) {
+		if !tunnel.VerifySessionClientAuthAny(embedKeys, s.id, pub, s.endpointPub, clientSig) {
 			return nil, false
 		}
 	}

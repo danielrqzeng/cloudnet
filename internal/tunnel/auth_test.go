@@ -43,3 +43,18 @@ func TestSessionClientAuthSignature(t *testing.T) {
 		t.Fatal("session mismatch accepted")
 	}
 }
+
+func TestSessionAuthAny(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	other, _, _ := ed25519.GenerateKey(rand.Reader)
+	embedPub := bytes.Repeat([]byte{5}, 32)
+	endpointPub := bytes.Repeat([]byte{6}, 32)
+	sig := SignSessionAuth(priv, 3, embedPub, endpointPub)
+	if !VerifySessionAuthAny([]ed25519.PublicKey{other, pub}, 3, embedPub, endpointPub, sig) {
+		t.Fatal("multi-key verify failed")
+	}
+	csig := SignSessionClientAuth(priv, 3, embedPub, endpointPub)
+	if !VerifySessionClientAuthAny([]ed25519.PublicKey{other, pub}, 3, embedPub, endpointPub, csig) {
+		t.Fatal("multi-key client verify failed")
+	}
+}

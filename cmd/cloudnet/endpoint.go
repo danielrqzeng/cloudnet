@@ -33,7 +33,7 @@ func newEndpointCmd() *cobra.Command {
 		sessionKey   string
 		sessionPriv  string
 		sessionSign  string
-		embedPubKey  string
+		embedPubKeys []string
 	)
 	cmd := &cobra.Command{
 		Use:   "endpoint",
@@ -63,18 +63,18 @@ func newEndpointCmd() *cobra.Command {
 				}
 				sign = k
 			}
-			var embedPub []byte
-			if embedPubKey != "" {
-				k, err := base64.StdEncoding.DecodeString(embedPubKey)
+			var embedPubs [][]byte
+			for _, raw := range embedPubKeys {
+				k, err := base64.StdEncoding.DecodeString(raw)
 				if err != nil || len(k) != 32 {
 					return fmt.Errorf("embed-public-key must be base64 32 bytes")
 				}
-				embedPub = k
+				embedPubs = append(embedPubs, k)
 			}
 			e := endpoint.New(endpoint.Config{
 				ListenAddr: listen, UDPListenAddr: udpListen, ForwardNode: forwardNode, ForwardPort: forwardPort,
 				ProxyIngress: proxyIngress, Socket: socket, SessionKey: key, SessionPrivateKey: priv,
-				SessionSigningKey: sign, EmbedPublicKey: embedPub,
+				SessionSigningKey: sign, EmbedPublicKeys: embedPubs,
 			})
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
@@ -115,6 +115,6 @@ func newEndpointCmd() *cobra.Command {
 	cmd.Flags().StringVar(&sessionKey, "session-key", "", "base64 end-to-end PSK (16/24/32 bytes)")
 	cmd.Flags().StringVar(&sessionPriv, "session-private-key", "", "base64 X25519 private key (32 bytes)")
 	cmd.Flags().StringVar(&sessionSign, "session-signing-key", "", "base64 Ed25519 signing key (32/64 bytes)")
-	cmd.Flags().StringVar(&embedPubKey, "embed-public-key", "", "trusted embed Ed25519 public key (base64 32 bytes)")
+	cmd.Flags().StringArrayVar(&embedPubKeys, "embed-public-key", nil, "trusted embed Ed25519 public key (repeatable, base64 32 bytes)")
 	return cmd
 }

@@ -33,6 +33,7 @@ type Config struct {
 	SessionPrivateKey []byte
 	SessionSigningKey []byte
 	EmbedPublicKey    []byte
+	EmbedPublicKeys   [][]byte
 }
 
 type lease struct {
@@ -64,7 +65,7 @@ type Endpoint struct {
 	reliable   map[uint64]*reliableSession
 	ecdhPriv   *ecdh.PrivateKey
 	signKey    ed25519.PrivateKey
-	embedPub   ed25519.PublicKey
+	embedPubs  []ed25519.PublicKey
 }
 
 func New(cfg Config) *Endpoint {
@@ -74,9 +75,11 @@ func New(cfg Config) *Endpoint {
 			ecdhPriv = k
 		}
 	}
-	var embedPub ed25519.PublicKey
-	if len(cfg.EmbedPublicKey) == ed25519.PublicKeySize {
-		embedPub = ed25519.PublicKey(append([]byte(nil), cfg.EmbedPublicKey...))
+	var embedPubs []ed25519.PublicKey
+	for _, raw := range append([][]byte{cfg.EmbedPublicKey}, cfg.EmbedPublicKeys...) {
+		if len(raw) == ed25519.PublicKeySize {
+			embedPubs = append(embedPubs, ed25519.PublicKey(append([]byte(nil), raw...)))
+		}
 	}
 	var signKey ed25519.PrivateKey
 	switch len(cfg.SessionSigningKey) {
@@ -86,7 +89,7 @@ func New(cfg Config) *Endpoint {
 		signKey = ed25519.PrivateKey(append([]byte(nil), cfg.SessionSigningKey...))
 	}
 	return &Endpoint{
-		ecdhPriv: ecdhPriv, signKey: signKey, embedPub: embedPub,
+		ecdhPriv: ecdhPriv, signKey: signKey, embedPubs: embedPubs,
 		cfg: cfg, leases: make(map[string]*lease), active: make(map[uint16]string),
 		udpConns: make(map[string]*udpSession), deliveries: make(map[uint64]*udpDelivery),
 		reliable: make(map[uint64]*reliableSession),

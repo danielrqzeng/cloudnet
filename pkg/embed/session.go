@@ -76,11 +76,16 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 			s.keyExchange = append(s.keyExchange, sig...)
 			s.clientAuth = true
 		}
-		if len(n.cfg.EndpointSigningKey) > 0 {
-			if len(n.cfg.EndpointSigningKey) != ed25519.PublicKeySize {
+		for _, raw := range append([][]byte{n.cfg.EndpointSigningKey}, n.cfg.EndpointSigningKeys...) {
+			if len(raw) == 0 {
+				continue
+			}
+			if len(raw) != ed25519.PublicKeySize {
 				return nil, fmt.Errorf("endpoint signing key must be 32 bytes")
 			}
-			s.signingKey = ed25519.PublicKey(append([]byte(nil), n.cfg.EndpointSigningKey...))
+			s.signingKeys = append(s.signingKeys, ed25519.PublicKey(append([]byte(nil), raw...)))
+		}
+		if len(s.signingKeys) > 0 {
 			s.authRequired = true
 		}
 	} else if len(n.cfg.SessionKey) > 0 {
@@ -182,7 +187,7 @@ type sessionConn struct {
 	embedPub      []byte
 	endpointPub   []byte
 	clientAuth    bool
-	signingKey    ed25519.PublicKey
+	signingKeys   []ed25519.PublicKey
 	authRequired  bool
 	keyVerified   bool
 	keyErr        error
@@ -299,8 +304,8 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 			s.mu.Unlock()
 		case tunnel.TypeKeyExchangeAck:
 			s.mu.Lock()
-			if s.signingKey != nil {
-				if !tunnel.VerifySessionAuth(s.signingKey, s.id, s.embedPub, s.endpointPub, f.Payload) {
+			if len(s.signingKeys) > 0 {
+				if !tunnel.VerifySessionAuthAny(s.signingKeys, s.id, s.embedPub, s.endpointPub, f.Payload) {
 					s.keyErr = fmt.Errorf("endpoint key exchange signature invalid")
 				} else {
 					s.keyVerified = true

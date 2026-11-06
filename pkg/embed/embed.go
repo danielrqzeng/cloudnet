@@ -18,15 +18,16 @@ import (
 
 // Config points the SDK at a local proxy ingress and endpoint control socket.
 type Config struct {
-	NodeID             uint32
-	ProxyIngress       string
-	ProxyIngresses     []string
-	ControlSocket      string
-	SessionSink        session.Sink
-	SessionKey         []byte
-	EndpointPublicKey  []byte
-	EndpointSigningKey []byte
-	EmbedSigningKey    []byte
+	NodeID              uint32
+	ProxyIngress        string
+	ProxyIngresses      []string
+	ControlSocket       string
+	SessionSink         session.Sink
+	SessionKey          []byte
+	EndpointPublicKey   []byte
+	EndpointSigningKey  []byte
+	EndpointSigningKeys [][]byte
+	EmbedSigningKey     []byte
 }
 
 // Node is the embed SDK client. The data plane is raw sockets; the control
