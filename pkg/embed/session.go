@@ -51,6 +51,8 @@ type PathStat struct {
 	Failures    uint64
 	InFlight    uint64
 	BWKBps      float64
+	CWND        uint64
+	RTO         time.Duration
 }
 
 type sessionPath struct {
@@ -69,6 +71,11 @@ type sessionPath struct {
 	lastAcked   uint64
 	lastBW      time.Time
 	bwKBps      float64
+	srtt        time.Duration
+	rttvar      time.Duration
+	rto         time.Duration
+	cwnd        uint64
+	ssthresh    uint64
 }
 
 type sessionConn struct {
@@ -127,7 +134,10 @@ func (s *sessionConn) openLocked() error {
 			_ = conn.Close()
 			continue
 		}
-		path := &sessionPath{conn: conn, addr: addr, idx: i, lastSeen: time.Now()}
+		path := &sessionPath{
+			conn: conn, addr: addr, idx: i, lastSeen: time.Now(),
+			rto: 500 * time.Millisecond, cwnd: 64 << 10, ssthresh: 256 << 10,
+		}
 		s.paths = append(s.paths, path)
 		go s.readLoop(path)
 	}
@@ -165,14 +175,27 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 					path.rtt, path.rttSet = rtt, true
 				}
 				path.lastPing = time.Time{}
-				rto := 2 * path.rtt
-				if rto < 200*time.Millisecond {
-					rto = 200 * time.Millisecond
+				if path.srtt == 0 {
+					path.srtt = rtt
+					path.rttvar = rtt / 2
+				} else {
+					diff := path.srtt - rtt
+					if diff < 0 {
+						diff = -diff
+					}
+					path.rttvar = (3*path.rttvar + diff) / 4
+					path.srtt = (7*path.srtt + rtt) / 8
 				}
-				if rto > 2*time.Second {
-					rto = 2 * time.Second
+				path.rto = path.srtt + 4*path.rttvar
+				if path.rto < 200*time.Millisecond {
+					path.rto = 200 * time.Millisecond
 				}
-				s.rto = rto
+				if path.rto > 2*time.Second {
+					path.rto = 2 * time.Second
+				}
+				if path == s.primary {
+					s.rto = path.rto
+				}
 			}
 			s.maybeSelectLocked()
 			s.mu.Unlock()
@@ -299,6 +322,7 @@ func (s *sessionConn) pathStatLocked(p *sessionPath) session.PathStat {
 		RTTms: float64(p.rtt.Microseconds()) / 1000, Primary: p == s.primary,
 		Switches: s.switches, Sent: p.sent, Retransmits: p.retransmits,
 		Failures: p.failures, InFlight: p.inFlight, BWKBps: p.bwKBps,
+		CWND: p.cwnd, RTOms: float64(p.rto.Microseconds()) / 1000,
 		Updated: time.Now(),
 	}
 }
@@ -307,7 +331,14 @@ func (s *sessionConn) pickPathLocked(size int) *sessionPath {
 	const maxPerPath = 1 << 20
 	var candidates []*sessionPath
 	for _, p := range s.paths {
-		if p.inFlight+uint64(size) <= maxPerPath {
+		limit := p.cwnd
+		if limit == 0 {
+			limit = 64 << 10
+		}
+		if limit > maxPerPath {
+			limit = maxPerPath
+		}
+		if p.inFlight+uint64(size) <= limit {
 			candidates = append(candidates, p)
 		}
 	}
@@ -427,6 +458,17 @@ func (s *sessionConn) releaseLocked(seq uint32, payload []byte, now time.Time) {
 			path.inFlight = 0
 		}
 		path.acked += uint64(len(payload))
+		if path.cwnd == 0 {
+			path.cwnd = 64 << 10
+		}
+		if path.cwnd < path.ssthresh {
+			path.cwnd += uint64(len(payload))
+		} else if path.cwnd > 0 {
+			path.cwnd += 1460 * uint64(len(payload)) / path.cwnd
+		}
+		if path.cwnd > 1<<20 {
+			path.cwnd = 1 << 20
+		}
 		if path.lastBW.IsZero() {
 			path.lastBW, path.lastAcked = now, path.acked
 		} else if elapsed := now.Sub(path.lastBW); elapsed >= time.Second {
@@ -521,6 +563,13 @@ func (s *sessionConn) retransmitLocked(seq uint32, payload []byte, now time.Time
 		path.inFlight += uint64(len(payload))
 		s.sentOn[seq] = path
 	}
+	if path.cwnd > 0 {
+		path.cwnd /= 2
+		if path.cwnd < 32<<10 {
+			path.cwnd = 32 << 10
+		}
+		path.ssthresh = path.cwnd
+	}
 	path.retransmits++
 	s.retransmitAt[seq] = now
 	_ = tunnel.WriteFrame(path.conn, tunnel.Frame{
@@ -553,7 +602,11 @@ func (s *sessionConn) retransmitOnce() {
 		if r, ok := s.retransmitAt[seq]; ok {
 			last = r
 		}
-		if last.IsZero() || now.Sub(last) < s.rto {
+		rto := s.rto
+		if path := s.sentOn[seq]; path != nil && path.rto > 0 {
+			rto = path.rto
+		}
+		if last.IsZero() || now.Sub(last) < rto {
 			continue
 		}
 		s.retransmitLocked(seq, payload, now)
@@ -701,6 +754,7 @@ func (s *sessionConn) PathStats() []PathStat {
 			Addr: p.addr, RTT: p.rtt, Primary: p == s.primary,
 			Sent: p.sent, Retransmits: p.retransmits, Failures: p.failures,
 			InFlight: p.inFlight, BWKBps: p.bwKBps,
+			CWND: p.cwnd, RTO: p.rto,
 		})
 	}
 	return out

@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS session_paths (
   failures INTEGER NOT NULL DEFAULT 0,
   in_flight INTEGER NOT NULL DEFAULT 0,
   bw_kbps REAL NOT NULL DEFAULT 0,
+  cwnd INTEGER NOT NULL DEFAULT 0,
+  rto_ms REAL NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (node_id, session, addr)
 );
@@ -86,6 +88,8 @@ func OpenSQLite(path string) (*SQLiteStore, error) {
 		`ALTER TABLE session_paths ADD COLUMN failures INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE session_paths ADD COLUMN in_flight INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE session_paths ADD COLUMN bw_kbps REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE session_paths ADD COLUMN cwnd INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE session_paths ADD COLUMN rto_ms REAL NOT NULL DEFAULT 0`,
 	} {
 		_, _ = db.Exec(q)
 	}
@@ -127,15 +131,17 @@ ON CONFLICT(id) DO UPDATE SET
 			updated = time.Now()
 		}
 		_, err = tx.ExecContext(ctx, `
-INSERT INTO session_paths(node_id,session,addr,scope,rtt_ms,is_primary,switches,sent,retransmits,failures,in_flight,bw_kbps,updated_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO session_paths(node_id,session,addr,scope,rtt_ms,is_primary,switches,sent,retransmits,failures,in_flight,bw_kbps,cwnd,rto_ms,updated_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(node_id,session,addr) DO UPDATE SET
  scope=excluded.scope, rtt_ms=excluded.rtt_ms, is_primary=excluded.is_primary,
  switches=excluded.switches, sent=excluded.sent, retransmits=excluded.retransmits,
  failures=excluded.failures, in_flight=excluded.in_flight,
- bw_kbps=excluded.bw_kbps, updated_at=excluded.updated_at`,
+ bw_kbps=excluded.bw_kbps, cwnd=excluded.cwnd, rto_ms=excluded.rto_ms,
+ updated_at=excluded.updated_at`,
 			ps.NodeID, ps.Session, ps.Addr, ps.Scope, ps.RTTms, primary, ps.Switches,
-			ps.Sent, ps.Retransmits, ps.Failures, ps.InFlight, ps.BWKBps, updated.UnixMilli())
+			ps.Sent, ps.Retransmits, ps.Failures, ps.InFlight, ps.BWKBps,
+			ps.CWND, ps.RTOms, updated.UnixMilli())
 		if err != nil {
 			return err
 		}
@@ -214,7 +220,7 @@ FROM session_buckets WHERE id = ? ORDER BY bucket_start ASC, direction ASC`, id)
 
 func (s *SQLiteStore) Paths(ctx context.Context, sessionID uint64) ([]PathStat, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT node_id,session,addr,scope,rtt_ms,is_primary,switches,sent,retransmits,failures,in_flight,bw_kbps,updated_at
+SELECT node_id,session,addr,scope,rtt_ms,is_primary,switches,sent,retransmits,failures,in_flight,bw_kbps,cwnd,rto_ms,updated_at
 FROM session_paths WHERE session = ? ORDER BY updated_at DESC`, sessionID)
 	if err != nil {
 		return nil, err
@@ -227,7 +233,7 @@ FROM session_paths WHERE session = ? ORDER BY updated_at DESC`, sessionID)
 		var ms int64
 		if err := rows.Scan(&ps.NodeID, &ps.Session, &ps.Addr, &ps.Scope, &ps.RTTms, &primary,
 			&ps.Switches, &ps.Sent, &ps.Retransmits, &ps.Failures,
-			&ps.InFlight, &ps.BWKBps, &ms); err != nil {
+			&ps.InFlight, &ps.BWKBps, &ps.CWND, &ps.RTOms, &ms); err != nil {
 			return nil, err
 		}
 		ps.Primary = primary != 0

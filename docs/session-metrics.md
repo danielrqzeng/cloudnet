@@ -113,6 +113,8 @@ GET  /api/v1/sessions/{id}        # 汇总 + 桶 + 可靠会话路径
 - `retransmits`：该路径重发 DATA 数；
 - `failures`：该路径失败/被剔除次数；
 - `in_flight`：该路径当前未确认字节数；
-- `bw_kbps`：根据 ACK 吞吐估算的路径带宽。
+- `bw_kbps`：根据 ACK 吞吐估算的路径带宽；
+- `cwnd`：该路径当前拥塞窗口；
+- `rto_ms`：该路径当前 RTO。
 
 mgr 存在 `session_paths` 表，`/api/v1/sessions/{id}` 和 UI 会话详情展示。

@@ -18,7 +18,8 @@ FIN
 - 累计 ACK 与最高 SACK 之间出现空洞时，立即快速重传，200ms 冷却；
 - 没有 SACK 时，后台每 100ms 扫描未确认 chunk，超过 RTO 重传；
 - RTO = 2 × 主路径 RTT，限制在 200ms–2s；
-- 重发按当前窗口/带宽权重选路径，不只走 primary；
+- 重发按当前 cwnd/带宽权重选路径，不只走 primary；
+- 路径统计展示 cwnd 和 RTO。
 - 通道断开后，用同一个 session_id 重新 OPEN，并重发未确认数据；
 - endpoint 的 backend TCP 连接归 session 所有，不随 overlay stream 关闭。
 
@@ -59,7 +60,8 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 
 - `DialSession` 会打开所有可达 ingress；
 - 每条路径 1s PING/PONG，测 RTT；
-- 每条路径独立 1MB 未确认窗口；
+- 每条路径独立 `cwnd`（初始 64KB，慢启动/拥塞避免，上限 1MB）；
+- 每条路径独立 `srtt/rttvar` 估算 RTO，重传只降该路径 `cwnd`；
 - 按 ACK 吞吐估算每条路径 `BWKBps`，有带宽样本时按带宽加权，否则按 `1/RTT`；
 - DATA 按权重分摊到所有有窗口的路径；
 - primary 只决定**下行**返回路径；

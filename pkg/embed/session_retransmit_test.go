@@ -58,12 +58,12 @@ func TestRTORetransmit(t *testing.T) {
 	defer client.Close()
 	defer server.Close()
 
-	path := &sessionPath{conn: client, addr: "test"}
+	path := &sessionPath{conn: client, addr: "test", rto: 10 * time.Millisecond}
 	s := &sessionConn{
 		id: 1, paths: []*sessionPath{path}, primary: path,
 		sendBuf: make(map[uint32][]byte), sentOn: make(map[uint32]*sessionPath),
 		retransmitAt: make(map[uint32]time.Time), sentAt: make(map[uint32]time.Time),
-		rto: 10 * time.Millisecond,
+		rto: time.Hour,
 	}
 	s.cond = sync.NewCond(&s.mu)
 	s.sendBuf[1] = []byte("x")
