@@ -15,6 +15,7 @@ FIN
 - 发送方缓存未确认 DATA；
 - 接收方按 seq 排序、去重、累计 ACK；
 - 乱序缓存通过 `TypeSack` 回传范围，发送端精确释放对应 seq 和路径窗口；
+- 累计 ACK 与最高 SACK 之间出现空洞时，立即在 primary 快速重传，200ms 冷却；
 - 通道断开后，用同一个 session_id 重新 OPEN，并重发未确认数据；
 - endpoint 的 backend TCP 连接归 session 所有，不随 overlay stream 关闭。
 

@@ -24,8 +24,8 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 		id:      uint64(time.Now().UnixNano()),
 		sendSeq: 1, recvNext: 1, maxUnacked: 4 << 20,
 		sendBuf: make(map[uint32][]byte), sentOn: make(map[uint32]*sessionPath),
-		recvBuf: make(map[uint32][]byte),
-		opened:  make(map[int]bool), sink: n.cfg.SessionSink,
+		retransmitAt: make(map[uint32]time.Time), recvBuf: make(map[uint32][]byte),
+		opened: make(map[int]bool), sink: n.cfg.SessionSink,
 		done: make(chan struct{}), finAck: make(chan struct{}),
 	}
 	s.cond = sync.NewCond(&s.mu)
@@ -76,27 +76,28 @@ type sessionConn struct {
 	ingresses []string
 	id        uint64
 
-	mu         sync.Mutex
-	cond       *sync.Cond
-	paths      []*sessionPath
-	primary    *sessionPath
-	opened     map[int]bool
-	sendSeq    uint32
-	recvNext   uint32
-	sendBuf    map[uint32][]byte
-	sentOn     map[uint32]*sessionPath
-	recvBuf    map[uint32][]byte
-	readBuf    bytes.Buffer
-	closed     bool
-	unacked    int
-	maxUnacked int
-	switches   uint64
-	retired    []session.PathStat
-	sink       session.Sink
-	done       chan struct{}
-	doneOnce   sync.Once
-	finAck     chan struct{}
-	finOnce    sync.Once
+	mu           sync.Mutex
+	cond         *sync.Cond
+	paths        []*sessionPath
+	primary      *sessionPath
+	opened       map[int]bool
+	sendSeq      uint32
+	recvNext     uint32
+	sendBuf      map[uint32][]byte
+	sentOn       map[uint32]*sessionPath
+	retransmitAt map[uint32]time.Time
+	recvBuf      map[uint32][]byte
+	readBuf      bytes.Buffer
+	closed       bool
+	unacked      int
+	maxUnacked   int
+	switches     uint64
+	retired      []session.PathStat
+	sink         session.Sink
+	done         chan struct{}
+	doneOnce     sync.Once
+	finAck       chan struct{}
+	finOnce      sync.Once
 }
 
 func (s *sessionConn) openLocked() error {
@@ -422,6 +423,7 @@ func (s *sessionConn) releaseLocked(seq uint32, payload []byte, now time.Time) {
 		}
 	}
 	delete(s.sentOn, seq)
+	delete(s.retransmitAt, seq)
 	s.unacked -= len(payload)
 	delete(s.sendBuf, seq)
 }
@@ -446,7 +448,11 @@ func (s *sessionConn) onSack(ack uint32, payload []byte) {
 	now := time.Now()
 	s.mu.Lock()
 	count := 0
+	maxEnd := ack
 	for _, r := range ranges {
+		if r.End > maxEnd {
+			maxEnd = r.End
+		}
 		for seq := r.Start; seq <= r.End && seq > ack && count < 4096; seq++ {
 			if p, ok := s.sendBuf[seq]; ok {
 				s.releaseLocked(seq, p, now)
@@ -457,8 +463,48 @@ func (s *sessionConn) onSack(ack uint32, payload []byte) {
 			}
 		}
 	}
+	// Fast retransmit holes between cumulative ACK and highest SACKed seq.
+	for seq := ack + 1; seq <= maxEnd && seq > ack; seq++ {
+		if _, ok := s.sendBuf[seq]; !ok {
+			continue
+		}
+		if last, ok := s.retransmitAt[seq]; ok && now.Sub(last) < 200*time.Millisecond {
+			continue
+		}
+		s.retransmitAt[seq] = now
+		s.fastRetransmitLocked(seq)
+		if seq == ^uint32(0) {
+			break
+		}
+	}
 	s.cond.Broadcast()
 	s.mu.Unlock()
+}
+
+func (s *sessionConn) fastRetransmitLocked(seq uint32) {
+	if s.primary == nil {
+		return
+	}
+	payload, ok := s.sendBuf[seq]
+	if !ok {
+		return
+	}
+	if old := s.sentOn[seq]; old != nil && old != s.primary {
+		if old.inFlight >= uint64(len(payload)) {
+			old.inFlight -= uint64(len(payload))
+		} else {
+			old.inFlight = 0
+		}
+		s.primary.inFlight += uint64(len(payload))
+		s.sentOn[seq] = s.primary
+	} else if old == nil {
+		s.primary.inFlight += uint64(len(payload))
+		s.sentOn[seq] = s.primary
+	}
+	s.primary.retransmits++
+	_ = tunnel.WriteFrame(s.primary.conn, tunnel.Frame{
+		Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: payload,
+	})
 }
 
 func (s *sessionConn) Write(b []byte) (int, error) {
