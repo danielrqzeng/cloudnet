@@ -23,6 +23,7 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 		ctx: ctx, nodeID: nodeID, port: port, ingresses: ingresses,
 		id:      uint64(time.Now().UnixNano()),
 		sendSeq: 1, recvNext: 1, maxUnacked: 4 << 20,
+		totalCWND: 128 << 10, totalSsthresh: 512 << 10,
 		sendBuf: make(map[uint32][]byte), sentOn: make(map[uint32]*sessionPath),
 		retransmitAt: make(map[uint32]time.Time), recvBuf: make(map[uint32][]byte),
 		sentAt: make(map[uint32]time.Time), rto: 500 * time.Millisecond,
@@ -52,6 +53,7 @@ type PathStat struct {
 	InFlight    uint64
 	BWKBps      float64
 	CWND        uint64
+	CoupledCWND uint64
 	RTO         time.Duration
 }
 
@@ -85,30 +87,33 @@ type sessionConn struct {
 	ingresses []string
 	id        uint64
 
-	mu           sync.Mutex
-	cond         *sync.Cond
-	paths        []*sessionPath
-	primary      *sessionPath
-	opened       map[int]bool
-	sendSeq      uint32
-	recvNext     uint32
-	sendBuf      map[uint32][]byte
-	sentOn       map[uint32]*sessionPath
-	retransmitAt map[uint32]time.Time
-	sentAt       map[uint32]time.Time
-	rto          time.Duration
-	recvBuf      map[uint32][]byte
-	readBuf      bytes.Buffer
-	closed       bool
-	unacked      int
-	maxUnacked   int
-	switches     uint64
-	retired      []session.PathStat
-	sink         session.Sink
-	done         chan struct{}
-	doneOnce     sync.Once
-	finAck       chan struct{}
-	finOnce      sync.Once
+	mu            sync.Mutex
+	cond          *sync.Cond
+	paths         []*sessionPath
+	primary       *sessionPath
+	opened        map[int]bool
+	sendSeq       uint32
+	recvNext      uint32
+	sendBuf       map[uint32][]byte
+	sentOn        map[uint32]*sessionPath
+	retransmitAt  map[uint32]time.Time
+	sentAt        map[uint32]time.Time
+	rto           time.Duration
+	recvBuf       map[uint32][]byte
+	readBuf       bytes.Buffer
+	closed        bool
+	unacked       int
+	maxUnacked    int
+	totalCWND     uint64
+	totalSsthresh uint64
+	totalInFlight uint64
+	switches      uint64
+	retired       []session.PathStat
+	sink          session.Sink
+	done          chan struct{}
+	doneOnce      sync.Once
+	finAck        chan struct{}
+	finOnce       sync.Once
 }
 
 func (s *sessionConn) openLocked() error {
@@ -322,13 +327,21 @@ func (s *sessionConn) pathStatLocked(p *sessionPath) session.PathStat {
 		RTTms: float64(p.rtt.Microseconds()) / 1000, Primary: p == s.primary,
 		Switches: s.switches, Sent: p.sent, Retransmits: p.retransmits,
 		Failures: p.failures, InFlight: p.inFlight, BWKBps: p.bwKBps,
-		CWND: p.cwnd, RTOms: float64(p.rto.Microseconds()) / 1000,
+		CWND: p.cwnd, CoupledCWND: s.totalCWND,
+		RTOms:   float64(p.rto.Microseconds()) / 1000,
 		Updated: time.Now(),
 	}
 }
 
 func (s *sessionConn) pickPathLocked(size int) *sessionPath {
 	const maxPerPath = 1 << 20
+	if s.totalCWND == 0 {
+		s.totalCWND = 128 << 10
+		s.totalSsthresh = 512 << 10
+	}
+	if s.totalInFlight+uint64(size) > s.totalCWND {
+		return nil
+	}
 	var candidates []*sessionPath
 	for _, p := range s.paths {
 		limit := p.cwnd
@@ -476,6 +489,22 @@ func (s *sessionConn) releaseLocked(seq uint32, payload []byte, now time.Time) {
 			path.lastBW, path.lastAcked = now, path.acked
 		}
 	}
+	if s.totalInFlight >= uint64(len(payload)) {
+		s.totalInFlight -= uint64(len(payload))
+	} else {
+		s.totalInFlight = 0
+	}
+	if s.totalCWND == 0 {
+		s.totalCWND = 128 << 10
+	}
+	if s.totalCWND < s.totalSsthresh {
+		s.totalCWND += uint64(len(payload))
+	} else {
+		s.totalCWND += 1460 * uint64(len(payload)) / s.totalCWND
+	}
+	if s.totalCWND > 4<<20 {
+		s.totalCWND = 4 << 20
+	}
 	delete(s.sentOn, seq)
 	delete(s.retransmitAt, seq)
 	delete(s.sentAt, seq)
@@ -570,6 +599,13 @@ func (s *sessionConn) retransmitLocked(seq uint32, payload []byte, now time.Time
 		}
 		path.ssthresh = path.cwnd
 	}
+	if s.totalCWND > 0 {
+		s.totalCWND /= 2
+		if s.totalCWND < 64<<10 {
+			s.totalCWND = 64 << 10
+		}
+		s.totalSsthresh = s.totalCWND
+	}
 	path.retransmits++
 	s.retransmitAt[seq] = now
 	_ = tunnel.WriteFrame(path.conn, tunnel.Frame{
@@ -650,6 +686,7 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 		}
 		path.sent++
 		path.inFlight += uint64(n)
+		s.totalInFlight += uint64(n)
 		s.sentOn[seq] = path
 		s.sentAt[seq] = time.Now()
 		s.mu.Unlock()
@@ -754,7 +791,7 @@ func (s *sessionConn) PathStats() []PathStat {
 			Addr: p.addr, RTT: p.rtt, Primary: p == s.primary,
 			Sent: p.sent, Retransmits: p.retransmits, Failures: p.failures,
 			InFlight: p.inFlight, BWKBps: p.bwKBps,
-			CWND: p.cwnd, RTO: p.rto,
+			CWND: p.cwnd, CoupledCWND: s.totalCWND, RTO: p.rto,
 		})
 	}
 	return out

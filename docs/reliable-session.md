@@ -61,6 +61,7 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 - `DialSession` 会打开所有可达 ingress；
 - 每条路径 1s PING/PONG，测 RTT；
 - 每条路径独立 `cwnd`（初始 64KB，慢启动/拥塞避免，上限 1MB）；
+- 所有路径共享总窗口 `totalCWND`（初始 128KB，上限 4MB）；
 - 每条路径独立 `srtt/rttvar` 估算 RTO，重传只降该路径 `cwnd`；
 - 按 ACK 吞吐估算每条路径 `BWKBps`，有带宽样本时按带宽加权，否则按 `1/RTT`；
 - DATA 按权重分摊到所有有窗口的路径；

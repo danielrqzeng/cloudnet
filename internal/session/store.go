@@ -34,6 +34,7 @@ type PathStat struct {
 	InFlight    uint64    `json:"in_flight"`
 	BWKBps      float64   `json:"bw_kbps"`
 	CWND        uint64    `json:"cwnd"`
+	CoupledCWND uint64    `json:"coupled_cwnd"`
 	RTOms       float64   `json:"rto_ms"`
 	Updated     time.Time `json:"updated"`
 }

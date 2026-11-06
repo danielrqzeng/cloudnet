@@ -88,3 +88,24 @@ func TestRTORetransmit(t *testing.T) {
 		t.Fatal("no RTO retransmit")
 	}
 }
+
+func TestCoupledCWND(t *testing.T) {
+	path := &sessionPath{addr: "p", cwnd: 64 << 10, ssthresh: 256 << 10, inFlight: 1}
+	s := &sessionConn{
+		paths: []*sessionPath{path}, primary: path,
+		totalCWND: 1000, totalSsthresh: 2000, totalInFlight: 100,
+		sendBuf:      map[uint32][]byte{1: []byte("x")},
+		sentOn:       map[uint32]*sessionPath{1: path},
+		retransmitAt: make(map[uint32]time.Time),
+	}
+	s.releaseLocked(1, []byte("x"), time.Now())
+	if s.totalInFlight != 99 {
+		t.Fatalf("inflight %d", s.totalInFlight)
+	}
+	if s.totalCWND <= 1000 {
+		t.Fatalf("cwnd %d", s.totalCWND)
+	}
+	if path.inFlight != 0 {
+		t.Fatalf("path inflight %d", path.inFlight)
+	}
+}
