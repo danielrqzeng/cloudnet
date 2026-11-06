@@ -15,7 +15,10 @@ FIN
 - 发送方缓存未确认 DATA；
 - 接收方按 seq 排序、去重、累计 ACK；
 - 乱序缓存通过 `TypeSack` 回传范围，发送端精确释放对应 seq 和路径窗口；
-- 累计 ACK 与最高 SACK 之间出现空洞时，立即在 primary 快速重传，200ms 冷却；
+- 累计 ACK 与最高 SACK 之间出现空洞时，立即快速重传，200ms 冷却；
+- 没有 SACK 时，后台每 100ms 扫描未确认 chunk，超过 RTO 重传；
+- RTO = 2 × 主路径 RTT，限制在 200ms–2s；
+- 重发按当前窗口/带宽权重选路径，不只走 primary；
 - 通道断开后，用同一个 session_id 重新 OPEN，并重发未确认数据；
 - endpoint 的 backend TCP 连接归 session 所有，不随 overlay stream 关闭。
 

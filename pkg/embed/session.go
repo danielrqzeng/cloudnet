@@ -25,6 +25,7 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 		sendSeq: 1, recvNext: 1, maxUnacked: 4 << 20,
 		sendBuf: make(map[uint32][]byte), sentOn: make(map[uint32]*sessionPath),
 		retransmitAt: make(map[uint32]time.Time), recvBuf: make(map[uint32][]byte),
+		sentAt: make(map[uint32]time.Time), rto: 500 * time.Millisecond,
 		opened: make(map[int]bool), sink: n.cfg.SessionSink,
 		done: make(chan struct{}), finAck: make(chan struct{}),
 	}
@@ -37,6 +38,7 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 	}
 	go s.heartbeat()
 	go s.reportLoop()
+	go s.retransmitLoop()
 	return s, nil
 }
 
@@ -86,6 +88,8 @@ type sessionConn struct {
 	sendBuf      map[uint32][]byte
 	sentOn       map[uint32]*sessionPath
 	retransmitAt map[uint32]time.Time
+	sentAt       map[uint32]time.Time
+	rto          time.Duration
 	recvBuf      map[uint32][]byte
 	readBuf      bytes.Buffer
 	closed       bool
@@ -161,6 +165,14 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 					path.rtt, path.rttSet = rtt, true
 				}
 				path.lastPing = time.Time{}
+				rto := 2 * path.rtt
+				if rto < 200*time.Millisecond {
+					rto = 200 * time.Millisecond
+				}
+				if rto > 2*time.Second {
+					rto = 2 * time.Second
+				}
+				s.rto = rto
 			}
 			s.maybeSelectLocked()
 			s.mu.Unlock()
@@ -424,6 +436,7 @@ func (s *sessionConn) releaseLocked(seq uint32, payload []byte, now time.Time) {
 	}
 	delete(s.sentOn, seq)
 	delete(s.retransmitAt, seq)
+	delete(s.sentAt, seq)
 	s.unacked -= len(payload)
 	delete(s.sendBuf, seq)
 }
@@ -482,29 +495,69 @@ func (s *sessionConn) onSack(ack uint32, payload []byte) {
 }
 
 func (s *sessionConn) fastRetransmitLocked(seq uint32) {
-	if s.primary == nil {
-		return
-	}
 	payload, ok := s.sendBuf[seq]
 	if !ok {
 		return
 	}
-	if old := s.sentOn[seq]; old != nil && old != s.primary {
+	s.retransmitLocked(seq, payload, time.Now())
+}
+
+func (s *sessionConn) retransmitLocked(seq uint32, payload []byte, now time.Time) {
+	path := s.pickPathLocked(len(payload))
+	if path == nil {
+		path = s.primary
+	}
+	if path == nil {
+		return
+	}
+	if old := s.sentOn[seq]; old != nil && old != path {
 		if old.inFlight >= uint64(len(payload)) {
 			old.inFlight -= uint64(len(payload))
 		} else {
 			old.inFlight = 0
 		}
-		s.primary.inFlight += uint64(len(payload))
-		s.sentOn[seq] = s.primary
-	} else if old == nil {
-		s.primary.inFlight += uint64(len(payload))
-		s.sentOn[seq] = s.primary
 	}
-	s.primary.retransmits++
-	_ = tunnel.WriteFrame(s.primary.conn, tunnel.Frame{
+	if s.sentOn[seq] != path {
+		path.inFlight += uint64(len(payload))
+		s.sentOn[seq] = path
+	}
+	path.retransmits++
+	s.retransmitAt[seq] = now
+	_ = tunnel.WriteFrame(path.conn, tunnel.Frame{
 		Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: payload,
 	})
+}
+
+func (s *sessionConn) retransmitLoop() {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-ticker.C:
+			s.retransmitOnce()
+		}
+	}
+}
+
+func (s *sessionConn) retransmitOnce() {
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	for seq, payload := range s.sendBuf {
+		last := s.sentAt[seq]
+		if r, ok := s.retransmitAt[seq]; ok {
+			last = r
+		}
+		if last.IsZero() || now.Sub(last) < s.rto {
+			continue
+		}
+		s.retransmitLocked(seq, payload, now)
+	}
 }
 
 func (s *sessionConn) Write(b []byte) (int, error) {
@@ -545,6 +598,7 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 		path.sent++
 		path.inFlight += uint64(n)
 		s.sentOn[seq] = path
+		s.sentAt[seq] = time.Now()
 		s.mu.Unlock()
 
 		if err := tunnel.WriteFrame(path.conn, tunnel.Frame{

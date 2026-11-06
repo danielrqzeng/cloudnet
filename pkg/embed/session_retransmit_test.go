@@ -52,3 +52,39 @@ func TestSACKFastRetransmit(t *testing.T) {
 		t.Fatalf("retransmitted %v", got)
 	}
 }
+
+func TestRTORetransmit(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+
+	path := &sessionPath{conn: client, addr: "test"}
+	s := &sessionConn{
+		id: 1, paths: []*sessionPath{path}, primary: path,
+		sendBuf: make(map[uint32][]byte), sentOn: make(map[uint32]*sessionPath),
+		retransmitAt: make(map[uint32]time.Time), sentAt: make(map[uint32]time.Time),
+		rto: 10 * time.Millisecond,
+	}
+	s.cond = sync.NewCond(&s.mu)
+	s.sendBuf[1] = []byte("x")
+	s.sentOn[1] = path
+	s.sentAt[1] = time.Now().Add(-time.Second)
+	s.unacked = 1
+
+	frames := make(chan tunnel.Frame, 1)
+	go func() {
+		f, err := tunnel.ReadFrame(server)
+		if err == nil {
+			frames <- f
+		}
+	}()
+	s.retransmitOnce()
+	select {
+	case f := <-frames:
+		if f.Seq != 1 {
+			t.Fatalf("seq %d", f.Seq)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no RTO retransmit")
+	}
+}
