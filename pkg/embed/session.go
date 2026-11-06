@@ -148,6 +148,8 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 			s.onData(path.conn, f)
 		case tunnel.TypeAck:
 			s.onAck(f.Seq)
+		case tunnel.TypeSack:
+			s.onSack(f.Seq, f.Payload)
 		case tunnel.TypePong:
 			s.mu.Lock()
 			if !path.lastPing.IsZero() {
@@ -404,28 +406,55 @@ func (s *sessionConn) onData(conn net.Conn, f tunnel.Frame) {
 	_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeAck, Session: s.id, Seq: ack})
 }
 
+func (s *sessionConn) releaseLocked(seq uint32, payload []byte, now time.Time) {
+	if path := s.sentOn[seq]; path != nil {
+		if path.inFlight >= uint64(len(payload)) {
+			path.inFlight -= uint64(len(payload))
+		} else {
+			path.inFlight = 0
+		}
+		path.acked += uint64(len(payload))
+		if path.lastBW.IsZero() {
+			path.lastBW, path.lastAcked = now, path.acked
+		} else if elapsed := now.Sub(path.lastBW); elapsed >= time.Second {
+			path.bwKBps = float64(path.acked-path.lastAcked) / 1024 / elapsed.Seconds()
+			path.lastBW, path.lastAcked = now, path.acked
+		}
+	}
+	delete(s.sentOn, seq)
+	s.unacked -= len(payload)
+	delete(s.sendBuf, seq)
+}
+
 func (s *sessionConn) onAck(ack uint32) {
 	now := time.Now()
 	s.mu.Lock()
 	for seq, payload := range s.sendBuf {
 		if seq <= ack {
-			if path := s.sentOn[seq]; path != nil {
-				if path.inFlight >= uint64(len(payload)) {
-					path.inFlight -= uint64(len(payload))
-				} else {
-					path.inFlight = 0
-				}
-				path.acked += uint64(len(payload))
-				if path.lastBW.IsZero() {
-					path.lastBW, path.lastAcked = now, path.acked
-				} else if elapsed := now.Sub(path.lastBW); elapsed >= time.Second {
-					path.bwKBps = float64(path.acked-path.lastAcked) / 1024 / elapsed.Seconds()
-					path.lastBW, path.lastAcked = now, path.acked
-				}
+			s.releaseLocked(seq, payload, now)
+		}
+	}
+	s.cond.Broadcast()
+	s.mu.Unlock()
+}
+
+func (s *sessionConn) onSack(ack uint32, payload []byte) {
+	ranges := tunnel.DecodeSACK(payload)
+	if len(ranges) == 0 {
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	count := 0
+	for _, r := range ranges {
+		for seq := r.Start; seq <= r.End && seq > ack && count < 4096; seq++ {
+			if p, ok := s.sendBuf[seq]; ok {
+				s.releaseLocked(seq, p, now)
+				count++
 			}
-			delete(s.sentOn, seq)
-			s.unacked -= len(payload)
-			delete(s.sendBuf, seq)
+			if seq == ^uint32(0) {
+				break
+			}
 		}
 	}
 	s.cond.Broadcast()

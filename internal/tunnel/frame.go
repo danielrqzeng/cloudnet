@@ -24,6 +24,7 @@ const (
 	TypeAck           uint8 = 12
 	TypeSelect        uint8 = 13
 	TypeFinAck        uint8 = 14
+	TypeSack          uint8 = 15
 )
 
 const (

@@ -14,6 +14,7 @@ FIN
 - 每个方向独立 seq，从 1 开始；
 - 发送方缓存未确认 DATA；
 - 接收方按 seq 排序、去重、累计 ACK；
+- 乱序缓存通过 `TypeSack` 回传范围，发送端精确释放对应 seq 和路径窗口；
 - 通道断开后，用同一个 session_id 重新 OPEN，并重发未确认数据；
 - endpoint 的 backend TCP 连接归 session 所有，不随 overlay stream 关闭。
 

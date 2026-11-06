@@ -179,8 +179,37 @@ func (s *reliableSession) onData(conn net.Conn, f tunnel.Frame) {
 		s.recvBuf[f.Seq] = append([]byte(nil), f.Payload...)
 	}
 	ack := s.recvNext - 1
+	ranges := s.sackRangesLocked()
 	s.mu.Unlock()
 	_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeAck, Session: s.id, Seq: ack})
+	if len(ranges) > 0 {
+		_ = tunnel.WriteFrame(conn, tunnel.Frame{
+			Type: tunnel.TypeSack, Session: s.id, Seq: ack,
+			Payload: tunnel.EncodeSACK(ranges),
+		})
+	}
+}
+
+func (s *reliableSession) sackRangesLocked() []tunnel.SACKRange {
+	if len(s.recvBuf) == 0 {
+		return nil
+	}
+	seqs := make([]uint32, 0, len(s.recvBuf))
+	for seq := range s.recvBuf {
+		if seq > s.recvNext {
+			seqs = append(seqs, seq)
+		}
+	}
+	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
+	var out []tunnel.SACKRange
+	for _, seq := range seqs {
+		if len(out) == 0 || seq > out[len(out)-1].End+1 {
+			out = append(out, tunnel.SACKRange{Start: seq, End: seq})
+		} else if seq > out[len(out)-1].End {
+			out[len(out)-1].End = seq
+		}
+	}
+	return out
 }
 
 func (s *reliableSession) onAck(ack uint32) {
