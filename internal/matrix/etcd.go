@@ -44,6 +44,25 @@ func (e *EtcdKV) List(ctx context.Context, prefix string) (map[string]string, er
 	return out, nil
 }
 
+func (e *EtcdKV) WatchPrefix(ctx context.Context, prefix string) (<-chan struct{}, error) {
+	ch := make(chan struct{}, 1)
+	wch := e.cli.Watch(ctx, prefix, clientv3.WithPrefix())
+	go func() {
+		defer close(ch)
+		for wresp := range wch {
+			if len(wresp.Events) == 0 {
+				continue
+			}
+			select {
+			case ch <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return ch, nil
+}
+
 func (e *EtcdKV) Watch(ctx context.Context, key string) (<-chan string, error) {
 	ch := make(chan string, 8)
 	resp, err := e.cli.Get(ctx, key)

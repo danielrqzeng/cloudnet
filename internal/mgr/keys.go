@@ -125,6 +125,41 @@ func (k *keyRegistry) list(role string) []SessionKey {
 	return out
 }
 
+func (k *keyRegistry) watch(ctx context.Context, role string) (<-chan []SessionKey, error) {
+	if k.kv == nil {
+		return nil, errors.New("no kv backend")
+	}
+	pw, ok := k.kv.(matrix.PrefixWatcher)
+	if !ok {
+		return nil, errors.New("kv backend does not support prefix watch")
+	}
+	events, err := pw.WatchPrefix(ctx, k.prefix+"/keys/")
+	if err != nil {
+		return nil, err
+	}
+	out := make(chan []SessionKey, 1)
+	go func() {
+		defer close(out)
+		out <- k.list(role)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case _, ok := <-events:
+				if !ok {
+					return
+				}
+				select {
+				case out <- k.list(role):
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	return out, nil
+}
+
 func (k *keyRegistry) revoke(id string) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -161,6 +196,28 @@ func (s *Server) watchSessionKeys(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	last := ""
+	send := func(keys []SessionKey) bool {
+		raw, _ := json.Marshal(map[string]any{"keys": keys})
+		if string(raw) == last {
+			return true
+		}
+		last = string(raw)
+		_, err := fmt.Fprintf(w, "data: %s\n\n", raw)
+		if err == nil {
+			flusher.Flush()
+		}
+		return err == nil
+	}
+
+	if updates, err := s.keys.watch(r.Context(), role); err == nil {
+		for keys := range updates {
+			if !send(keys) {
+				return
+			}
+		}
+		return
+	}
+
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -168,13 +225,9 @@ func (s *Server) watchSessionKeys(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-ticker.C:
-			raw, _ := json.Marshal(map[string]any{"keys": s.keys.list(role)})
-			if string(raw) == last {
-				continue
+			if !send(s.keys.list(role)) {
+				return
 			}
-			last = string(raw)
-			_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
-			flusher.Flush()
 		}
 	}
 }

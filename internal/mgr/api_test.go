@@ -1,6 +1,7 @@
 package mgr
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -382,4 +384,48 @@ func TestSessionKeyAPI(t *testing.T) {
 		t.Fatalf("revoke %d", resp.StatusCode)
 	}
 	resp.Body.Close()
+}
+
+func TestSessionKeyWatch(t *testing.T) {
+	s, ts := testServer(t)
+	defer ts.Close()
+	s.SetKeyKV(matrix.NewMemoryKV(), "/cloudnet")
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]string{"role": "embed", "public_key": base64.StdEncoding.EncodeToString(pub)}
+	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/session-keys", "admin-token", body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("add %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/session-keys/watch?role=embed", nil)
+	stream, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	reader := bufio.NewReader(stream.Body)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(line, "data: ") {
+			var got struct {
+				Keys []SessionKey `json:"keys"`
+			}
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Keys) != 1 {
+				t.Fatalf("keys %+v", got.Keys)
+			}
+			return
+		}
+	}
 }
