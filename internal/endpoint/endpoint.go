@@ -67,6 +67,7 @@ type Endpoint struct {
 	ecdhPriv   *ecdh.PrivateKey
 	signKey    ed25519.PrivateKey
 	embedPubs  []ed25519.PublicKey
+	embedIDs   map[[8]byte]bool
 	keyMu      sync.Mutex
 }
 
@@ -92,7 +93,8 @@ func New(cfg Config) *Endpoint {
 	}
 	return &Endpoint{
 		ecdhPriv: ecdhPriv, signKey: signKey, embedPubs: embedPubs,
-		cfg: cfg, leases: make(map[string]*lease), active: make(map[uint16]string),
+		embedIDs: make(map[[8]byte]bool),
+		cfg:      cfg, leases: make(map[string]*lease), active: make(map[uint16]string),
 		udpConns: make(map[string]*udpSession), deliveries: make(map[uint64]*udpDelivery),
 		reliable: make(map[uint64]*reliableSession),
 	}
@@ -144,6 +146,9 @@ func (e *Endpoint) Run(ctx context.Context) error {
 		go e.acceptUDP(ctx, pc)
 		go e.cleanupDeliveries(ctx)
 		go e.cleanupReliable(ctx)
+		if e.cfg.KeyBundleURL != "" {
+			go e.watchKeyBundle(ctx)
+		}
 	}
 	if e.cfg.ListenAddr != "" {
 		ln, err := net.Listen("tcp", e.cfg.ListenAddr)

@@ -26,6 +26,8 @@ type reliableSession struct {
 	ecdhPriv      *ecdh.PrivateKey
 	signKey       ed25519.PrivateKey
 	embedKeys     []ed25519.PublicKey
+	embedKeyID    [8]byte
+	clientAuthed  bool
 	requireClient bool
 	endpointPub   []byte
 	conns         map[net.Conn]bool
@@ -187,13 +189,50 @@ func (s *reliableSession) attach(conn net.Conn) {
 }
 
 func (e *Endpoint) refreshEmbedKeys() {
-	keys, err := keybundle.Fetch(context.Background(), e.cfg.KeyBundleURL)
+	keys, err := keybundle.FetchWithIDs(context.Background(), e.cfg.KeyBundleURL)
 	if err != nil {
 		return
 	}
+	pubs := make([]ed25519.PublicKey, 0, len(keys))
+	ids := make(map[[8]byte]bool, len(keys))
+	for _, key := range keys {
+		pubs = append(pubs, key.Public)
+		ids[key.ID] = true
+	}
 	e.keyMu.Lock()
-	e.embedPubs = keys
+	e.embedPubs, e.embedIDs = pubs, ids
 	e.keyMu.Unlock()
+	e.dropRevokedEmbedSessions(ids)
+}
+
+func (e *Endpoint) dropRevokedEmbedSessions(active map[[8]byte]bool) {
+	e.reliableMu.Lock()
+	sessions := make([]*reliableSession, 0, len(e.reliable))
+	for _, s := range e.reliable {
+		sessions = append(sessions, s)
+	}
+	e.reliableMu.Unlock()
+	for _, s := range sessions {
+		s.mu.Lock()
+		revoked := s.clientAuthed && !active[s.embedKeyID]
+		s.mu.Unlock()
+		if revoked {
+			s.close()
+		}
+	}
+}
+
+func (e *Endpoint) watchKeyBundle(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			e.refreshEmbedKeys()
+		}
+	}
 }
 
 func (s *reliableSession) onKeyExchange(payload []byte) ([]byte, bool) {
@@ -216,6 +255,12 @@ func (s *reliableSession) onKeyExchange(payload []byte) ([]byte, bool) {
 	if requireClient {
 		if !tunnel.VerifySessionClientAuthPayload(embedKeys, s.id, pub, s.endpointPub, clientSig) {
 			return nil, false
+		}
+		if len(clientSig) >= 8 {
+			s.mu.Lock()
+			copy(s.embedKeyID[:], clientSig[:8])
+			s.clientAuthed = true
+			s.mu.Unlock()
 		}
 	}
 	peer, err := ecdh.X25519().NewPublicKey(pub)

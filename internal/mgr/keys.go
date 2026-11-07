@@ -1,6 +1,7 @@
 package mgr
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
 
@@ -25,9 +27,15 @@ type SessionKey struct {
 }
 
 type keyRegistry struct {
-	mu   sync.Mutex
-	keys map[string]SessionKey
-	path string
+	mu     sync.Mutex
+	keys   map[string]SessionKey
+	path   string
+	kv     matrix.KV
+	prefix string
+}
+
+func newKVKeyRegistry(kv matrix.KV, prefix string) *keyRegistry {
+	return &keyRegistry{keys: make(map[string]SessionKey), kv: kv, prefix: prefix}
 }
 
 func newKeyRegistry(path string) *keyRegistry {
@@ -80,7 +88,13 @@ func (k *keyRegistry) add(role string, pub []byte) (SessionKey, error) {
 	}
 	k.mu.Lock()
 	k.keys[id] = key
-	err := k.saveLocked()
+	var err error
+	if k.kv != nil {
+		raw, _ := json.Marshal(key)
+		err = k.kv.Put(context.Background(), k.prefix+"/keys/"+id, string(raw))
+	} else {
+		err = k.saveLocked()
+	}
 	k.mu.Unlock()
 	return key, err
 }
@@ -88,6 +102,18 @@ func (k *keyRegistry) add(role string, pub []byte) (SessionKey, error) {
 func (k *keyRegistry) list(role string) []SessionKey {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.kv != nil {
+		values, err := k.kv.List(context.Background(), k.prefix+"/keys/")
+		if err == nil {
+			k.keys = make(map[string]SessionKey, len(values))
+			for _, raw := range values {
+				var key SessionKey
+				if json.Unmarshal([]byte(raw), &key) == nil {
+					k.keys[key.ID] = key
+				}
+			}
+		}
+	}
 	out := make([]SessionKey, 0, len(k.keys))
 	for _, key := range k.keys {
 		if role == "" || key.Role == role {
@@ -102,12 +128,24 @@ func (k *keyRegistry) revoke(id string) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	key, ok := k.keys[id]
+	if !ok && k.kv != nil {
+		if raw, found, err := k.kv.Get(context.Background(), k.prefix+"/keys/"+id); err == nil && found {
+			if json.Unmarshal([]byte(raw), &key) == nil {
+				ok = true
+			}
+		}
+	}
 	if !ok {
 		return false
 	}
 	key.Revoked = true
 	k.keys[id] = key
-	_ = k.saveLocked()
+	if k.kv != nil {
+		raw, _ := json.Marshal(key)
+		_ = k.kv.Put(context.Background(), k.prefix+"/keys/"+id, string(raw))
+	} else {
+		_ = k.saveLocked()
+	}
 	return true
 }
 

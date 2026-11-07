@@ -35,7 +35,7 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 		retransmitAt: make(map[uint32]time.Time), recvBuf: make(map[uint32][]byte),
 		sentAt: make(map[uint32]time.Time), rto: 500 * time.Millisecond,
 		opened: make(map[int]bool), sink: n.cfg.SessionSink,
-		done: make(chan struct{}), finAck: make(chan struct{}),
+		done: make(chan struct{}), finAck: make(chan struct{}), keyBundleURL: n.cfg.KeyBundleURL,
 	}
 	s.cond = sync.NewCond(&s.mu)
 	if len(n.cfg.EndpointPublicKey) > 0 {
@@ -110,6 +110,9 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 	go s.heartbeat()
 	go s.reportLoop()
 	go s.retransmitLoop()
+	if n.cfg.KeyBundleURL != "" {
+		go s.keyWatchLoop()
+	}
 	return s, nil
 }
 
@@ -197,6 +200,8 @@ type sessionConn struct {
 	authRequired  bool
 	keyVerified   bool
 	keyErr        error
+	endpointKeyID [8]byte
+	keyBundleURL  string
 }
 
 func (s *sessionConn) openLocked() error {
@@ -315,6 +320,9 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 					s.keyErr = fmt.Errorf("endpoint key exchange signature invalid")
 				} else {
 					s.keyVerified = true
+					if len(f.Payload) >= 8 {
+						copy(s.endpointKeyID[:], f.Payload[:8])
+					}
 				}
 			}
 			s.cond.Broadcast()
@@ -750,6 +758,40 @@ func (s *sessionConn) retransmitLocked(seq uint32, payload []byte, now time.Time
 	_ = tunnel.WriteFrame(path.conn, tunnel.Frame{
 		Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: wire,
 	})
+}
+
+func (s *sessionConn) keyWatchLoop() {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-ticker.C:
+			s.mu.Lock()
+			if !s.keyVerified {
+				s.mu.Unlock()
+				continue
+			}
+			id := s.endpointKeyID
+			s.mu.Unlock()
+			keys, err := keybundle.FetchWithIDs(context.Background(), s.keyBundleURL)
+			if err != nil {
+				continue
+			}
+			found := false
+			for _, key := range keys {
+				if key.ID == id {
+					found = true
+					break
+				}
+			}
+			if !found {
+				_ = s.Close()
+				return
+			}
+		}
+	}
 }
 
 func (s *sessionConn) retransmitLoop() {

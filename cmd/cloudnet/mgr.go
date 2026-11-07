@@ -85,7 +85,9 @@ func newMgrCmd() *cobra.Command {
 				tokens = pki.NewTokenStore(secret)
 			}
 			srv := mgr.NewServer(store, adminToken, ca, tokens, endpoints)
-			if keyFile != "" {
+			if etcdCli != nil {
+				srv.SetKeyKV(matrix.NewEtcdKV(etcdCli), "/cloudnet")
+			} else if keyFile != "" {
 				if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
 					return err
 				}
@@ -121,7 +123,9 @@ func newMgrCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
-			if keyFile != "" {
+			if etcdCli != nil {
+				srv.SetKeyKV(matrix.NewEtcdKV(etcdCli), "/cloudnet")
+			} else if keyFile != "" {
 				if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
 					return err
 				}

@@ -8,10 +8,29 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/yourorg/cloudnet/internal/tunnel"
 )
+
+type Key struct {
+	ID     [8]byte
+	Public ed25519.PublicKey
+}
 
 // Fetch loads active Ed25519 public keys from a mgr key-bundle URL.
 func Fetch(ctx context.Context, url string) ([]ed25519.PublicKey, error) {
+	keys, err := FetchWithIDs(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ed25519.PublicKey, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, key.Public)
+	}
+	return out, nil
+}
+
+func FetchWithIDs(ctx context.Context, url string) ([]Key, error) {
 	if url == "" {
 		return nil, nil
 	}
@@ -38,7 +57,7 @@ func Fetch(ctx context.Context, url string) ([]ed25519.PublicKey, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		return nil, err
 	}
-	out := make([]ed25519.PublicKey, 0, len(body.Keys))
+	out := make([]Key, 0, len(body.Keys))
 	for _, key := range body.Keys {
 		if key.Revoked {
 			continue
@@ -47,7 +66,8 @@ func Fetch(ctx context.Context, url string) ([]ed25519.PublicKey, error) {
 		if err != nil || len(raw) != ed25519.PublicKeySize {
 			continue
 		}
-		out = append(out, ed25519.PublicKey(raw))
+		pub := ed25519.PublicKey(raw)
+		out = append(out, Key{ID: tunnel.KeyID(pub), Public: pub})
 	}
 	return out, nil
 }

@@ -62,6 +62,10 @@ func (s *Server) SetSessions(kv matrix.KV, prefix string) {
 
 func (s *Server) SetSessionStore(store session.Store) { s.sessionStore = store }
 
+func (s *Server) SetKeyKV(kv matrix.KV, prefix string) {
+	s.keys = newKVKeyRegistry(kv, prefix)
+}
+
 func (s *Server) SetKeyFile(path string) error {
 	if path == "" {
 		return nil
