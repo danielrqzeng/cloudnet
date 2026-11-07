@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yourorg/cloudnet/internal/keybundle"
 	"github.com/yourorg/cloudnet/internal/session"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
@@ -84,6 +85,11 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 				return nil, fmt.Errorf("endpoint signing key must be 32 bytes")
 			}
 			s.signingKeys = append(s.signingKeys, ed25519.PublicKey(append([]byte(nil), raw...)))
+		}
+		if n.cfg.KeyBundleURL != "" {
+			if keys, err := keybundle.Fetch(ctx, n.cfg.KeyBundleURL); err == nil {
+				s.signingKeys = append(s.signingKeys, keys...)
+			}
 		}
 		if len(s.signingKeys) > 0 {
 			s.authRequired = true

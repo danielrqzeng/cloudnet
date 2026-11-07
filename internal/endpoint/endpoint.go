@@ -34,6 +34,7 @@ type Config struct {
 	SessionSigningKey []byte
 	EmbedPublicKey    []byte
 	EmbedPublicKeys   [][]byte
+	KeyBundleURL      string
 }
 
 type lease struct {
@@ -66,6 +67,7 @@ type Endpoint struct {
 	ecdhPriv   *ecdh.PrivateKey
 	signKey    ed25519.PrivateKey
 	embedPubs  []ed25519.PublicKey
+	keyMu      sync.Mutex
 }
 
 func New(cfg Config) *Endpoint {

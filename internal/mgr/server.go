@@ -39,7 +39,7 @@ func NewServer(store registry.Store, adminToken string, ca *pki.CA, tokens pki.J
 		ca:         ca,
 		tokens:     tokens,
 		etcd:       etcdEndpoints,
-		keys:       newKeyRegistry(),
+		keys:       newKeyRegistry(""),
 		started:    time.Now(),
 	}
 }
@@ -61,6 +61,14 @@ func (s *Server) SetSessions(kv matrix.KV, prefix string) {
 }
 
 func (s *Server) SetSessionStore(store session.Store) { s.sessionStore = store }
+
+func (s *Server) SetKeyFile(path string) error {
+	if path == "" {
+		return nil
+	}
+	s.keys = newKeyRegistry(path)
+	return nil
+}
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()

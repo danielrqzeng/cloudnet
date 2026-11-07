@@ -90,7 +90,9 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 - endpoint `--embed-public-key` 可重复，embed `Config.EndpointSigningKeys` 支持多把可信公钥；
 - 认证时逐个尝试可信公钥，支持新旧密钥并行过渡；
 - KeyExchange 签名携带 8 字节 KeyID（SHA-256 公钥前 8 字节），验证端优先按 ID 选公钥；
-- mgr 提供 `/api/v1/session-keys` 注册/查询/吊销，`cloudnet ctl keys` 管理。
+- mgr 提供 `/api/v1/session-keys` 注册/查询/吊销，`cloudnet ctl keys` 管理；
+- mgr 密钥表落盘到 `--session-key-file`；
+- embed `KeyBundleURL`、endpoint `--key-bundle-url` 在建会话时拉取可信公钥，跳过已吊销项。
 - 兼容 PSK：endpoint `--session-key`，embed `Config.SessionKey`。
 
 ## CloseWrite 半关闭

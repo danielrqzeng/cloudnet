@@ -43,6 +43,7 @@ func newMgrCmd() *cobra.Command {
 		etcdUser   string
 		etcdPass   string
 		sessionDB  string
+		keyFile    string
 	)
 	cmd := &cobra.Command{
 		Use:   "mgr",
@@ -84,6 +85,14 @@ func newMgrCmd() *cobra.Command {
 				tokens = pki.NewTokenStore(secret)
 			}
 			srv := mgr.NewServer(store, adminToken, ca, tokens, endpoints)
+			if keyFile != "" {
+				if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
+					return err
+				}
+				if err := srv.SetKeyFile(keyFile); err != nil {
+					return err
+				}
+			}
 			if sessionDB != "" {
 				if err := os.MkdirAll(filepath.Dir(sessionDB), 0o700); err != nil {
 					return err
@@ -112,6 +121,14 @@ func newMgrCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
+			if keyFile != "" {
+				if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
+					return err
+				}
+				if err := srv.SetKeyFile(keyFile); err != nil {
+					return err
+				}
+			}
 			if sessionDB != "" {
 				go func() {
 					ticker := time.NewTicker(time.Hour)

@@ -34,6 +34,7 @@ func newEndpointCmd() *cobra.Command {
 		sessionPriv  string
 		sessionSign  string
 		embedPubKeys []string
+		keyBundleURL string
 	)
 	cmd := &cobra.Command{
 		Use:   "endpoint",
@@ -75,6 +76,7 @@ func newEndpointCmd() *cobra.Command {
 				ListenAddr: listen, UDPListenAddr: udpListen, ForwardNode: forwardNode, ForwardPort: forwardPort,
 				ProxyIngress: proxyIngress, Socket: socket, SessionKey: key, SessionPrivateKey: priv,
 				SessionSigningKey: sign, EmbedPublicKeys: embedPubs,
+				KeyBundleURL: keyBundleURL,
 			})
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
@@ -116,5 +118,6 @@ func newEndpointCmd() *cobra.Command {
 	cmd.Flags().StringVar(&sessionPriv, "session-private-key", "", "base64 X25519 private key (32 bytes)")
 	cmd.Flags().StringVar(&sessionSign, "session-signing-key", "", "base64 Ed25519 signing key (32/64 bytes)")
 	cmd.Flags().StringArrayVar(&embedPubKeys, "embed-public-key", nil, "trusted embed Ed25519 public key (repeatable, base64 32 bytes)")
+	cmd.Flags().StringVar(&keyBundleURL, "key-bundle-url", "", "mgr key bundle URL for embed public keys")
 	return cmd
 }

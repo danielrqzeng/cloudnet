@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -26,10 +27,42 @@ type SessionKey struct {
 type keyRegistry struct {
 	mu   sync.Mutex
 	keys map[string]SessionKey
+	path string
 }
 
-func newKeyRegistry() *keyRegistry {
-	return &keyRegistry{keys: make(map[string]SessionKey)}
+func newKeyRegistry(path string) *keyRegistry {
+	k := &keyRegistry{keys: make(map[string]SessionKey), path: path}
+	if path != "" {
+		if raw, err := os.ReadFile(path); err == nil {
+			var loaded []SessionKey
+			if json.Unmarshal(raw, &loaded) == nil {
+				for _, key := range loaded {
+					k.keys[key.ID] = key
+				}
+			}
+		}
+	}
+	return k
+}
+
+func (k *keyRegistry) saveLocked() error {
+	if k.path == "" {
+		return nil
+	}
+	out := make([]SessionKey, 0, len(k.keys))
+	for _, key := range k.keys {
+		out = append(out, key)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
+	raw, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := k.path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, k.path)
 }
 
 func (k *keyRegistry) add(role string, pub []byte) (SessionKey, error) {
@@ -47,8 +80,9 @@ func (k *keyRegistry) add(role string, pub []byte) (SessionKey, error) {
 	}
 	k.mu.Lock()
 	k.keys[id] = key
+	err := k.saveLocked()
 	k.mu.Unlock()
-	return key, nil
+	return key, err
 }
 
 func (k *keyRegistry) list(role string) []SessionKey {
@@ -73,6 +107,7 @@ func (k *keyRegistry) revoke(id string) bool {
 	}
 	key.Revoked = true
 	k.keys[id] = key
+	_ = k.saveLocked()
 	return true
 }
 

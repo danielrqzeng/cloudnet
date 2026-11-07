@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yourorg/cloudnet/internal/keybundle"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
 
@@ -88,6 +89,12 @@ func (e *Endpoint) deliverSession(conn net.Conn, port uint16, session uint64, en
 }
 
 func (e *Endpoint) session(id uint64, port uint16, encrypted, useECDH, requireAuth, clientAuth bool) *reliableSession {
+	if e.cfg.KeyBundleURL != "" {
+		e.refreshEmbedKeys()
+	}
+	e.keyMu.Lock()
+	embedPubs := append([]ed25519.PublicKey(nil), e.embedPubs...)
+	e.keyMu.Unlock()
 	e.reliableMu.Lock()
 	defer e.reliableMu.Unlock()
 	if s := e.reliable[id]; s != nil {
@@ -101,7 +108,7 @@ func (e *Endpoint) session(id uint64, port uint16, encrypted, useECDH, requireAu
 		if requireAuth && len(e.signKey) == 0 {
 			return nil
 		}
-		if (clientAuth || len(e.embedPubs) > 0) && len(e.embedPubs) == 0 {
+		if (clientAuth || len(embedPubs) > 0) && len(embedPubs) == 0 {
 			return nil
 		}
 		encrypted = true
@@ -126,7 +133,7 @@ func (e *Endpoint) session(id uint64, port uint16, encrypted, useECDH, requireAu
 	s := &reliableSession{
 		id: id, backend: backend, aead: aead, encrypted: encrypted,
 		ecdh: useECDH, ecdhPriv: e.ecdhPriv, signKey: e.signKey,
-		embedKeys: e.embedPubs, requireClient: clientAuth || len(e.embedPubs) > 0,
+		embedKeys: embedPubs, requireClient: clientAuth || len(embedPubs) > 0,
 		endpointPub: endpointPub,
 		recvNext:    1, sendNext: 1,
 		recvBuf: make(map[uint32][]byte), sendBuf: make(map[uint32][]byte),
@@ -177,6 +184,16 @@ func (s *reliableSession) attach(conn net.Conn) {
 	s.mu.Lock()
 	s.cond.Broadcast()
 	s.mu.Unlock()
+}
+
+func (e *Endpoint) refreshEmbedKeys() {
+	keys, err := keybundle.Fetch(context.Background(), e.cfg.KeyBundleURL)
+	if err != nil {
+		return
+	}
+	e.keyMu.Lock()
+	e.embedPubs = keys
+	e.keyMu.Unlock()
 }
 
 func (s *reliableSession) onKeyExchange(payload []byte) ([]byte, bool) {
