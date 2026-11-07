@@ -35,6 +35,7 @@ type Config struct {
 	EmbedPublicKey    []byte
 	EmbedPublicKeys   [][]byte
 	KeyBundleURL      string
+	KeyWatchURL       string
 }
 
 type lease struct {
@@ -146,7 +147,7 @@ func (e *Endpoint) Run(ctx context.Context) error {
 		go e.acceptUDP(ctx, pc)
 		go e.cleanupDeliveries(ctx)
 		go e.cleanupReliable(ctx)
-		if e.cfg.KeyBundleURL != "" {
+		if e.cfg.KeyBundleURL != "" || e.cfg.KeyWatchURL != "" {
 			go e.watchKeyBundle(ctx)
 		}
 	}

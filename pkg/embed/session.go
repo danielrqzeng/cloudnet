@@ -35,7 +35,7 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 		retransmitAt: make(map[uint32]time.Time), recvBuf: make(map[uint32][]byte),
 		sentAt: make(map[uint32]time.Time), rto: 500 * time.Millisecond,
 		opened: make(map[int]bool), sink: n.cfg.SessionSink,
-		done: make(chan struct{}), finAck: make(chan struct{}), keyBundleURL: n.cfg.KeyBundleURL,
+		done: make(chan struct{}), finAck: make(chan struct{}), keyBundleURL: n.cfg.KeyBundleURL, keyWatchURL: n.cfg.KeyWatchURL,
 	}
 	s.cond = sync.NewCond(&s.mu)
 	if len(n.cfg.EndpointPublicKey) > 0 {
@@ -110,7 +110,9 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 	go s.heartbeat()
 	go s.reportLoop()
 	go s.retransmitLoop()
-	if n.cfg.KeyBundleURL != "" {
+	if n.cfg.KeyBundleURL != "" || n.cfg.KeyWatchURL != "" {
+		watchCtx, cancel := context.WithCancel(context.Background())
+		s.watchCtx, s.watchCancel = watchCtx, cancel
 		go s.keyWatchLoop()
 	}
 	return s, nil
@@ -202,6 +204,9 @@ type sessionConn struct {
 	keyErr        error
 	endpointKeyID [8]byte
 	keyBundleURL  string
+	keyWatchURL   string
+	watchCtx      context.Context
+	watchCancel   context.CancelFunc
 }
 
 func (s *sessionConn) openLocked() error {
@@ -761,6 +766,15 @@ func (s *sessionConn) retransmitLocked(seq uint32, payload []byte, now time.Time
 }
 
 func (s *sessionConn) keyWatchLoop() {
+	if s.keyWatchURL != "" {
+		for {
+			_ = keybundle.Watch(s.watchCtx, s.keyWatchURL, s.checkEndpointKeys)
+			if s.watchCtx.Err() != nil {
+				return
+			}
+			time.Sleep(2 * time.Second)
+		}
+	}
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -768,30 +782,29 @@ func (s *sessionConn) keyWatchLoop() {
 		case <-s.done:
 			return
 		case <-ticker.C:
-			s.mu.Lock()
-			if !s.keyVerified {
-				s.mu.Unlock()
-				continue
-			}
-			id := s.endpointKeyID
-			s.mu.Unlock()
 			keys, err := keybundle.FetchWithIDs(context.Background(), s.keyBundleURL)
 			if err != nil {
 				continue
 			}
-			found := false
-			for _, key := range keys {
-				if key.ID == id {
-					found = true
-					break
-				}
-			}
-			if !found {
-				_ = s.Close()
-				return
-			}
+			s.checkEndpointKeys(keys)
 		}
 	}
+}
+
+func (s *sessionConn) checkEndpointKeys(keys []keybundle.Key) {
+	s.mu.Lock()
+	if !s.keyVerified {
+		s.mu.Unlock()
+		return
+	}
+	id := s.endpointKeyID
+	s.mu.Unlock()
+	for _, key := range keys {
+		if key.ID == id {
+			return
+		}
+	}
+	_ = s.Close()
 }
 
 func (s *sessionConn) retransmitLoop() {
@@ -1008,6 +1021,9 @@ func (s *sessionConn) Close() error {
 	s.mu.Lock()
 	s.closed = true
 	s.writeClosed = true
+	if s.watchCancel != nil {
+		s.watchCancel()
+	}
 	s.doneOnce.Do(func() { close(s.done) })
 	s.cond.Broadcast()
 	paths := append([]*sessionPath(nil), s.paths...)

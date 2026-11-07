@@ -193,6 +193,10 @@ func (e *Endpoint) refreshEmbedKeys() {
 	if err != nil {
 		return
 	}
+	e.applyEmbedKeys(keys)
+}
+
+func (e *Endpoint) applyEmbedKeys(keys []keybundle.Key) {
 	pubs := make([]ed25519.PublicKey, 0, len(keys))
 	ids := make(map[[8]byte]bool, len(keys))
 	for _, key := range keys {
@@ -223,6 +227,15 @@ func (e *Endpoint) dropRevokedEmbedSessions(active map[[8]byte]bool) {
 }
 
 func (e *Endpoint) watchKeyBundle(ctx context.Context) {
+	if e.cfg.KeyWatchURL != "" {
+		for {
+			_ = keybundle.Watch(ctx, e.cfg.KeyWatchURL, e.applyEmbedKeys)
+			if ctx.Err() != nil {
+				return
+			}
+			time.Sleep(2 * time.Second)
+		}
+	}
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {

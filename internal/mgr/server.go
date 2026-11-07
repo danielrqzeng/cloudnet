@@ -93,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/revoke", s.admin(s.revoke))
 	mux.HandleFunc("GET /api/v1/crl", s.crl)
 	mux.HandleFunc("GET /api/v1/session-keys", s.listSessionKeys)
+	mux.HandleFunc("GET /api/v1/session-keys/watch", s.watchSessionKeys)
 	mux.HandleFunc("POST /api/v1/session-keys", s.admin(s.addSessionKey))
 	mux.HandleFunc("DELETE /api/v1/session-keys/{id}", s.admin(s.revokeSessionKey))
 	mux.HandleFunc("POST /api/v1/renew", s.renew)

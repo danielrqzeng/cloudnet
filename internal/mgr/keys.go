@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"sort"
@@ -147,6 +148,35 @@ func (k *keyRegistry) revoke(id string) bool {
 		_ = k.saveLocked()
 	}
 	return true
+}
+
+func (s *Server) watchSessionKeys(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	role := strings.TrimSpace(r.URL.Query().Get("role"))
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	last := ""
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			raw, _ := json.Marshal(map[string]any{"keys": s.keys.list(role)})
+			if string(raw) == last {
+				continue
+			}
+			last = string(raw)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+			flusher.Flush()
+		}
+	}
 }
 
 func (s *Server) listSessionKeys(w http.ResponseWriter, r *http.Request) {

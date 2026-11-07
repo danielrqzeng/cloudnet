@@ -29,6 +29,7 @@ type Config struct {
 	EndpointSigningKeys [][]byte
 	EmbedSigningKey     []byte
 	KeyBundleURL        string
+	KeyWatchURL         string
 }
 
 // Node is the embed SDK client. The data plane is raw sockets; the control

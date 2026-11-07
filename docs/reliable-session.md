@@ -93,7 +93,9 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 - mgr 提供 `/api/v1/session-keys` 注册/查询/吊销，`cloudnet ctl keys` 管理；
 - mgr 密钥表落盘到 `--session-key-file`；启用 etcd 时写入 etcd `/cloudnet/keys/`；
 - embed `KeyBundleURL`、endpoint `--key-bundle-url` 在建会话时拉取可信公钥，跳过已吊销项；
-- embed/endpoint 每 30s 刷新 KeyBundle，当前签名 KeyID 被吊销后主动关闭会话。
+- mgr 提供 `GET /api/v1/session-keys/watch` SSE，密钥变化 1s 内推送；
+- embed `KeyWatchURL`、endpoint `--key-watch-url` 订阅 SSE，当前签名 KeyID 消失立即关闭会话；
+- 未配置 watch 时回退 30s 轮询。
 - 兼容 PSK：endpoint `--session-key`，embed `Config.SessionKey`。
 
 ## CloseWrite 半关闭
