@@ -23,7 +23,7 @@ make verify          # lint + test + build + 两个 demo
 make race
 ```
 
-单 mgr 部署见 [单 mgr Runbook](docs/deploy-single-mgr.md)。
+单 mgr 部署见 [单 mgr Runbook](docs/deploy-single-mgr.md)；本机 + 云服务器手工验证见 [远程验证](docs/remote-validation.md)。
 
 ## 文档
 
