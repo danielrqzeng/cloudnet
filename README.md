@@ -174,6 +174,10 @@ cloudnet proxy ... --transit --label provider=aliyun --label region=sg --label n
 - etcd delete 会触发 `RemovePeer`，不再保留死节点；
 - 入口算路时如果下一跳不可用，会跳过该节点并在 3 次内选备选路径（`TestPathFailoverSkipsUnavailableHop`）。
 
+## UDP 会话加密
+
+UDP 会话支持 X25519 + Ed25519 + AES-GCM：流程与可靠会话一致，datagram 仍保持不可靠语义。见 [UDP 会话](docs/udp-session.md)。
+
 ## UDP 多入口回退
 
 ```go
@@ -229,7 +233,6 @@ embed ↔ 本地 endpoint 使用 HTTP/JSON over Unix socket，见 [控制面 API
 ## 已知未完成
 
 - 多路径公平性还不是 LIA/OLIA 级别；
-- UDP 会话尚未做端到端加密/认证；
 - 自动密钥轮换编排未做；
 - mgr 仍是单实例目标，HA 只是能力保留；
 - 逐跳 DATAGRAM / HTTP3 边缘未做。

@@ -2,6 +2,7 @@ package endpoint
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -428,7 +429,9 @@ func (e *Endpoint) deliver(conn net.Conn) {
 		return
 	}
 	if open.Flags&tunnel.FlagUDP != 0 {
-		e.deliverUDP(conn, port, open.Session)
+		e.deliverUDP(conn, port, open.Session,
+			open.Flags&tunnel.FlagEncrypted != 0, open.Flags&tunnel.FlagECDH != 0,
+			open.Flags&tunnel.FlagAuth != 0, open.Flags&tunnel.FlagClientAuth != 0)
 		return
 	}
 	backend, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second)
@@ -604,14 +607,21 @@ func (e *Endpoint) acceptUDPLease(pc, relay *net.UDPConn, data *net.UDPAddr, lea
 }
 
 type udpDelivery struct {
-	mu       sync.Mutex
-	done     chan struct{}
-	lastSeen time.Time
-	port     uint16
-	backend  *net.UDPConn
-	active   net.Conn
-	seen     map[uint32]time.Time
-	outSeq   uint32
+	mu            sync.Mutex
+	done          chan struct{}
+	lastSeen      time.Time
+	session       uint64
+	port          uint16
+	backend       *net.UDPConn
+	active        net.Conn
+	seen          map[uint32]time.Time
+	outSeq        uint32
+	aead          cipher.AEAD
+	ecdhPriv      *ecdh.PrivateKey
+	signKey       ed25519.PrivateKey
+	embedKeys     []ed25519.PublicKey
+	endpointPub   []byte
+	requireClient bool
 
 	upInit       bool
 	upBase       uint32
@@ -622,6 +632,55 @@ type udpDelivery struct {
 	upLastTS     int64
 	upLastArrive int64
 	upJitter     float64
+}
+
+func (d *udpDelivery) handshake(payload []byte) ([]byte, bool) {
+	if len(payload) < 32 {
+		return nil, false
+	}
+	pub := payload[:32]
+	var clientSig []byte
+	if len(payload) > 32 {
+		clientSig = payload[32:]
+	}
+	d.mu.Lock()
+	priv := d.ecdhPriv
+	embedKeys := d.embedKeys
+	requireClient := d.requireClient
+	endpointPub := d.endpointPub
+	signKey := d.signKey
+	session := d.session
+	d.mu.Unlock()
+	if priv == nil {
+		return nil, false
+	}
+	if requireClient && !tunnel.VerifySessionClientAuthPayload(embedKeys, session, pub, endpointPub, clientSig) {
+		return nil, false
+	}
+	peer, err := ecdh.X25519().NewPublicKey(pub)
+	if err != nil {
+		return nil, false
+	}
+	shared, err := priv.ECDH(peer)
+	if err != nil {
+		return nil, false
+	}
+	key, err := tunnel.DeriveSessionKey(shared, session)
+	if err != nil {
+		return nil, false
+	}
+	aead, err := tunnel.NewAEAD(key)
+	if err != nil {
+		return nil, false
+	}
+	var ack []byte
+	if len(signKey) > 0 {
+		ack = tunnel.SignSessionAuthAck(signKey, session, pub, endpointPub)
+	}
+	d.mu.Lock()
+	d.aead = aead
+	d.mu.Unlock()
+	return ack, true
 }
 
 func (d *udpDelivery) start(e *Endpoint, session uint64) {
@@ -640,13 +699,18 @@ func (d *udpDelivery) start(e *Endpoint, session uint64) {
 			active := d.active
 			seq := d.outSeq
 			d.outSeq++
+			aead := d.aead
 			d.mu.Unlock()
 			if active == nil {
 				continue
 			}
+			payload := buf[:n]
+			if aead != nil {
+				payload = tunnel.SealSession(aead, session, 1, seq, payload)
+			}
 			_ = tunnel.WriteFrame(active, tunnel.Frame{
 				Type: tunnel.TypeDatagram, Session: session, Seq: seq,
-				Stream: uint32(time.Now().UnixMilli()), Payload: buf[:n],
+				Stream: uint32(time.Now().UnixMilli()), Payload: payload,
 			})
 		}
 	}()
@@ -727,7 +791,16 @@ func (d *udpDelivery) startStats(session uint64) {
 func (d *udpDelivery) handle(conn net.Conn, f tunnel.Frame) {
 	d.mu.Lock()
 	d.lastSeen = time.Now()
+	aead := d.aead
 	d.mu.Unlock()
+	payload := f.Payload
+	if aead != nil {
+		plain, err := tunnel.OpenSession(aead, d.session, 0, f.Seq, f.Payload)
+		if err != nil {
+			return
+		}
+		payload = plain
+	}
 	if f.Seq != 0 {
 		d.mu.Lock()
 		if d.seen == nil {
@@ -747,7 +820,7 @@ func (d *udpDelivery) handle(conn net.Conn, f tunnel.Frame) {
 	} else {
 		d.attach(conn)
 	}
-	_, _ = d.backend.Write(f.Payload)
+	_, _ = d.backend.Write(payload)
 }
 
 func (e *Endpoint) cleanupDeliveries(ctx context.Context) {
@@ -774,19 +847,50 @@ func (e *Endpoint) cleanupDeliveries(ctx context.Context) {
 	}
 }
 
-func (e *Endpoint) delivery(session uint64, port uint16) *udpDelivery {
+func (e *Endpoint) delivery(session uint64, port uint16, encrypted, useECDH, requireAuth, clientAuth bool) *udpDelivery {
 	e.deliveryMu.Lock()
 	defer e.deliveryMu.Unlock()
 	if d := e.deliveries[session]; d != nil {
 		return d
 	}
+	e.keyMu.Lock()
+	embedPubs := append([]ed25519.PublicKey(nil), e.embedPubs...)
+	e.keyMu.Unlock()
+	var aead cipher.AEAD
+	if useECDH {
+		if e.ecdhPriv == nil {
+			return nil
+		}
+		if requireAuth && len(e.signKey) == 0 {
+			return nil
+		}
+		if (clientAuth || len(embedPubs) > 0) && len(embedPubs) == 0 {
+			return nil
+		}
+		encrypted = true
+	} else if encrypted {
+		if len(e.cfg.SessionKey) == 0 {
+			return nil
+		}
+		a, err := tunnel.NewAEAD(e.cfg.SessionKey)
+		if err != nil {
+			return nil
+		}
+		aead = a
+	}
 	backend, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: int(port)})
 	if err != nil {
 		return nil
 	}
+	var endpointPub []byte
+	if e.ecdhPriv != nil {
+		endpointPub = e.ecdhPriv.PublicKey().Bytes()
+	}
 	d := &udpDelivery{
-		port: port, backend: backend, outSeq: 1, seen: make(map[uint32]time.Time),
-		done: make(chan struct{}), lastSeen: time.Now(),
+		session: session, port: port, backend: backend, outSeq: 1, seen: make(map[uint32]time.Time),
+		done: make(chan struct{}), lastSeen: time.Now(), aead: aead,
+		ecdhPriv: e.ecdhPriv, signKey: e.signKey, embedKeys: embedPubs,
+		endpointPub: endpointPub, requireClient: clientAuth || len(embedPubs) > 0,
 	}
 	e.deliveries[session] = d
 	d.start(e, session)
@@ -794,11 +898,28 @@ func (e *Endpoint) delivery(session uint64, port uint16) *udpDelivery {
 	return d
 }
 
-func (e *Endpoint) deliverUDP(conn net.Conn, port uint16, session uint64) {
-	d := e.delivery(session, port)
+func (e *Endpoint) deliverUDP(conn net.Conn, port uint16, session uint64, encrypted, useECDH, requireAuth, clientAuth bool) {
+	d := e.delivery(session, port, encrypted, useECDH, requireAuth, clientAuth)
 	if d == nil {
 		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
 		return
+	}
+	if useECDH {
+		f, err := tunnel.ReadFrame(conn)
+		if err != nil || f.Type != tunnel.TypeKeyExchange {
+			_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
+			return
+		}
+		sig, ok := d.handshake(f.Payload)
+		if !ok {
+			_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
+			return
+		}
+		if sig != nil {
+			_ = tunnel.WriteFrame(conn, tunnel.Frame{
+				Type: tunnel.TypeKeyExchangeAck, Session: session, Payload: sig,
+			})
+		}
 	}
 	d.attach(conn)
 	defer d.detach(conn)
@@ -810,6 +931,16 @@ func (e *Endpoint) deliverUDP(conn net.Conn, port uint16, session uint64) {
 		switch f.Type {
 		case tunnel.TypeDatagram:
 			d.handle(conn, f)
+		case tunnel.TypeKeyExchange:
+			sig, ok := d.handshake(f.Payload)
+			if !ok {
+				return
+			}
+			if sig != nil {
+				_ = tunnel.WriteFrame(conn, tunnel.Frame{
+					Type: tunnel.TypeKeyExchangeAck, Session: session, Payload: sig,
+				})
+			}
 		case tunnel.TypePing:
 			_ = tunnel.WriteFrame(conn, tunnel.Frame{
 				Type: tunnel.TypePong, Session: session, Payload: f.Payload,

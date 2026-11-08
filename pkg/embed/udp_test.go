@@ -2,6 +2,9 @@ package embed
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
 	"net"
@@ -68,9 +71,24 @@ func TestDialPacketThroughOverlay(t *testing.T) {
 	backendPort := startUDPEcho(t)
 	sockB := filepath.Join(t.TempDir(), "ep-b.sock")
 
+	endpointKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpointSignPub, endpointSignPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedPub, embedPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	epB := endpoint.New(endpoint.Config{Socket: sockB})
+	epB := endpoint.New(endpoint.Config{
+		Socket: sockB, SessionPrivateKey: endpointKey.Bytes(),
+		SessionSigningKey: endpointSignPriv, EmbedPublicKey: embedPub,
+	})
 	go func() { _ = epB.Run(ctx) }()
 	waitFile(t, sockB)
 
@@ -92,7 +110,12 @@ func TestDialPacketThroughOverlay(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	n, err := New(Config{NodeID: 1, ProxyIngress: pA.IngressAddr()})
+	n, err := New(Config{
+		NodeID: 1, ProxyIngress: pA.IngressAddr(),
+		EndpointPublicKey:   endpointKey.PublicKey().Bytes(),
+		EndpointSigningKeys: [][]byte{endpointSignPub},
+		EmbedSigningKey:     embedPriv,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
