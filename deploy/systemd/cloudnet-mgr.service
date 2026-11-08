@@ -4,7 +4,8 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/cloudnet mgr --listen 0.0.0.0:8443 --admin-token ${CLOUDNET_ADMIN_TOKEN} --state-dir /var/lib/cloudnet/mgr --session-db /var/lib/cloudnet/mgr/sessions.db
+ExecStart=/usr/local/bin/cloudnet mgr --listen 0.0.0.0:8443 --admin-token ${CLOUDNET_ADMIN_TOKEN} --state-dir /var/lib/cloudnet/mgr --session-db /var/lib/cloudnet/mgr/sessions.db --session-key-file /var/lib/cloudnet/mgr/session-keys.json
+WorkingDirectory=/var/lib/cloudnet
 EnvironmentFile=-/etc/cloudnet/mgr.env
 Restart=on-failure
 User=cloudnet

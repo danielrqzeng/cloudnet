@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="$ROOT/bin/cloudnet"
+DIR="${DIR:-/tmp/cloudnet-reliable}"
+PIDS=()
+
+cleanup() {
+  for p in "${PIDS[@]:-}"; do
+    kill "$p" 2>/dev/null || true
+  done
+}
+trap cleanup EXIT
+
+make -C "$ROOT" build >/dev/null
+
+rm -rf "$DIR"
+mkdir -p "$DIR"
+"$BIN" pki --dir "$DIR" --nodes proxy-1,proxy-2 >/dev/null
+
+field() {
+  awk -v key="$1" '$1 == key":" {print $2}'
+}
+
+ENDPOINT_KEYS="$("$BIN" session-key)"
+EMBED_KEYS="$("$BIN" session-key)"
+ENDPOINT_XPRIV="$(printf '%s\n' "$ENDPOINT_KEYS" | field private)"
+ENDPOINT_XPUB="$(printf '%s\n' "$ENDPOINT_KEYS" | field public)"
+ENDPOINT_SPRIV="$(printf '%s\n' "$ENDPOINT_KEYS" | field signing-private)"
+ENDPOINT_SPUB="$(printf '%s\n' "$ENDPOINT_KEYS" | field signing-public)"
+EMBED_SPRIV="$(printf '%s\n' "$EMBED_KEYS" | field signing-private)"
+EMBED_SPUB="$(printf '%s\n' "$EMBED_KEYS" | field signing-public)"
+
+"$BIN" echo --listen 127.0.0.1:9000 >"$DIR/echo.log" 2>&1 &
+PIDS+=($!)
+
+"$BIN" endpoint --listen "" --socket "$DIR/ep-b.sock" \
+  --session-private-key "$ENDPOINT_XPRIV" \
+  --session-signing-key "$ENDPOINT_SPRIV" \
+  --embed-public-key "$EMBED_SPUB" \
+  >"$DIR/ep-b.log" 2>&1 &
+PIDS+=($!)
+
+"$BIN" proxy --node-id 2 --listen 127.0.0.1:4434 --ingress "" \
+  --endpoint-socket "$DIR/ep-b.sock" \
+  --cert "$DIR/proxy-2.pem" --key "$DIR/proxy-2-key.pem" --ca "$DIR/ca.pem" \
+  >"$DIR/proxy-b.log" 2>&1 &
+PIDS+=($!)
+
+sleep 0.5
+
+"$BIN" proxy --node-id 1 --listen 127.0.0.1:4433 --peer 127.0.0.1:4434 \
+  --ingress 127.0.0.1:17000 --endpoint-socket "$DIR/ep-a.sock" \
+  --cert "$DIR/proxy-1.pem" --key "$DIR/proxy-1-key.pem" --ca "$DIR/ca.pem" \
+  >"$DIR/proxy-a.log" 2>&1 &
+PIDS+=($!)
+
+sleep 0.5
+
+"$BIN" embed --proxy 127.0.0.1:17000 --node 2 --port 9000 \
+  --endpoint-public-key "$ENDPOINT_XPUB" \
+  --endpoint-signing-key "$ENDPOINT_SPUB" \
+  --embed-signing-key "$EMBED_SPRIV" \
+  --data hello

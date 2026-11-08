@@ -2,7 +2,28 @@
 
 跨云覆盖网络（应用层 mesh）：把分布在各云的节点连成一张网中网，业务以**服务名**互相访问，不关心 IP、云区域与 NAT。
 
-当前状态：**v0.16 设计确认稿；M0 实现计划已就绪，尚未开始编码。**
+当前状态：**M0–M4 已完成，可本地跑通基础 overlay 与可靠会话 demo。**
+
+## 快速开始
+
+要求：Go 1.24+。
+
+```bash
+make build
+make demo            # 输出 hello：endpoint A → proxy A → proxy B → echo
+make demo-reliable   # 输出 hello：X25519 + Ed25519 认证的可靠会话
+```
+
+`make demo` 是四进程最小链路；`make demo-reliable` 启动两个 proxy、一个 endpoint，并用 `cloudnet embed` 建立带端到端认证的 `DialSession`。
+
+完整验证：
+
+```bash
+make verify          # lint + test + build + 两个 demo
+make race
+```
+
+单 mgr 部署见 [单 mgr Runbook](docs/deploy-single-mgr.md)。
 
 ## 文档
 
@@ -26,7 +47,7 @@
 2. 心跳与探测结果由 mgr 聚合，不写 etcd；
 3. 拓扑快照 + 入口源路由，中间节点无状态转发。
 
-## M0 状态（2026-10-29）
+## M0 状态（已完成）
 
 已实现并测试：
 
@@ -47,7 +68,7 @@ make race
 bash scripts/demo.sh   # 输出 hello
 ```
 
-M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、passive、TCP 回退、L7/HTTP 解析、Web UI、embed `Listen`。
+以下能力后来已在 M1–M4 完成：全对探测与矩阵、端口租约、passive、TCP 回退、L7/HTTP、Web UI、embed `Listen`。
 
 ## M1 状态（进行中）
 
@@ -94,6 +115,17 @@ M0 未做（按计划推到 M1/M2）：全对探测与矩阵、端口租约、pa
 - ✅ mgr HTTPS（`--tls-cert/--tls-key`）；join/renew 支持 `--mgr-ca`
 - ✅ mgr `/readyz`；CA 首次启动并发安全
 - ⬜ 后续：etcd 按节点 RBAC、mgr 编排、HTTP 重试/限流
+
+## 适用场景
+
+```text
+业务 ── embed SDK ──> 本地 endpoint ──> proxy mesh ──> 目标 endpoint ──> 业务
+```
+
+- 跨云/跨区域服务互访；
+- 受限网络下用 TCP/WS 渗透；
+- 语音/UDP 用双发/主备；
+- 需要会话级可靠、可迁移 TCP 的场景用 `DialSession`。
 
 ## 多地址与内网优先
 
@@ -193,6 +225,14 @@ embed ↔ 本地 endpoint 使用 HTTP/JSON over Unix socket，见 [控制面 API
 - ✅ 运维 CLI：`ctl nodes/topology/config/issue-token/revoke/crl`
 - ✅ mgr 多副本 HA Join 用例（共享 CA + etcd token）
 - ⬜ 后续：mgr 编排、UDP 超大报文分片
+
+## 已知未完成
+
+- 多路径公平性还不是 LIA/OLIA 级别；
+- UDP 会话尚未做端到端加密/认证；
+- 自动密钥轮换编排未做；
+- mgr 仍是单实例目标，HA 只是能力保留；
+- 逐跳 DATAGRAM / HTTP3 边缘未做。
 
 ## 目录
 

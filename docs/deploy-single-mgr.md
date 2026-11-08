@@ -76,6 +76,7 @@ cloudnet mgr \
   --tls-key /etc/cloudnet/mgr-key.pem \
   --state-dir /var/lib/cloudnet/mgr \
   --session-db /var/lib/cloudnet/mgr/sessions.db \
+  --session-key-file /var/lib/cloudnet/mgr/session-keys.json \
   --admin-token "$CLOUDNET_ADMIN_TOKEN" \
   --join-secret "$CLOUDNET_JOIN_SECRET" \
   --etcd 127.0.0.1:2379 \

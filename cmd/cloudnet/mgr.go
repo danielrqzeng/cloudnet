@@ -123,16 +123,6 @@ func newMgrCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
-			if etcdCli != nil {
-				srv.SetKeyKV(matrix.NewEtcdKV(etcdCli), "/cloudnet")
-			} else if keyFile != "" {
-				if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
-					return err
-				}
-				if err := srv.SetKeyFile(keyFile); err != nil {
-					return err
-				}
-			}
 			if sessionDB != "" {
 				go func() {
 					ticker := time.NewTicker(time.Hour)
@@ -202,6 +192,7 @@ func newMgrCmd() *cobra.Command {
 	cmd.Flags().StringVar(&etcdUser, "etcd-user", "", "etcd admin username (for RBAC provisioning)")
 	cmd.Flags().StringVar(&etcdPass, "etcd-password", "", "etcd admin password")
 	cmd.Flags().StringVar(&sessionDB, "session-db", "./var/mgr/sessions.db", "SQLite session store (empty disables)")
+	cmd.Flags().StringVar(&keyFile, "session-key-file", "./var/mgr/session-keys.json", "trusted session key JSON path (empty disables)")
 	return cmd
 }
 
