@@ -116,27 +116,23 @@ cd /path/to/cloudnet
 
 ## 5. 验证
 
-Mac 上：
-
-```bash
-printf 'hello\n' | nc -w 2 127.0.0.1 18080
-```
-
-预期输出：
-
-```text
-hello
-```
-
-等价 Python：
+Mac 上优先用 Python（macOS 自带 `nc` 在连接关闭时可能不打印响应）：
 
 ```bash
 python3 - <<'PY'
 import socket
 s = socket.create_connection(("127.0.0.1", 18080), timeout=3)
 s.sendall(b"hello\n")
+s.settimeout(3)
 print(s.recv(1024).decode(), end="")
+s.close()
 PY
+```
+
+预期输出：
+
+```text
+hello
 ```
 
 ## 6. 可选：改用 QUIC
