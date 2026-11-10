@@ -3,10 +3,7 @@ export GOPATH := $(CURDIR)/.gopath
 export GOMODCACHE := $(CURDIR)/.gomodcache
 export GOBIN := $(CURDIR)/.bin
 
-.PHONY: proto test race lint build demo demo-reliable verify
-
-proto:
-	PATH="$(CURDIR)/.bin:$$PATH" .bin/buf generate
+.PHONY: test race lint build demo demo-reliable verify
 
 test:
 	go test ./...

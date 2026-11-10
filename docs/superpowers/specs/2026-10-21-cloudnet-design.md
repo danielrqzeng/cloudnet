@@ -1663,8 +1663,6 @@ flowchart TB
 cloudnet/
 ├── cmd/
 │   └── cloudnet/            # main + 子命令（cobra）
-├── api/
-│   └── proto/cloudnet/v1/   # protobuf 定义（buf 管理）
 ├── internal/
 │   ├── mgr/                 # 控制面
 │   │   ├── api/             # REST/gRPC handler
@@ -1686,8 +1684,7 @@ cloudnet/
 │   ├── config/              # 配置模型、校验、灰度
 │   └── observability/       # metrics/log/trace
 ├── pkg/
-│   ├── embed/               # 公开 SDK
-│   └── cloudnetpb/          # 生成的 proto 代码
+│   └── embed/               # 公开 SDK
 ├── web/                     # 前端（后续）
 ├── deploy/
 │   ├── helm/
@@ -1705,14 +1702,14 @@ cloudnet/
 | --- | --- |
 | QUIC | `github.com/quic-go/quic-go` |
 | etcd | `go.etcd.io/etcd/client/v3` |
-| gRPC | `google.golang.org/grpc` |
-| Proto | `google.golang.org/protobuf` + `buf` |
 | 指标 | `github.com/prometheus/client_golang` |
 | 追踪 | `go.opentelemetry.io/otel` |
 | 策略 | `github.com/google/cel-go` |
 | CLI | `github.com/spf13/cobra` |
 | 压缩 | `github.com/klauspost/compress`（zstd） |
 | 系统调用 | `golang.org/x/sys/unix` |
+
+> 2026-11-10 更新：控制面已改为 HTTP/JSON，数据面使用自定义 frame；protobuf/buf/gRPC 脚手架已从仓库移除。
 
 Go 1.24+；启用 `-race` 做测试；`golangci-lint` + `govulncheck`。
 
