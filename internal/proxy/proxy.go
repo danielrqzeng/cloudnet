@@ -540,6 +540,9 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 	if err != nil || open.Type != tunnel.TypeOpen {
 		return
 	}
+	if open.Flags&tunnel.FlagHopByHop != 0 && open.TTL == 0 {
+		open.TTL = topology.MaxHops
+	}
 
 	if open.DstNode == p.cfg.NodeID {
 		p.serveLocal(ctx, conn, open)
@@ -724,7 +727,54 @@ func (p *Proxy) handleStream(ctx context.Context, stream tunnel.Stream) {
 	p.forwardFrame(ctx, stream, open)
 }
 
+func (p *Proxy) nextHopLink(dst uint32) (tunnel.Linker, error) {
+	if graph := p.currentGraph(); graph != nil {
+		path, _, err := graph.ShortestPath(p.cfg.NodeID, dst)
+		if err == nil && len(path) >= 2 {
+			if link := p.linkFor(path[1]); link != nil {
+				return link, nil
+			}
+		}
+	}
+	if link := p.linkFor(dst); link != nil {
+		return link, nil
+	}
+	if peer := p.peerLink(); peer != nil {
+		return peer, nil
+	}
+	return nil, errNoRoute
+}
+
 func (p *Proxy) forwardFrame(ctx context.Context, stream tunnel.Stream, open tunnel.Frame) {
+	if open.Flags&tunnel.FlagHopByHop != 0 {
+		if open.TTL == 0 {
+			_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+			_ = stream.Close()
+			return
+		}
+		link, err := p.nextHopLink(open.DstNode)
+		if err != nil || link == nil {
+			_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+			_ = stream.Close()
+			return
+		}
+		open.TTL--
+		open.Hops++
+		open.HopList = nil
+		out, err := link.Open(ctx)
+		if err != nil {
+			_ = stream.Close()
+			return
+		}
+		if err := tunnel.WriteFrame(out, open); err != nil {
+			_ = out.Close()
+			_ = stream.Close()
+			return
+		}
+		p.relayed.Add(1)
+		bridge(stream, out)
+		return
+	}
 	if len(open.HopList) == 0 || int(open.Hops)+1 >= len(open.HopList) || open.TTL == 0 {
 		_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
 		_ = stream.Close()

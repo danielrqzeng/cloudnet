@@ -77,7 +77,7 @@ func TestThreeProxyRelay(t *testing.T) {
 
 	epA := endpoint.New(endpoint.Config{
 		ListenAddr: "127.0.0.1:0", ForwardNode: 2, ForwardPort: backendPort,
-		ProxyIngress: pA.IngressAddr(),
+		ProxyIngresses: []string{"127.0.0.1:1", pA.IngressAddr()},
 	})
 	go func() { _ = epA.Run(ctx) }()
 	waitFor(t, "endpoint A listen", func() bool { return epA.Addr() != "" })

@@ -27,6 +27,7 @@ type Config struct {
 	ForwardNode       uint32
 	ForwardPort       uint16
 	ProxyIngress      string
+	ProxyIngresses    []string
 	Socket            string
 	ControlSocket     string
 	PortRanges        []model.PortRange
@@ -100,6 +101,60 @@ func New(cfg Config) *Endpoint {
 		udpConns: make(map[string]*udpSession), deliveries: make(map[uint64]*udpDelivery),
 		reliable: make(map[uint64]*reliableSession),
 	}
+}
+
+func (e *Endpoint) proxyAddrs() []string {
+	out := make([]string, 0, len(e.cfg.ProxyIngresses)+1)
+	seen := map[string]bool{}
+	for _, addr := range append([]string{e.cfg.ProxyIngress}, e.cfg.ProxyIngresses...) {
+		if addr != "" && !seen[addr] {
+			out = append(out, addr)
+			seen[addr] = true
+		}
+	}
+	return out
+}
+
+func (e *Endpoint) dialProxy() (net.Conn, error) {
+	addrs := e.proxyAddrs()
+	if len(addrs) == 0 {
+		return nil, fmt.Errorf("no proxy ingress configured")
+	}
+	if len(addrs) == 1 {
+		return net.DialTimeout("tcp", addrs[0], 2*time.Second)
+	}
+	type result struct {
+		conn net.Conn
+		dur  time.Duration
+		err  error
+	}
+	results := make(chan result, len(addrs))
+	for _, addr := range addrs {
+		go func(addr string) {
+			start := time.Now()
+			conn, err := net.DialTimeout("tcp", addr, 800*time.Millisecond)
+			results <- result{conn: conn, dur: time.Since(start), err: err}
+		}(addr)
+	}
+	var best result
+	for i := 0; i < len(addrs); i++ {
+		res := <-results
+		if res.err != nil {
+			continue
+		}
+		if best.conn == nil || res.dur < best.dur {
+			if best.conn != nil {
+				_ = best.conn.Close()
+			}
+			best = res
+		} else {
+			_ = res.conn.Close()
+		}
+	}
+	if best.conn == nil {
+		return nil, fmt.Errorf("no reachable proxy ingress")
+	}
+	return best.conn, nil
 }
 
 func (e *Endpoint) UDPAddr() string {
@@ -489,7 +544,7 @@ func (e *Endpoint) udpSession(pc *net.UDPConn, addr *net.UDPAddr) *udpSession {
 	if s := e.udpConns[key]; s != nil {
 		return s
 	}
-	proxy, err := net.Dial("tcp", e.cfg.ProxyIngress)
+	proxy, err := e.dialProxy()
 	if err != nil {
 		return nil
 	}
@@ -498,7 +553,7 @@ func (e *Endpoint) udpSession(pc *net.UDPConn, addr *net.UDPAddr) *udpSession {
 		id: uint64(time.Now().UnixNano()), seq: 1, last: time.Now(),
 	}
 	if err := tunnel.WriteFrame(proxy, tunnel.Frame{
-		Type: tunnel.TypeOpen, Flags: tunnel.FlagUDP, Session: s.id,
+		Type: tunnel.TypeOpen, Flags: tunnel.FlagUDP | tunnel.FlagHopByHop, Session: s.id,
 		DstNode: e.cfg.ForwardNode, Payload: tunnel.PortPayload(e.cfg.ForwardPort),
 	}); err != nil {
 		_ = proxy.Close()
@@ -963,13 +1018,14 @@ func (e *Endpoint) acceptIngress(_ context.Context, ln net.Listener) {
 
 func (e *Endpoint) forward(client net.Conn) {
 	defer client.Close()
-	proxy, err := net.Dial("tcp", e.cfg.ProxyIngress)
+	proxy, err := e.dialProxy()
 	if err != nil {
 		return
 	}
 	defer proxy.Close()
 	open := tunnel.Frame{
 		Type:    tunnel.TypeOpen,
+		Flags:   tunnel.FlagHopByHop,
 		Session: uint64(time.Now().UnixNano()),
 		DstNode: e.cfg.ForwardNode,
 		Payload: tunnel.PortPayload(e.cfg.ForwardPort),

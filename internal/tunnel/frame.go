@@ -44,6 +44,8 @@ const (
 	FlagAuth uint16 = 32
 	// FlagClientAuth requires the embed to sign the key exchange.
 	FlagClientAuth uint16 = 64
+	// FlagHopByHop lets every proxy recompute the next hop from its own view.
+	FlagHopByHop uint16 = 128
 )
 
 var (

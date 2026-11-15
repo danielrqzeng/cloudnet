@@ -127,6 +127,10 @@ bash scripts/demo.sh   # 输出 hello
 - 语音/UDP 用双发/主备；
 - 需要会话级可靠、可迁移 TCP 的场景用 `DialSession`。
 
+## 边缘 endpoint 多入口
+
+endpoint 可以配置多个 proxy 候选，选择可达的第一跳；OPEN 带 `FlagHopByHop` 时，中间 proxy 会按目的节点重新计算下一跳，而不是只执行入口写死的路径。见 [边缘路由](docs/edge-routing.md)。
+
 ## 多地址与内网优先
 
 节点用 `--internal` 和 labels 声明私网地址与位置：

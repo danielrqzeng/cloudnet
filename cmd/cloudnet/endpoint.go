@@ -16,26 +16,27 @@ import (
 
 func newEndpointCmd() *cobra.Command {
 	var (
-		listen       string
-		udpListen    string
-		forwardNode  uint32
-		forwardPort  uint16
-		proxyIngress string
-		socket       string
-		httpListen   string
-		httpRoutes   []string
-		httpTLSCert  string
-		httpTLSKey   string
-		httpMaxBody  int64
-		httpTimeout  time.Duration
-		httpRPS      float64
-		httpBurst    int
-		sessionKey   string
-		sessionPriv  string
-		sessionSign  string
-		embedPubKeys []string
-		keyBundleURL string
-		keyWatchURL  string
+		listen         string
+		udpListen      string
+		forwardNode    uint32
+		forwardPort    uint16
+		proxyIngress   string
+		proxyIngresses []string
+		socket         string
+		httpListen     string
+		httpRoutes     []string
+		httpTLSCert    string
+		httpTLSKey     string
+		httpMaxBody    int64
+		httpTimeout    time.Duration
+		httpRPS        float64
+		httpBurst      int
+		sessionKey     string
+		sessionPriv    string
+		sessionSign    string
+		embedPubKeys   []string
+		keyBundleURL   string
+		keyWatchURL    string
 	)
 	cmd := &cobra.Command{
 		Use:   "endpoint",
@@ -75,7 +76,8 @@ func newEndpointCmd() *cobra.Command {
 			}
 			e := endpoint.New(endpoint.Config{
 				ListenAddr: listen, UDPListenAddr: udpListen, ForwardNode: forwardNode, ForwardPort: forwardPort,
-				ProxyIngress: proxyIngress, Socket: socket, SessionKey: key, SessionPrivateKey: priv,
+				ProxyIngress: proxyIngress, ProxyIngresses: proxyIngresses,
+				Socket: socket, SessionKey: key, SessionPrivateKey: priv,
 				SessionSigningKey: sign, EmbedPublicKeys: embedPubs,
 				KeyBundleURL: keyBundleURL, KeyWatchURL: keyWatchURL,
 			})
@@ -106,6 +108,7 @@ func newEndpointCmd() *cobra.Command {
 	cmd.Flags().Uint32Var(&forwardNode, "forward-node", 2, "destination node id")
 	cmd.Flags().Uint16Var(&forwardPort, "forward-port", 9000, "destination service port")
 	cmd.Flags().StringVar(&proxyIngress, "proxy-ingress", "127.0.0.1:17000", "local proxy ingress")
+	cmd.Flags().StringArrayVar(&proxyIngresses, "proxy-ingresses", nil, "additional proxy ingress candidates (repeatable)")
 	cmd.Flags().StringVar(&socket, "socket", "", "UDS for overlay delivery (optional)")
 	cmd.Flags().StringVar(&httpListen, "http-listen", "", "HTTP L7 ingress (optional)")
 	cmd.Flags().StringArrayVar(&httpRoutes, "http-route", nil, "route host/path=node:port (repeatable)")
