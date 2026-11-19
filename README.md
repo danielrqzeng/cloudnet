@@ -10,6 +10,12 @@
 
 ```bash
 make build
+# 产物：
+# bin/cloudnet-mgr
+# bin/cloudnet-proxy
+# bin/cloudnet-endpoint
+# bin/cloudnet        # all-in-one，demo/调试用
+
 make demo            # 输出 hello：endpoint A → proxy A → proxy B → echo
 make demo-reliable   # 输出 hello：X25519 + Ed25519 认证的可靠会话
 ```
@@ -46,6 +52,26 @@ make race
 1. 注册中心不暴露公网，mgr 是唯一入口；
 2. 心跳与探测结果由 mgr 聚合，不写 etcd；
 3. 拓扑快照 + 入口源路由，中间节点无状态转发。
+
+## 模块化编译
+
+生产部署使用三个独立二进制：
+
+```text
+cloudnet-mgr       管理面：API、CA、会话库、密钥注册
+cloudnet-proxy     数据面：QUIC/TCP/WS mesh、路由、探测
+cloudnet-endpoint  接入面：TCP/UDP/HTTP、租约、embed UDS
+```
+
+公共代码在 `internal/*`，模块启动逻辑在 `internal/app/<module>`；`cloudnet` 保留为 all-in-one 开发入口。
+
+```bash
+make build-mgr
+make build-proxy
+make build-endpoint
+make build-cloudnet
+make build-all
+```
 
 ## M0 状态（已完成）
 

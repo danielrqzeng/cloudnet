@@ -1,4 +1,4 @@
-package main
+package appproxy
 
 import (
 	"context"
@@ -62,7 +62,7 @@ func mgrHTTPClient(caFile string) (*http.Client, error) {
 	return &http.Client{Transport: tr, Timeout: 10 * time.Second}, nil
 }
 
-func newProxyCmd() *cobra.Command {
+func NewCommand() *cobra.Command {
 	var (
 		nodeID          uint32
 		listen          string

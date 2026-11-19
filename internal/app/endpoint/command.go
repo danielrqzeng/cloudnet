@@ -1,4 +1,4 @@
-package main
+package appendpoint
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"github.com/yourorg/cloudnet/internal/httpgw"
 )
 
-func newEndpointCmd() *cobra.Command {
+func NewCommand() *cobra.Command {
 	var (
 		listen         string
 		udpListen      string

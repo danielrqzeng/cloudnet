@@ -5,6 +5,10 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+
+	appendpoint "github.com/yourorg/cloudnet/internal/app/endpoint"
+	appmgr "github.com/yourorg/cloudnet/internal/app/mgr"
+	appproxy "github.com/yourorg/cloudnet/internal/app/proxy"
 )
 
 func main() {
@@ -12,7 +16,9 @@ func main() {
 		Use:   "cloudnet",
 		Short: "CloudNet overlay network",
 	}
-	root.AddCommand(newMgrCmd(), newProxyCmd(), newEndpointCmd(), newCtlCmd(), newPKICmd(), newEchoCmd(), newJoinCmd(), newRenewCmd(), newEtcdBootstrapCmd(), newVersionCmd(), newSessionKeyCmd(), newEmbedCmd())
+	root.AddCommand(appmgr.NewCommand(), appproxy.NewCommand(), appendpoint.NewCommand(),
+		newCtlCmd(), newPKICmd(), newEchoCmd(), newJoinCmd(), newRenewCmd(),
+		newEtcdBootstrapCmd(), newVersionCmd(), newSessionKeyCmd(), newEmbedCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

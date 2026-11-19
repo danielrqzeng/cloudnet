@@ -24,7 +24,9 @@ sudo chown -R cloudnet:cloudnet /var/lib/cloudnet /etc/cloudnet
 
 ```bash
 make build
-sudo install -m 0755 bin/cloudnet /usr/local/bin/cloudnet
+sudo install -m 0755 bin/cloudnet-mgr /usr/local/bin/cloudnet-mgr
+sudo install -m 0755 bin/cloudnet-proxy /usr/local/bin/cloudnet-proxy
+sudo install -m 0755 bin/cloudnet-endpoint /usr/local/bin/cloudnet-endpoint
 sudo install -m 0644 deploy/systemd/cloudnet-mgr.service /etc/systemd/system/
 ```
 

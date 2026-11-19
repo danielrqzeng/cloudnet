@@ -1,4 +1,4 @@
-package main
+package appmgr
 
 import (
 	"context"
@@ -26,7 +26,7 @@ import (
 	"github.com/yourorg/cloudnet/internal/session"
 )
 
-func newMgrCmd() *cobra.Command {
+func NewCommand() *cobra.Command {
 	var (
 		listen     string
 		adminToken string
