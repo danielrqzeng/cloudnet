@@ -84,7 +84,7 @@ GET  /api/v1/sessions?limit=20&since=24h&node=1
 GET  /api/v1/sessions/{id}        # 汇总 + 桶 + 可靠会话路径
 ```
 
-`cloudnet ctl sessions --limit 20` 查最近会话；mgr 首页点击会话行可看时间桶。
+`cloudnet-mgr ctl sessions --limit 20` 查最近会话；mgr 首页点击会话行可看时间桶。
 
 ## 批量与丢失策略
 

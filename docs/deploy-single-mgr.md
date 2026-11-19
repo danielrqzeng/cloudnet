@@ -60,7 +60,7 @@ etcd --data-dir /var/lib/etcd \
 mgr 的 HTTPS 证书需要客户端信任。内网可以用自己的 CA：
 
 ```bash
-cloudnet pki --dir /etc/cloudnet --nodes mgr \
+cloudnet-mgr pki --dir /etc/cloudnet --nodes mgr \
   --san mgr.internal --ip 127.0.0.1
 # 产出 ca.pem / mgr.pem / mgr-key.pem
 ```
@@ -72,7 +72,7 @@ cloudnet pki --dir /etc/cloudnet --nodes mgr \
 ### 4.2 启动
 
 ```bash
-cloudnet mgr \
+cloudnet-mgr \
   --listen 0.0.0.0:8443 \
   --tls-cert /etc/cloudnet/mgr.pem \
   --tls-key /etc/cloudnet/mgr-key.pem \
@@ -94,14 +94,14 @@ cloudnet mgr \
 ### 4.3 签发第一个 Join Token
 
 ```bash
-cloudnet ctl --mgr https://127.0.0.1:8443 --token "$CLOUDNET_ADMIN_TOKEN" \
+cloudnet-mgr ctl --mgr https://127.0.0.1:8443 --token "$CLOUDNET_ADMIN_TOKEN" \
   issue-token proxy-1 --ttl 3600
 ```
 
 或启动时打印：
 
 ```bash
-cloudnet mgr ... --issue-token-for proxy-1
+cloudnet-mgr ... --issue-token-for proxy-1
 ```
 
 ---
@@ -109,7 +109,7 @@ cloudnet mgr ... --issue-token-for proxy-1
 ## 5. 节点 join
 
 ```bash
-cloudnet join \
+cloudnet-mgr join \
   --mgr https://mgr.internal:8443 \
   --mgr-ca /etc/cloudnet/ca.pem \
   --token "$CLOUDNET_JOIN_TOKEN" \
@@ -134,7 +134,7 @@ etcd-pass
 ## 6. 启动 proxy
 
 ```bash
-cloudnet proxy \
+cloudnet-proxy \
   --node-id 1 --node-name proxy-1 \
   --listen 0.0.0.0:4433 \
   --ingress 127.0.0.1:17000 \
@@ -159,7 +159,7 @@ cloudnet proxy \
 TCP：
 
 ```bash
-cloudnet endpoint \
+cloudnet-endpoint \
   --listen 0.0.0.0:18080 \
   --forward-node 2 --forward-port 9000 \
   --proxy-ingress 127.0.0.1:17000 \
@@ -169,7 +169,7 @@ cloudnet endpoint \
 HTTP L7：
 
 ```bash
-cloudnet endpoint \
+cloudnet-endpoint \
   --http-listen 0.0.0.0:8080 \
   --http-route 'app.example.com/=2:8080' \
   --proxy-ingress 127.0.0.1:17000
@@ -178,7 +178,7 @@ cloudnet endpoint \
 UDP：
 
 ```bash
-cloudnet endpoint \
+cloudnet-endpoint \
   --udp-listen 0.0.0.0:5353 \
   --forward-node 2 --forward-port 5353 \
   --proxy-ingress 127.0.0.1:17000
@@ -191,8 +191,8 @@ cloudnet endpoint \
 ```bash
 curl -k https://127.0.0.1:8443/healthz
 curl -k https://127.0.0.1:8443/readyz
-cloudnet ctl --mgr https://127.0.0.1:8443 --token "$ADMIN" nodes
-cloudnet ctl ... topology
+cloudnet-mgr ctl --mgr https://127.0.0.1:8443 --token "$ADMIN" nodes
+cloudnet-mgr ctl ... topology
 ```
 
 数据面：

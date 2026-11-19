@@ -82,7 +82,7 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 - nonce = 方向 + seq，AAD = session + 方向 + seq；
 - `FlagEncrypted` 标记 OPEN；
 - 逐跳 mTLS 只保护链路，端到端密钥只存在于两端；
-- 生成密钥：`cloudnet session-key`（输出 X25519 private/public + Ed25519 signing-private/public）；
+- 生成密钥：`cloudnet-mgr session-key`（输出 X25519 private/public + Ed25519 signing-private/public）；
 - endpoint CLI：`--session-private-key <base64>`、`--session-signing-key <base64>`；
 - embed：`Config.EndpointPublicKey`、`Config.EndpointSigningKey`；
 - `FlagAuth` 要求 endpoint 对 KeyExchange 签名，签名覆盖 session + embed 临时公钥 + endpoint 静态公钥；
@@ -90,7 +90,7 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 - endpoint `--embed-public-key` 可重复，embed `Config.EndpointSigningKeys` 支持多把可信公钥；
 - 认证时逐个尝试可信公钥，支持新旧密钥并行过渡；
 - KeyExchange 签名携带 8 字节 KeyID（SHA-256 公钥前 8 字节），验证端优先按 ID 选公钥；
-- mgr 提供 `/api/v1/session-keys` 注册/查询/吊销，`cloudnet ctl keys` 管理；
+- mgr 提供 `/api/v1/session-keys` 注册/查询/吊销，`cloudnet-mgr ctl keys` 管理；
 - mgr 密钥表落盘到 `--session-key-file`；启用 etcd 时写入 etcd `/cloudnet/keys/`；
 - embed `KeyBundleURL`、endpoint `--key-bundle-url` 在建会话时拉取可信公钥，跳过已吊销项；
 - mgr 提供 `GET /api/v1/session-keys/watch` SSE；

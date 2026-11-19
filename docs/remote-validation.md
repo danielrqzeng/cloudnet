@@ -28,7 +28,7 @@ cd /path/to/cloudnet
 make build
 
 mkdir -p remote-certs
-./bin/cloudnet pki --dir ./remote-certs --nodes proxy-1,proxy-2
+./bin/cloudnet-mgr pki --dir ./remote-certs --nodes proxy-1,proxy-2
 ```
 
 产出：
@@ -45,20 +45,23 @@ remote-certs/proxy-2-key.pem
 
 ```bash
 # x86_64 云服务器
-GOOS=linux GOARCH=amd64 go build -o bin/cloudnet-linux ./cmd/cloudnet
+GOOS=linux GOARCH=amd64 go build -o bin/cloudnet-mgr-linux ./cmd/cloudnet-mgr
+GOOS=linux GOARCH=amd64 go build -o bin/cloudnet-proxy-linux ./cmd/cloudnet-proxy
+GOOS=linux GOARCH=amd64 go build -o bin/cloudnet-endpoint-linux ./cmd/cloudnet-endpoint
 
-# ARM64 云服务器
-GOOS=linux GOARCH=arm64 go build -o bin/cloudnet-linux-arm64 ./cmd/cloudnet
+# ARM64 云服务器把 GOARCH 换成 arm64
 ```
 
 ## 2. 上传到云服务器
 
 ```bash
 ssh USER@CLOUD_IP 'mkdir -p /opt/cloudnet/certs /tmp/cloudnet'
-scp bin/cloudnet-linux USER@CLOUD_IP:/opt/cloudnet/cloudnet
+scp bin/cloudnet-mgr-linux USER@CLOUD_IP:/opt/cloudnet/cloudnet-mgr
+scp bin/cloudnet-proxy-linux USER@CLOUD_IP:/opt/cloudnet/cloudnet-proxy
+scp bin/cloudnet-endpoint-linux USER@CLOUD_IP:/opt/cloudnet/cloudnet-endpoint
 scp remote-certs/proxy-2.pem remote-certs/proxy-2-key.pem remote-certs/ca.pem \
   USER@CLOUD_IP:/opt/cloudnet/certs/
-ssh USER@CLOUD_IP 'chmod +x /opt/cloudnet/cloudnet'
+ssh USER@CLOUD_IP 'chmod +x /opt/cloudnet/cloudnet-mgr /opt/cloudnet/cloudnet-proxy /opt/cloudnet/cloudnet-endpoint'
 ```
 
 ## 3. 云服务器启动 B 端
@@ -68,14 +71,14 @@ ssh USER@CLOUD_IP 'chmod +x /opt/cloudnet/cloudnet'
 ```bash
 cd /opt/cloudnet
 
-./cloudnet echo --listen 127.0.0.1:9000 \
+./cloudnet-mgr echo --listen 127.0.0.1:9000 \
   >/tmp/cloudnet/echo.log 2>&1 &
 
-./cloudnet endpoint --listen "" --socket /tmp/cloudnet/ep-b.sock \
+./cloudnet-endpoint --listen "" --socket /tmp/cloudnet/ep-b.sock \
   --forward-node 2 --forward-port 9000 \
   >/tmp/cloudnet/env-b.log 2>&1 &
 
-./cloudnet proxy --node-id 2 --node-name proxy-2 \
+./cloudnet-proxy --node-id 2 --node-name proxy-2 \
   --transport tcp --listen 0.0.0.0:4433 --ingress "" \
   --endpoint-socket /tmp/cloudnet/ep-b.sock \
   --cert /opt/cloudnet/certs/proxy-2.pem \
@@ -98,7 +101,7 @@ tail -5 /tmp/cloudnet/proxy-b.log
 ```bash
 cd /path/to/cloudnet
 
-./bin/cloudnet proxy --node-id 1 --node-name proxy-1 \
+./bin/cloudnet-proxy --node-id 1 --node-name proxy-1 \
   --transport tcp --listen 127.0.0.1:4434 \
   --peer CLOUD_IP:4433 \
   --ingress 127.0.0.1:17000 \
@@ -108,7 +111,7 @@ cd /path/to/cloudnet
   --ca remote-certs/ca.pem \
   >/tmp/cn-proxy-a.log 2>&1 &
 
-./bin/cloudnet endpoint --listen 127.0.0.1:18080 \
+./bin/cloudnet-endpoint --listen 127.0.0.1:18080 \
   --forward-node 2 --forward-port 9000 \
   --proxy-ingress 127.0.0.1:17000 \
   >/tmp/cn-endpoint-a.log 2>&1 &
@@ -151,7 +154,7 @@ hello
 
 ```bash
 # 生成两套
-./bin/cloudnet session-key
+./bin/cloudnet-mgr session-key
 ```
 
 云服务器 endpoint 加：
@@ -165,7 +168,7 @@ hello
 Mac 使用：
 
 ```bash
-./bin/cloudnet embed \
+go run ./examples/embed \
   --proxy 127.0.0.1:17000 --node 2 --port 9000 \
   --endpoint-public-key <endpoint-x25519-public> \
   --endpoint-signing-key <endpoint-ed25519-public> \

@@ -5,7 +5,7 @@
 ## endpoint 多 proxy
 
 ```bash
-cloudnet endpoint \
+cloudnet-endpoint \
   --proxy-ingress "" \
   --proxy-ingresses 10.0.0.11:17000 \
   --proxy-ingresses 10.0.2.11:17000 \

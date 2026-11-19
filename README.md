@@ -14,13 +14,12 @@ make build
 # bin/cloudnet-mgr
 # bin/cloudnet-proxy
 # bin/cloudnet-endpoint
-# bin/cloudnet        # all-in-one，demo/调试用
 
 make demo            # 输出 hello：endpoint A → proxy A → proxy B → echo
 make demo-reliable   # 输出 hello：X25519 + Ed25519 认证的可靠会话
 ```
 
-`make demo` 是四进程最小链路；`make demo-reliable` 启动两个 proxy、一个 endpoint，并用 `cloudnet embed` 建立带端到端认证的 `DialSession`。
+`make demo` 是四进程最小链路；`make demo-reliable` 启动两个 proxy、一个 endpoint，并用 [examples/embed](examples/embed/main.go) 建立带端到端认证的 `DialSession`。
 
 完整验证：
 
@@ -63,13 +62,12 @@ cloudnet-proxy     数据面：QUIC/TCP/WS mesh、路由、探测
 cloudnet-endpoint  接入面：TCP/UDP/HTTP、租约、embed UDS
 ```
 
-公共代码在 `internal/*`，模块启动逻辑在 `internal/app/<module>`；`cloudnet` 保留为 all-in-one 开发入口。
+公共代码在 `internal/*`，模块启动逻辑在 `internal/app/<module>`。不再提供 all-in-one `cloudnet` 二进制；开发示例是 [examples/embed](examples/embed/main.go)。
 
 ```bash
 make build-mgr
 make build-proxy
 make build-endpoint
-make build-cloudnet
 make build-all
 ```
 
@@ -118,7 +116,7 @@ bash scripts/demo.sh   # 输出 hello
 - ✅ mgr 最小 Web UI（节点/拓扑/配置只读页）
 - ✅ CA 持久化：mgr 重启不再换 CA（`pki.LoadOrCreateCA`）
 - ✅ 内嵌 etcd 集成测试：矩阵分发、collector 选主、节点发现
-- ✅ `cloudnet join`：JWT → CSR → 证书落盘
+- ✅ `cloudnet-mgr join`：JWT → CSR → 证书落盘
 - ✅ etcd mTLS：`--etcd-ca/--etcd-cert/--etcd-key`（join 证书可直接用）
 - ✅ 路径矩阵分发：探测结果随 `stats` 上报并在节点间 watch
 - ✅ 动态配置：watch `/config/probe_interval`、`/config/path_probe_interval` 热更新
@@ -132,7 +130,7 @@ bash scripts/demo.sh   # 输出 hello
 - ✅ UDP 接入：`endpoint --udp-listen`，`FlagUDP` + `TypeDatagram` 穿过源路由
 - ✅ UDP 入站租约：`embed.ListenPacket`，endpoint 回传原始客户端地址
 - ✅ UDP 出站：`embed.DialPacket`
-- ✅ 证书轮转：`POST /api/v1/renew`、`cloudnet renew --watch`、proxy `--auto-renew` 按握手热加载
+- ✅ 证书轮转：`POST /api/v1/renew`、`cloudnet-mgr renew --watch`、proxy `--auto-renew` 按握手热加载
 - ✅ HTTP L7：`endpoint --http-listen --http-route host/path=node:port`
 - ✅ HTTP TLS/HTTP2：`--http-tls-cert/--http-tls-key`
 - ✅ mgr 操作台：签发 Join Token、吊销证书、改配置
@@ -162,7 +160,7 @@ endpoint 可以配置多个 proxy 候选，选择可达的第一跳；OPEN 带 `
 节点用 `--internal` 和 labels 声明私网地址与位置：
 
 ```bash
-cloudnet proxy ... --internal 10.0.0.11:4433   --label provider=aliyun --label region=cn-hangzhou --label network=vpc-1
+cloudnet-proxy ... --internal 10.0.0.11:4433   --label provider=aliyun --label region=cn-hangzhou --label network=vpc-1
 ```
 
 Discovery 对同 `provider+region+network` 的节点优先生成 private 候选，失败回退 public；矩阵 cost 中 private=0、public=1。
@@ -170,7 +168,7 @@ Discovery 对同 `provider+region+network` 的节点优先生成 private 候选�
 每条 link 可以选择传输：
 
 ```bash
-cloudnet proxy ... --transport both --prefer-transport tcp
+cloudnet-proxy ... --transport both --prefer-transport tcp
 ```
 
 - `--transport both`：同一端口同时监听 QUIC/UDP 和 TLS/TCP；
@@ -181,7 +179,7 @@ cloudnet proxy ... --transport both --prefer-transport tcp
 WebSocket 作为可选通道：
 
 ```bash
-cloudnet proxy ... --transport all --ws-listen 0.0.0.0:8443 --ws-external mgr-visible:8443
+cloudnet-proxy ... --transport all --ws-listen 0.0.0.0:8443 --ws-external mgr-visible:8443
 ```
 
 - `ws` 走 WSS，适合 HTTP 代理/受限网络；
@@ -194,8 +192,8 @@ cloudnet proxy ... --transport all --ws-listen 0.0.0.0:8443 --ws-external mgr-vi
 节点按 region/transit 组织：
 
 ```bash
-cloudnet proxy ... --label provider=aliyun --label region=pk --label network=vpc-pk
-cloudnet proxy ... --transit --label provider=aliyun --label region=sg --label network=vpc-sg
+cloudnet-proxy ... --label provider=aliyun --label region=pk --label network=vpc-pk
+cloudnet-proxy ... --transit --label provider=aliyun --label region=sg --label network=vpc-sg
 ```
 
 - 同 region：互连；
@@ -239,6 +237,26 @@ pc, _ := node.DialPacketMulti(ctx, 2, 5353, []string{
 
 `embed.DialSession` 提供跨 ingress 可恢复的可靠字节流：seq/ack、未确认重发、4MB 窗口、1s 心跳、每路径 cwnd/RTO + 共享总窗口、带宽加权、SACK 快速重传多路径、主路径下行、X25519 + HKDF 每会话密钥、Ed25519 双向认证、KeyID、多公钥轮换、mgr KeyBundle、etcd 密钥存储、etcd watch 驱动 SSE 实时吊销、AES-GCM 端到端加密、FIN-ACK / CloseWrite 半关闭、endpoint 后端连接按 session 保持，路径 RTT/切换/发送/重传/失败可在 mgr 会话详情查看。见 [可靠会话](docs/reliable-session.md)。
 
+## Embed SDK
+
+`pkg/embed` 是 Go SDK 库，不是独立节点：
+
+```go
+import "github.com/yourorg/cloudnet/pkg/embed"
+
+node, _ := embed.New(embed.Config{
+    NodeID:        1,
+    ProxyIngress:  "127.0.0.1:17000",
+    ControlSocket: "/run/cloudnet/endpoint.sock",
+})
+```
+
+- `Listen` / `ListenPacket`：通过本地 endpoint 申请端口和租约；
+- `Dial` / `DialPacket` / `DialSession`：通过本地 proxy ingress 访问目标节点；
+- 控制面是 HTTP/JSON over UDS，其他语言可按 [控制面 API](docs/control-api.md) 实现自己的 SDK；
+- Go 示例见 [examples/embed](examples/embed/main.go)；
+- 模块路径目前是 `github.com/yourorg/cloudnet`，发布前替换为自己的模块路径。
+
 ## Embed 控制面
 
 embed ↔ 本地 endpoint 使用 HTTP/JSON over Unix socket，见 [控制面 API](docs/control-api.md)。数据面仍是裸 TCP/UDP socket。
@@ -251,7 +269,7 @@ embed ↔ 本地 endpoint 使用 HTTP/JSON over Unix socket，见 [控制面 API
 
 ## M4 状态（已完成）
 
-- ✅ etcd RBAC：`cloudnet etcd-bootstrap` 创建 root 并开启 auth
+- ✅ etcd RBAC：`cloudnet-mgr etcd-bootstrap` 创建 root 并开启 auth
 - ✅ Join 下发按节点 etcd 用户/密码（`etcd-user` / `etcd-pass`）
 - ✅ proxy 支持 `--etcd-user/--etcd-password`，只能读写自己的 `nodes/*`、`stats/*`
 - ✅ 节点可读 `nodes/`、`topology/`、`config/`，写其他节点被拒绝

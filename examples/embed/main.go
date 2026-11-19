@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -93,4 +94,11 @@ func newEmbedCmd() *cobra.Command {
 	cmd.Flags().StringVar(&keyWatchURL, "key-watch-url", "", "mgr key bundle SSE URL")
 	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Second, "dial/read timeout")
 	return cmd
+}
+
+func main() {
+	if err := newEmbedCmd().Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }

@@ -193,6 +193,8 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().StringVar(&etcdPass, "etcd-password", "", "etcd admin password")
 	cmd.Flags().StringVar(&sessionDB, "session-db", "./var/mgr/sessions.db", "SQLite session store (empty disables)")
 	cmd.Flags().StringVar(&keyFile, "session-key-file", "./var/mgr/session-keys.json", "trusted session key JSON path (empty disables)")
+	cmd.AddCommand(newCtlCmd(), newPKICmd(), newEchoCmd(), newJoinCmd(), newRenewCmd(),
+		newEtcdBootstrapCmd(), newSessionKeyCmd(), newVersionCmd())
 	return cmd
 }
 
