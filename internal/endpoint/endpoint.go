@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yourorg/cloudnet/internal/clock"
 	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/tunnel"
 )
@@ -38,6 +39,7 @@ type Config struct {
 	EmbedPublicKeys   [][]byte
 	KeyBundleURL      string
 	KeyWatchURL       string
+	Clock             clock.Clock
 }
 
 type lease struct {
@@ -52,7 +54,8 @@ type lease struct {
 // Endpoint is the local access agent. It delivers overlay streams to local
 // backends and turns local TCP connections into overlay streams.
 type Endpoint struct {
-	cfg Config
+	cfg   Config
+	clock clock.Clock
 
 	mu       sync.Mutex
 	ingress  net.Listener
@@ -94,7 +97,12 @@ func New(cfg Config) *Endpoint {
 	case ed25519.PrivateKeySize:
 		signKey = ed25519.PrivateKey(append([]byte(nil), cfg.SessionSigningKey...))
 	}
+	clk := cfg.Clock
+	if clk == nil {
+		clk = clock.System{}
+	}
 	return &Endpoint{
+		clock:    clk,
 		ecdhPriv: ecdhPriv, signKey: signKey, embedPubs: embedPubs,
 		embedIDs: make(map[[8]byte]bool),
 		cfg:      cfg, leases: make(map[string]*lease), active: make(map[uint16]string),
@@ -155,6 +163,12 @@ func (e *Endpoint) dialProxy() (net.Conn, error) {
 		return nil, fmt.Errorf("no reachable proxy ingress")
 	}
 	return best.conn, nil
+}
+
+func (e *Endpoint) SetClock(clk clock.Clock) {
+	if clk != nil {
+		e.clock = clk
+	}
 }
 
 func (e *Endpoint) UDPAddr() string {
@@ -506,6 +520,7 @@ type udpSession struct {
 	id     uint64
 	seq    uint32
 	last   time.Time
+	clock  clock.Clock
 }
 
 func (s *udpSession) send(data []byte) error {
@@ -514,7 +529,7 @@ func (s *udpSession) send(data []byte) error {
 	s.seq++
 	return tunnel.WriteFrame(s.proxy, tunnel.Frame{
 		Type: tunnel.TypeDatagram, Session: s.id, Seq: s.seq,
-		Stream: uint32(time.Now().UnixMilli()), Payload: data,
+		Stream: uint32(s.clock.Now().UnixMilli()), Payload: data,
 	})
 }
 
@@ -550,7 +565,7 @@ func (e *Endpoint) udpSession(pc *net.UDPConn, addr *net.UDPAddr) *udpSession {
 	}
 	s := &udpSession{
 		client: pc, addr: addr, proxy: proxy,
-		id: uint64(time.Now().UnixNano()), seq: 1, last: time.Now(),
+		id: uint64(time.Now().UnixNano()), seq: 1, last: time.Now(), clock: e.clock,
 	}
 	if err := tunnel.WriteFrame(proxy, tunnel.Frame{
 		Type: tunnel.TypeOpen, Flags: tunnel.FlagUDP | tunnel.FlagHopByHop, Session: s.id,
@@ -671,6 +686,7 @@ type udpDelivery struct {
 	active        net.Conn
 	seen          map[uint32]time.Time
 	outSeq        uint32
+	clock         clock.Clock
 	aead          cipher.AEAD
 	ecdhPriv      *ecdh.PrivateKey
 	signKey       ed25519.PrivateKey
@@ -765,7 +781,7 @@ func (d *udpDelivery) start(e *Endpoint, session uint64) {
 			}
 			_ = tunnel.WriteFrame(active, tunnel.Frame{
 				Type: tunnel.TypeDatagram, Session: session, Seq: seq,
-				Stream: uint32(time.Now().UnixMilli()), Payload: payload,
+				Stream: uint32(d.clock.Now().UnixMilli()), Payload: payload,
 			})
 		}
 	}()
@@ -786,7 +802,7 @@ func (d *udpDelivery) detach(conn net.Conn) {
 }
 
 func (d *udpDelivery) observe(seq uint32, sendMS int64) {
-	now := time.Now().UnixMilli()
+	now := d.clock.Now().UnixMilli()
 	if !d.upInit {
 		d.upInit = true
 		d.upBase, d.upHighest = seq, seq
@@ -943,7 +959,7 @@ func (e *Endpoint) delivery(session uint64, port uint16, encrypted, useECDH, req
 	}
 	d := &udpDelivery{
 		session: session, port: port, backend: backend, outSeq: 1, seen: make(map[uint32]time.Time),
-		done: make(chan struct{}), lastSeen: time.Now(), aead: aead,
+		done: make(chan struct{}), lastSeen: time.Now(), clock: e.clock, aead: aead,
 		ecdhPriv: e.ecdhPriv, signKey: e.signKey, embedKeys: embedPubs,
 		endpointPub: endpointPub, requireClient: clientAuth || len(embedPubs) > 0,
 	}

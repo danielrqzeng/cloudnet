@@ -46,6 +46,10 @@ func newPacketConn(ctx context.Context, nodeID uint32, port uint16, ingresses []
 		opened:    make(map[int]bool),
 	}
 	p.cond = sync.NewCond(&p.mu)
+	p.now = cfg.Now
+	if p.now == nil {
+		p.now = time.Now
+	}
 	if err := p.initSecurity(ctx, cfg); err != nil {
 		return nil, err
 	}
@@ -102,6 +106,7 @@ type packetConn struct {
 	done      chan struct{}
 	wake      chan struct{}
 	readDL    time.Time
+	now       func() time.Time
 
 	cond         *sync.Cond
 	aead         cipher.AEAD
@@ -388,7 +393,7 @@ func (p *packetConn) WriteTo(b []byte, _ net.Addr) (int, error) {
 	for _, path := range paths {
 		if err := tunnel.WriteFrame(path.conn, tunnel.Frame{
 			Type: tunnel.TypeDatagram, Session: p.session, Seq: seq,
-			Stream: uint32(time.Now().UnixMilli()), Payload: payload,
+			Stream: uint32(p.now().UnixMilli()), Payload: payload,
 		}); err != nil {
 			p.dropPath(path)
 			continue

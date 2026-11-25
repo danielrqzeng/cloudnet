@@ -77,6 +77,7 @@ func NewCommand() *cobra.Command {
 				}
 				embedPubs = append(embedPubs, k)
 			}
+			var clk clock.Clock = clock.System{}
 			e := endpoint.New(endpoint.Config{
 				ListenAddr: listen, UDPListenAddr: udpListen, ForwardNode: forwardNode, ForwardPort: forwardPort,
 				ProxyIngress: proxyIngress, ProxyIngresses: proxyIngresses,
@@ -91,7 +92,9 @@ func NewCommand() *cobra.Command {
 				if err := ntp.Run(ctx); err != nil {
 					return fmt.Errorf("initial ntp sync: %w", err)
 				}
+				clk = ntp
 			}
+			e.SetClock(clk)
 			if httpListen != "" {
 				routes := make([]httpgw.Route, 0, len(httpRoutes))
 				for _, raw := range httpRoutes {

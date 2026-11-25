@@ -605,6 +605,7 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 		return
 	}
 	start := p.clock.Now()
+	startMono := time.Now()
 	var tracker *session.Tracker
 	if p.cfg.SessionSink != nil {
 		port, _ := tunnel.ParsePort(open.Payload)
@@ -640,10 +641,10 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 	if tracker != nil {
 		tracker.Stop(reason)
 	}
-	p.recordSession(open, start, inBytes, outBytes, reason)
+	p.recordSession(open, start, startMono, inBytes, outBytes, reason)
 }
 
-func (p *Proxy) recordSession(open tunnel.Frame, start time.Time, in, out uint64, reason string) {
+func (p *Proxy) recordSession(open tunnel.Frame, start, startMono time.Time, in, out uint64, reason string) {
 	if p.cfg.KV == nil {
 		return
 	}
@@ -656,7 +657,7 @@ func (p *Proxy) recordSession(open tunnel.Frame, start time.Time, in, out uint64
 		Session: open.Session, NodeID: p.cfg.NodeID,
 		SrcNode: p.cfg.NodeID, DstNode: open.DstNode, Port: port,
 		Scheme: scheme, Start: start, End: p.clock.Now(),
-		DurationMS: p.clock.Now().Sub(start).Milliseconds(),
+		DurationMS: time.Since(startMono).Milliseconds(),
 		BytesIn:    in, BytesOut: out, CloseReason: reason,
 	}
 	if p.cfg.Paths != nil {

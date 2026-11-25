@@ -30,6 +30,8 @@ type Config struct {
 	EmbedSigningKey     []byte
 	KeyBundleURL        string
 	KeyWatchURL         string
+	// Now is the wall-clock source for packet timestamps. Nil uses time.Now.
+	Now func() time.Time
 }
 
 // Node is the embed SDK client. The data plane is raw sockets; the control

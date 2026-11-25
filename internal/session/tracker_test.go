@@ -86,3 +86,20 @@ func TestTrackerUsesClock(t *testing.T) {
 		t.Fatal("no batch")
 	}
 }
+
+func TestTrackerDurationUsesMonotonicClock(t *testing.T) {
+	wall := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	sink := NewMemorySink()
+	tr := NewTrackerWithClock(Stats{Session: 1, NodeID: 1}, sink, func() time.Time { return wall })
+	time.Sleep(5 * time.Millisecond)
+	wall = wall.Add(time.Hour) // simulate an NTP correction
+	tr.Stop("eof")
+	select {
+	case batch := <-sink.Batches:
+		if batch.Stats[0].DurationMS <= 0 || batch.Stats[0].DurationMS > 1000 {
+			t.Fatalf("duration = %dms", batch.Stats[0].DurationMS)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no batch")
+	}
+}

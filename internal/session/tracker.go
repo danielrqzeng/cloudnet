@@ -40,6 +40,7 @@ type Tracker struct {
 	mu              sync.Mutex
 	now             func() time.Time
 	start           time.Time
+	startMono       time.Time
 	bucketIndex     int
 	buckets         []Bucket
 
@@ -56,7 +57,10 @@ func NewTrackerWithClock(stats Stats, sink Sink, now func() time.Time) *Tracker 
 		now = time.Now
 	}
 	stats.Start = now().UTC()
-	return &Tracker{stats: stats, sink: sink, now: now, start: stats.Start, done: make(chan struct{})}
+	return &Tracker{
+		stats: stats, sink: sink, now: now, start: stats.Start,
+		startMono: time.Now(), done: make(chan struct{}),
+	}
 }
 
 func (t *Tracker) Start(ctx context.Context) {
@@ -195,7 +199,7 @@ func (t *Tracker) Stop(reason string) {
 		return
 	}
 	t.stats.End = t.now().UTC()
-	t.stats.DurationMS = t.stats.End.Sub(t.stats.Start).Milliseconds()
+	t.stats.DurationMS = time.Since(t.startMono).Milliseconds()
 	t.stats.BytesIn = t.in.Load()
 	t.stats.BytesOut = t.out.Load()
 	t.stats.CloseReason = reason
