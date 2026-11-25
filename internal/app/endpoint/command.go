@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/yourorg/cloudnet/internal/clock"
 	"github.com/yourorg/cloudnet/internal/endpoint"
 	"github.com/yourorg/cloudnet/internal/httpgw"
 )
@@ -37,6 +38,8 @@ func NewCommand() *cobra.Command {
 		embedPubKeys   []string
 		keyBundleURL   string
 		keyWatchURL    string
+		ntpServer      string
+		ntpInterval    time.Duration
 	)
 	cmd := &cobra.Command{
 		Use:   "endpoint",
@@ -83,6 +86,12 @@ func NewCommand() *cobra.Command {
 			})
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+			if ntpServer != "" {
+				ntp := clock.NewNTP(ntpServer, ntpInterval)
+				if err := ntp.Run(ctx); err != nil {
+					return fmt.Errorf("initial ntp sync: %w", err)
+				}
+			}
 			if httpListen != "" {
 				routes := make([]httpgw.Route, 0, len(httpRoutes))
 				for _, raw := range httpRoutes {
@@ -124,5 +133,7 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().StringArrayVar(&embedPubKeys, "embed-public-key", nil, "trusted embed Ed25519 public key (repeatable, base64 32 bytes)")
 	cmd.Flags().StringVar(&keyBundleURL, "key-bundle-url", "", "mgr key bundle URL for embed public keys")
 	cmd.Flags().StringVar(&keyWatchURL, "key-watch-url", "", "mgr key bundle SSE URL for live revocation")
+	cmd.Flags().StringVar(&ntpServer, "ntp-server", "", "NTP server (required in production)")
+	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", time.Minute, "NTP resync interval")
 	return cmd
 }

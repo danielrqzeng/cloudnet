@@ -260,7 +260,9 @@ func NewCommand() *cobra.Command {
 			var clk clock.Clock = clock.System{}
 			if ntpServer != "" {
 				ntp := clock.NewNTP(ntpServer, ntpInterval)
-				go ntp.Start(ctx)
+				if err := ntp.Run(ctx); err != nil {
+					return fmt.Errorf("initial ntp sync: %w", err)
+				}
 				clk = ntp
 			}
 			cfg.Clock = clk

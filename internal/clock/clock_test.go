@@ -1,6 +1,8 @@
 package clock
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -30,5 +32,12 @@ func TestNTPTime(t *testing.T) {
 	got := ntpTime(sec, 0)
 	if got.UTC().Unix() != 1577836800 {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestNTPRunFailsWithoutServer(t *testing.T) {
+	c := NewNTP("", time.Minute)
+	if err := c.Run(context.Background()); !errors.Is(err, ErrNoNTPServer) {
+		t.Fatalf("Run() error = %v", err)
 	}
 }

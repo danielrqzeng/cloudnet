@@ -231,7 +231,7 @@ pc, _ := node.DialPacketMulti(ctx, 2, 5353, []string{
 
 ## 统一时钟
 
-proxy 支持 `--ntp-server` / `--ntp-interval`，用 `internal/clock` 统一会话时间戳；默认使用主机时钟。见 [统一时钟](docs/time-sync.md)。
+三个模块都支持 `--ntp-server` / `--ntp-interval`。配置 NTP 后，启动首次对时失败会直接退出；运行期周期对时失败只记录，不退出。见 [统一时钟](docs/time-sync.md)。
 
 ## 会话级质量
 

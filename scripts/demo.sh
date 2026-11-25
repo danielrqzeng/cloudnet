@@ -50,9 +50,18 @@ PIDS+=($!)
 sleep 0.5
 
 python3 - <<'PY'
-import socket
-s = socket.create_connection(("127.0.0.1", 18080), timeout=3)
-s.sendall(b"hello\n")
-print(s.recv(1024).decode(), end="")
-s.close()
+import socket, sys, time
+for _ in range(30):
+    try:
+        s = socket.create_connection(("127.0.0.1", 18080), timeout=1)
+        s.sendall(b"hello\n")
+        data = s.recv(1024)
+        s.close()
+        if data:
+            print(data.decode(), end="")
+            break
+    except OSError:
+        time.sleep(0.2)
+else:
+    sys.exit("demo: endpoint not ready")
 PY

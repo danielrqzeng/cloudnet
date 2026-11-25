@@ -59,8 +59,22 @@ func (c *NTPClock) LastError() error {
 	return c.lastErr
 }
 
+// Run performs the mandatory startup synchronization. If it fails, the
+// caller must abort startup. Later periodic failures are ignored.
+func (c *NTPClock) Run(ctx context.Context) error {
+	if err := c.Sync(ctx); err != nil {
+		return err
+	}
+	go c.loop(ctx)
+	return nil
+}
+
+// Start is kept for callers that explicitly want best-effort startup.
 func (c *NTPClock) Start(ctx context.Context) {
-	_ = c.Sync(ctx)
+	_ = c.Run(ctx)
+}
+
+func (c *NTPClock) loop(ctx context.Context) {
 	ticker := time.NewTicker(c.interval)
 	defer ticker.Stop()
 	for {

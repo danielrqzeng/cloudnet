@@ -64,8 +64,14 @@ PIDS+=($!)
 sleep 0.5
 
 (cd "$ROOT" && go build -o "$DIR/cloudnet-embed" ./examples/embed)
-"$DIR/cloudnet-embed" --proxy 127.0.0.1:17000 --node 2 --port 9000 \
-  --endpoint-public-key "$ENDPOINT_XPUB" \
-  --endpoint-signing-key "$ENDPOINT_SPUB" \
-  --embed-signing-key "$EMBED_SPRIV" \
-  --data hello
+for _ in $(seq 1 30); do
+  if "$DIR/cloudnet-embed" --proxy 127.0.0.1:17000 --node 2 --port 9000 \
+    --endpoint-public-key "$ENDPOINT_XPUB" \
+    --endpoint-signing-key "$ENDPOINT_SPUB" \
+    --embed-signing-key "$EMBED_SPRIV" \
+    --data hello; then
+    exit 0
+  fi
+  sleep 0.2
+done
+exit 1

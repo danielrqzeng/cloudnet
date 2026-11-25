@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	clientv3 "go.etcd.io/etcd/client/v3"
 
+	"github.com/yourorg/cloudnet/internal/clock"
 	"github.com/yourorg/cloudnet/internal/config"
 	"github.com/yourorg/cloudnet/internal/etcdrbac"
 	"github.com/yourorg/cloudnet/internal/etcdutil"
@@ -28,22 +29,24 @@ import (
 
 func NewCommand() *cobra.Command {
 	var (
-		listen     string
-		adminToken string
-		etcd       string
-		tokenNode  string
-		collector  bool
-		stateDir   string
-		etcdCA     string
-		etcdCert   string
-		etcdKey    string
-		joinSecret string
-		tlsCert    string
-		tlsKey     string
-		etcdUser   string
-		etcdPass   string
-		sessionDB  string
-		keyFile    string
+		listen      string
+		adminToken  string
+		etcd        string
+		tokenNode   string
+		collector   bool
+		stateDir    string
+		etcdCA      string
+		etcdCert    string
+		etcdKey     string
+		joinSecret  string
+		tlsCert     string
+		tlsKey      string
+		etcdUser    string
+		etcdPass    string
+		sessionDB   string
+		keyFile     string
+		ntpServer   string
+		ntpInterval time.Duration
 	)
 	cmd := &cobra.Command{
 		Use:   "mgr",
@@ -122,6 +125,12 @@ func NewCommand() *cobra.Command {
 
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+			if ntpServer != "" {
+				ntp := clock.NewNTP(ntpServer, ntpInterval)
+				if err := ntp.Run(ctx); err != nil {
+					return fmt.Errorf("initial ntp sync: %w", err)
+				}
+			}
 
 			if sessionDB != "" {
 				go func() {
@@ -193,6 +202,8 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().StringVar(&etcdPass, "etcd-password", "", "etcd admin password")
 	cmd.Flags().StringVar(&sessionDB, "session-db", "./var/mgr/sessions.db", "SQLite session store (empty disables)")
 	cmd.Flags().StringVar(&keyFile, "session-key-file", "./var/mgr/session-keys.json", "trusted session key JSON path (empty disables)")
+	cmd.Flags().StringVar(&ntpServer, "ntp-server", "", "NTP server (required in production)")
+	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", time.Minute, "NTP resync interval")
 	cmd.AddCommand(newCtlCmd(), newPKICmd(), newEchoCmd(), newJoinCmd(), newRenewCmd(),
 		newEtcdBootstrapCmd(), newSessionKeyCmd(), newVersionCmd())
 	return cmd
