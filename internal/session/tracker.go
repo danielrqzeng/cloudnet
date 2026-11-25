@@ -38,6 +38,7 @@ type Tracker struct {
 	upJitter        float64
 	upLostSeen      uint64
 	mu              sync.Mutex
+	now             func() time.Time
 	start           time.Time
 	bucketIndex     int
 	buckets         []Bucket
@@ -47,8 +48,15 @@ type Tracker struct {
 }
 
 func NewTracker(stats Stats, sink Sink) *Tracker {
-	stats.Start = time.Now()
-	return &Tracker{stats: stats, sink: sink, start: stats.Start, done: make(chan struct{})}
+	return NewTrackerWithClock(stats, sink, time.Now)
+}
+
+func NewTrackerWithClock(stats Stats, sink Sink, now func() time.Time) *Tracker {
+	if now == nil {
+		now = time.Now
+	}
+	stats.Start = now().UTC()
+	return &Tracker{stats: stats, sink: sink, now: now, start: stats.Start, done: make(chan struct{})}
 }
 
 func (t *Tracker) Start(ctx context.Context) {
@@ -86,7 +94,7 @@ func (t *Tracker) SetUpStats(lost, reordered uint64, jitter float64) {
 
 func (t *Tracker) AddDownPacket(seq uint32, sendMS int64) {
 	t.downPackets.Add(1)
-	now := time.Now().UnixMilli()
+	now := t.now().UnixMilli()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.downBase == 0 {
@@ -186,7 +194,7 @@ func (t *Tracker) Stop(reason string) {
 	if t.sink == nil {
 		return
 	}
-	t.stats.End = time.Now()
+	t.stats.End = t.now().UTC()
 	t.stats.DurationMS = t.stats.End.Sub(t.stats.Start).Milliseconds()
 	t.stats.BytesIn = t.in.Load()
 	t.stats.BytesOut = t.out.Load()

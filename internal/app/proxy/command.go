@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	clientv3 "go.etcd.io/etcd/client/v3"
 
+	"github.com/yourorg/cloudnet/internal/clock"
 	"github.com/yourorg/cloudnet/internal/config"
 	"github.com/yourorg/cloudnet/internal/etcdutil"
 	"github.com/yourorg/cloudnet/internal/matrix"
@@ -94,6 +95,9 @@ func NewCommand() *cobra.Command {
 		mgrCA           string
 		etcdUser        string
 		etcdPass        string
+		ntpServer       string
+		ntpInterval     time.Duration
+		routeTTL        time.Duration
 	)
 	cmd := &cobra.Command{
 		Use:   "proxy",
@@ -253,6 +257,13 @@ func NewCommand() *cobra.Command {
 				}
 			}
 
+			var clk clock.Clock = clock.System{}
+			if ntpServer != "" {
+				ntp := clock.NewNTP(ntpServer, ntpInterval)
+				go ntp.Start(ctx)
+				clk = ntp
+			}
+			cfg.Clock = clk
 			p := proxy.New(cfg)
 			p.SetContext(ctx)
 			if etcdCli != nil {
@@ -297,5 +308,8 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().DurationVar(&crlRefresh, "crl-refresh", time.Hour, "CRL refresh interval")
 	cmd.Flags().StringVar(&etcdUser, "etcd-user", "", "etcd username")
 	cmd.Flags().StringVar(&etcdPass, "etcd-password", "", "etcd password")
+	cmd.Flags().StringVar(&ntpServer, "ntp-server", "", "NTP server (empty uses host clock)")
+	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", time.Minute, "NTP resync interval")
+	cmd.Flags().DurationVar(&routeTTL, "route-ttl", 10*time.Second, "flow route cache TTL")
 	return cmd
 }

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yourorg/cloudnet/internal/clock"
 	"github.com/yourorg/cloudnet/internal/config"
 	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/probe"
@@ -43,6 +44,7 @@ type Config struct {
 	Prefix            string
 	ConfigStore       *config.Store
 	SessionSink       session.Sink
+	Clock             clock.Clock
 	Paths             *matrix.PathStore
 	ProbeInterval     time.Duration
 	PathProbeInterval time.Duration
@@ -54,6 +56,7 @@ type Config struct {
 	Passive           bool
 	Transport         string // quic (default), tcp, or both
 	PreferTransport   string // quic or tcp; used when Transport=both
+	RouteTTL          time.Duration
 }
 
 // Proxy is the data plane. It accepts local ingress streams, computes a
@@ -74,6 +77,15 @@ type Proxy struct {
 	probeInt *probe.Interval
 	pathInt  *probe.Interval
 	relayed  atomic.Uint64
+	clock    clock.Clock
+
+	routeMu sync.Mutex
+	routes  map[uint32]routeEntry
+}
+
+type routeEntry struct {
+	path    []uint32
+	expires time.Time
 }
 
 func New(cfg Config) *Proxy {
@@ -83,8 +95,15 @@ func New(cfg Config) *Proxy {
 	if cfg.Prefix == "" {
 		cfg.Prefix = "/cloudnet"
 	}
+	if cfg.Clock == nil {
+		cfg.Clock = clock.System{}
+	}
+	if cfg.RouteTTL <= 0 {
+		cfg.RouteTTL = 10 * time.Second
+	}
 	return &Proxy{
-		cfg: cfg, links: make(map[uint32]tunnel.Linker), linkMeta: make(map[uint32]Candidate),
+		cfg: cfg, clock: cfg.Clock, links: make(map[uint32]tunnel.Linker), linkMeta: make(map[uint32]Candidate),
+		routes:   make(map[uint32]routeEntry),
 		pending:  make(map[uint32]bool),
 		probeInt: probe.NewInterval(cfg.ProbeInterval), pathInt: probe.NewInterval(cfg.PathProbeInterval),
 	}
@@ -141,6 +160,9 @@ func (p *Proxy) AddPeer(id uint32, addr string) {
 // AddPeerCandidates tries private candidates before public ones and picks the
 // first that connects.
 func (p *Proxy) AddPeerCandidates(id uint32, cands []Candidate) {
+	p.routeMu.Lock()
+	p.routes = make(map[uint32]routeEntry)
+	p.routeMu.Unlock()
 	if id == 0 || id == p.cfg.NodeID || len(cands) == 0 {
 		return
 	}
@@ -582,7 +604,7 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
 		return
 	}
-	start := time.Now()
+	start := p.clock.Now()
 	var tracker *session.Tracker
 	if p.cfg.SessionSink != nil {
 		port, _ := tunnel.ParsePort(open.Payload)
@@ -600,7 +622,7 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 				st.RTTms, st.Loss = m.RTTms, m.Loss
 			}
 		}
-		tracker = session.NewTracker(st, p.cfg.SessionSink)
+		tracker = session.NewTrackerWithClock(st, p.cfg.SessionSink, p.clock.Now)
 		tracker.Start(ctx)
 	}
 	outBytes, inBytes, reason := bridgeStats(conn, stream,
@@ -633,8 +655,8 @@ func (p *Proxy) recordSession(open tunnel.Frame, start time.Time, in, out uint64
 	st := session.Stats{
 		Session: open.Session, NodeID: p.cfg.NodeID,
 		SrcNode: p.cfg.NodeID, DstNode: open.DstNode, Port: port,
-		Scheme: scheme, Start: start, End: time.Now(),
-		DurationMS: time.Since(start).Milliseconds(),
+		Scheme: scheme, Start: start, End: p.clock.Now(),
+		DurationMS: p.clock.Now().Sub(start).Milliseconds(),
 		BytesIn:    in, BytesOut: out, CloseReason: reason,
 	}
 	if p.cfg.Paths != nil {
@@ -670,9 +692,28 @@ func (p *Proxy) currentGraph() *topology.Graph {
 func (p *Proxy) routeTo(open *tunnel.Frame, blocked map[uint32]bool) (tunnel.Linker, []uint32, error) {
 	graph := p.currentGraph()
 	if graph != nil {
+		if len(blocked) == 0 {
+			p.routeMu.Lock()
+			entry, ok := p.routes[open.DstNode]
+			p.routeMu.Unlock()
+			if ok && p.clock.Now().Before(entry.expires) {
+				path := append([]uint32(nil), entry.path...)
+				open.HopList = append([]uint32(nil), path[1:]...)
+				open.Hops = 0
+				open.TTL = topology.MaxHops
+				return p.linkFor(path[1]), path, nil
+			}
+		}
 		path, _, err := graph.ShortestPathAvoiding(p.cfg.NodeID, open.DstNode, blocked)
 		if err != nil || len(path) < 2 {
 			return nil, nil, errNoRoute
+		}
+		if len(blocked) == 0 {
+			p.routeMu.Lock()
+			p.routes[open.DstNode] = routeEntry{
+				path: append([]uint32(nil), path...), expires: p.clock.Now().Add(p.cfg.RouteTTL),
+			}
+			p.routeMu.Unlock()
 		}
 		open.HopList = append([]uint32(nil), path[1:]...)
 		open.Hops = 0
@@ -999,6 +1040,9 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 func (c *countingWriter) Load() uint64 { return c.n.Load() }
 
 func (p *Proxy) RemovePeer(id uint32) {
+	p.routeMu.Lock()
+	p.routes = make(map[uint32]routeEntry)
+	p.routeMu.Unlock()
 	p.mu.Lock()
 	link := p.links[id]
 	delete(p.links, id)

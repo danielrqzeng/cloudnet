@@ -68,3 +68,21 @@ func TestTrackerUDPStats(t *testing.T) {
 		t.Fatal("no batch")
 	}
 }
+
+func TestTrackerUsesClock(t *testing.T) {
+	fixed := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	sink := NewMemorySink()
+	tr := NewTrackerWithClock(Stats{Session: 1, NodeID: 1}, sink, func() time.Time { return fixed })
+	tr.Stop("eof")
+	select {
+	case batch := <-sink.Batches:
+		if len(batch.Stats) != 1 {
+			t.Fatalf("stats %+v", batch.Stats)
+		}
+		if !batch.Stats[0].Start.Equal(fixed) || !batch.Stats[0].End.Equal(fixed) {
+			t.Fatalf("start/end %v/%v", batch.Stats[0].Start, batch.Stats[0].End)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no batch")
+	}
+}

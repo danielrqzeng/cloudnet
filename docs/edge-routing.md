@@ -30,7 +30,9 @@ OPEN(Flags=HopByHop, DstNode=2, TTL=MaxHops)
 - 第一跳 proxy 收到后，不再依赖入口写死的 `hop_list` 作为最终路径；
 - 每个中间 proxy 用本地拓扑重新算 `DstNode` 的下一跳；
 - `TTL` 每跳递减，防止环路；
-- 原有源路由模式仍保留：不带该标记时继续按 `hop_list` 转发。
+- 原有源路由模式仍保留：不带该标记时继续按 `hop_list` 转发；
+- 入口路由增加 flow-level 缓存，默认 TTL 10s，可用 `--route-ttl` 调整；
+- 节点更新/移除会清空路由缓存。
 
 ## 当前边界
 
