@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 // WSListener accepts WebSocket connections; each connection is one stream.
@@ -32,7 +34,7 @@ func ListenWS(addr string, tlsConf *tls.Config) (*WSListener, error) {
 		done:    make(chan struct{}),
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/cloudnet", l.handle)
+	mux.HandleFunc(types.WSPath, l.handle)
 	l.srv = &http.Server{Handler: mux}
 	go func() { _ = l.srv.Serve(ln) }()
 	return l, nil
@@ -40,7 +42,7 @@ func ListenWS(addr string, tlsConf *tls.Config) (*WSListener, error) {
 
 func (l *WSListener) handle(w http.ResponseWriter, r *http.Request) {
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols: []string{"cloudnet"},
+		Subprotocols: []string{types.WSSubprotocol},
 	})
 	if err != nil {
 		return
@@ -89,9 +91,9 @@ func (l *WSLink) Open(ctx context.Context) (Stream, error) {
 		Transport: &http.Transport{TLSClientConfig: cfg},
 		Timeout:   10 * time.Second,
 	}
-	c, _, err := websocket.Dial(ctx, "wss://"+l.addr+"/cloudnet", &websocket.DialOptions{
+	c, _, err := websocket.Dial(ctx, "wss://"+l.addr+types.WSPath, &websocket.DialOptions{
 		HTTPClient:   client,
-		Subprotocols: []string{"cloudnet"},
+		Subprotocols: []string{types.WSSubprotocol},
 	})
 	if err != nil {
 		return nil, err

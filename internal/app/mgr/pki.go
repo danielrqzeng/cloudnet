@@ -10,6 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/yourorg/cloudnet/internal/types"
+
 	"github.com/yourorg/cloudnet/internal/pki"
 )
 
@@ -17,13 +19,13 @@ func newPKICmd() *cobra.Command {
 	var dir, nodes string
 	var sans, ips []string
 	cmd := &cobra.Command{
-		Use:   "pki",
+		Use:   types.CommandPKI,
 		Short: "Generate a demo CA and node certificates",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return err
 			}
-			ca, err := pki.NewCA("cloudnet-demo")
+			ca, err := pki.NewCA(types.DefaultDemoCAName)
 			if err != nil {
 				return err
 			}

@@ -29,6 +29,7 @@ import (
 	"github.com/yourorg/cloudnet/internal/renew"
 	"github.com/yourorg/cloudnet/internal/session"
 	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 func fetchCRL(ctx context.Context, url string) ([]byte, error) {
@@ -100,7 +101,7 @@ func NewCommand() *cobra.Command {
 		routeTTL        time.Duration
 	)
 	cmd := &cobra.Command{
-		Use:   "proxy",
+		Use:   types.BinaryProxy,
 		Short: "Run a data-plane proxy",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			certPEM, err := os.ReadFile(certFile)
@@ -178,24 +179,24 @@ func NewCommand() *cobra.Command {
 					}
 				}()
 			}
-			scheme := "quic"
-			if transport == "tcp" {
-				scheme = "tcp"
-			} else if transport == "ws" {
-				scheme = "ws"
+			scheme := types.TransportQUIC
+			if transport == types.TransportTCP {
+				scheme = types.TransportTCP
+			} else if transport == types.TransportWS {
+				scheme = types.TransportWS
 			}
-			labels := map[string]string{"role": "proxy", "transports": transport}
+			labels := map[string]string{"role": types.RoleProxy, "transports": transport}
 			if transit {
 				labels["transit"] = "true"
 			}
 			switch transport {
-			case "both":
-				labels["transports"] = "quic,tcp"
-			case "all":
-				labels["transports"] = "quic,tcp,ws"
+			case types.TransportBoth:
+				labels["transports"] = types.TransportQUIC + "," + types.TransportTCP
+			case types.TransportAll:
+				labels["transports"] = types.TransportQUIC + "," + types.TransportTCP + "," + types.TransportWS
 			}
-			if wsListen != "" && !strings.Contains(labels["transports"], "ws") {
-				labels["transports"] += ",ws"
+			if wsListen != "" && !strings.Contains(labels["transports"], types.TransportWS) {
+				labels["transports"] += "," + types.TransportWS
 			}
 			if wsExternal == "" {
 				wsExternal = wsListen
@@ -241,15 +242,15 @@ func NewCommand() *cobra.Command {
 						},
 					}
 					go func() {
-						if err := node.NewAgent(cli, "/cloudnet", reg, 30*time.Second).Run(ctx); err != nil && ctx.Err() == nil {
+						if err := node.NewAgent(cli, types.DefaultPrefix, reg, 30*time.Second).Run(ctx); err != nil && ctx.Err() == nil {
 							log.Printf("etcd register: %v", err)
 						}
 					}()
 					cfg.KV = matrix.NewEtcdKV(cli)
 					cfg.Matrix = matrix.New()
 					cfg.Local = matrix.New()
-					cfg.Prefix = "/cloudnet"
-					cs := config.New(cfg.KV, "/cloudnet")
+					cfg.Prefix = types.DefaultPrefix
+					cs := config.New(cfg.KV, types.DefaultPrefix)
 					cfg.ProbeInterval = cs.Duration(ctx, "probe_interval", cfg.ProbeInterval)
 					cfg.PathProbeInterval = cs.Duration(ctx, "path_probe_interval", cfg.PathProbeInterval)
 					cfg.ConfigStore = cs
@@ -269,7 +270,7 @@ func NewCommand() *cobra.Command {
 			p := proxy.New(cfg)
 			p.SetContext(ctx)
 			if etcdCli != nil {
-				go node.NewDiscoveryCandidatesWithRemove(etcdCli, "/cloudnet", nodeID, labels, p.AddPeerCandidates, p.RemovePeer).Run(ctx)
+				go node.NewDiscoveryCandidatesWithRemove(etcdCli, types.DefaultPrefix, nodeID, labels, p.AddPeerCandidates, p.RemovePeer).Run(ctx)
 			}
 			if autoRenew && mgrURL != "" {
 				go renew.Run(ctx, renew.Config{
@@ -281,22 +282,22 @@ func NewCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().Uint32Var(&nodeID, "node-id", 1, "numeric node id")
-	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:4433", "QUIC listen address")
+	cmd.Flags().StringVar(&listen, "listen", types.DefaultProxyListen, "QUIC listen address")
 	cmd.Flags().StringVar(&peer, "peer", "", "peer QUIC address")
-	cmd.Flags().StringVar(&ingress, "ingress", "127.0.0.1:17000", "local endpoint ingress address")
-	cmd.Flags().StringVar(&endpointSocket, "endpoint-socket", "/tmp/cloudnet-endpoint.sock", "local endpoint UDS")
+	cmd.Flags().StringVar(&ingress, "ingress", types.DefaultProxyIngress, "local endpoint ingress address")
+	cmd.Flags().StringVar(&endpointSocket, "endpoint-socket", types.DefaultEndpointSocket, "local endpoint UDS")
 	cmd.Flags().StringVar(&certFile, "cert", "", "node certificate PEM")
 	cmd.Flags().StringVar(&keyFile, "key", "", "node key PEM")
 	cmd.Flags().StringVar(&caFile, "ca", "", "CA certificate PEM")
 	cmd.Flags().StringVar(&etcdEndpoints, "etcd", "", "comma-separated etcd endpoints (optional)")
-	cmd.Flags().StringVar(&nodeName, "node-name", "proxy-1", "node id written to etcd")
+	cmd.Flags().StringVar(&nodeName, "node-name", types.DefaultProxyNodeName, "node id written to etcd")
 	cmd.Flags().StringVar(&internalAddr, "internal", "", "private/VPC address advertised to peers")
 	cmd.Flags().StringVar(&wsListen, "ws-listen", "", "WebSocket listen address, e.g. 0.0.0.0:8443")
 	cmd.Flags().StringVar(&wsExternal, "ws-external", "", "WebSocket public address advertised to peers")
 	cmd.Flags().StringVar(&wsInternal, "ws-internal", "", "WebSocket private address advertised to peers")
 	cmd.Flags().StringArrayVar(&labelFlags, "label", nil, "node label key=value (repeatable)")
 	cmd.Flags().BoolVar(&transit, "transit", false, "act as a cross-region transit anchor")
-	cmd.Flags().StringVar(&transport, "transport", "quic", "transport: quic, tcp, both, ws, or all")
+	cmd.Flags().StringVar(&transport, "transport", types.TransportQUIC, "transport: quic, tcp, both, ws, or all")
 	cmd.Flags().StringVar(&preferTransport, "prefer-transport", "", "preferred transport when --transport=both: quic or tcp")
 	cmd.Flags().BoolVar(&passive, "passive", false, "do not listen; only dial peers (QUIC)")
 	cmd.Flags().StringVar(&etcdCA, "etcd-ca", "", "etcd CA certificate PEM")
@@ -307,11 +308,11 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&autoRenew, "auto-renew", false, "renew the certificate and reload it per handshake")
 	cmd.Flags().StringVar(&crlURL, "crl-url", "", "mgr CRL URL to fetch periodically")
 	cmd.Flags().StringVar(&mgrCA, "mgr-ca", "", "mgr HTTPS CA certificate")
-	cmd.Flags().DurationVar(&crlRefresh, "crl-refresh", time.Hour, "CRL refresh interval")
+	cmd.Flags().DurationVar(&crlRefresh, "crl-refresh", types.DefaultCRLRefresh, "CRL refresh interval")
 	cmd.Flags().StringVar(&etcdUser, "etcd-user", "", "etcd username")
 	cmd.Flags().StringVar(&etcdPass, "etcd-password", "", "etcd password")
 	cmd.Flags().StringVar(&ntpServer, "ntp-server", "", "NTP server (empty uses host clock)")
-	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", time.Minute, "NTP resync interval")
-	cmd.Flags().DurationVar(&routeTTL, "route-ttl", 10*time.Second, "flow route cache TTL")
+	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", types.DefaultNTPInterval, "NTP resync interval")
+	cmd.Flags().DurationVar(&routeTTL, "route-ttl", types.DefaultRouteTTL, "flow route cache TTL")
 	return cmd
 }

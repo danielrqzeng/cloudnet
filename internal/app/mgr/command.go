@@ -25,6 +25,7 @@ import (
 	"github.com/yourorg/cloudnet/internal/pki"
 	"github.com/yourorg/cloudnet/internal/registry"
 	"github.com/yourorg/cloudnet/internal/session"
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 func NewCommand() *cobra.Command {
@@ -49,7 +50,7 @@ func NewCommand() *cobra.Command {
 		ntpInterval time.Duration
 	)
 	cmd := &cobra.Command{
-		Use:   "mgr",
+		Use:   types.BinaryMgr,
 		Short: "Run the management API and certificate issuer",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ca, err := pki.LoadOrCreateCA(stateDir)
@@ -79,17 +80,17 @@ func NewCommand() *cobra.Command {
 					return err
 				}
 				defer etcdCli.Close()
-				store = registry.NewEtcdClient(etcdCli, "/cloudnet")
+				store = registry.NewEtcdClient(etcdCli, types.DefaultPrefix)
 			}
 			var tokens pki.JoinTokens
 			if etcdCli != nil {
-				tokens = pki.NewEtcdTokenStore(etcdCli, "/cloudnet", secret)
+				tokens = pki.NewEtcdTokenStore(etcdCli, types.DefaultPrefix, secret)
 			} else {
 				tokens = pki.NewTokenStore(secret)
 			}
 			srv := mgr.NewServer(store, adminToken, ca, tokens, endpoints)
 			if etcdCli != nil {
-				srv.SetKeyKV(matrix.NewEtcdKV(etcdCli), "/cloudnet")
+				srv.SetKeyKV(matrix.NewEtcdKV(etcdCli), types.DefaultPrefix)
 			} else if keyFile != "" {
 				if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
 					return err
@@ -110,7 +111,7 @@ func NewCommand() *cobra.Command {
 				srv.SetSessionStore(sessionStore)
 			}
 			if etcdCli != nil {
-				srv.SetRevocations(pki.NewKVRevocations(matrix.NewEtcdKV(etcdCli), "/cloudnet"))
+				srv.SetRevocations(pki.NewKVRevocations(matrix.NewEtcdKV(etcdCli), types.DefaultPrefix))
 			} else {
 				srv.SetRevocations(pki.NewMemoryRevocations())
 			}
@@ -152,13 +153,13 @@ func NewCommand() *cobra.Command {
 					_, err := etcdCli.Get(ctx, "/cloudnet/")
 					return err
 				})
-				srv.SetConfig(config.New(matrix.NewEtcdKV(etcdCli), "/cloudnet"))
-				srv.SetSessions(matrix.NewEtcdKV(etcdCli), "/cloudnet")
+				srv.SetConfig(config.New(matrix.NewEtcdKV(etcdCli), types.DefaultPrefix))
+				srv.SetSessions(matrix.NewEtcdKV(etcdCli), types.DefaultPrefix)
 				if etcdUser != "" {
-					srv.SetNodeProvisioner(etcdProvisioner{cli: etcdCli, prefix: "/cloudnet"})
+					srv.SetNodeProvisioner(etcdProvisioner{cli: etcdCli, prefix: types.DefaultPrefix})
 				}
 				if collector {
-					go matrix.NewEtcdCollector(etcdCli, "/cloudnet", 10*time.Second, nil).Run(ctx)
+					go matrix.NewEtcdCollector(etcdCli, types.DefaultPrefix, 10*time.Second, nil).Run(ctx)
 					log.Printf("matrix collector started (leader-elected)")
 				}
 			}
@@ -186,12 +187,12 @@ func NewCommand() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:8443", "HTTP listen address")
-	cmd.Flags().StringVar(&adminToken, "admin-token", "admin", "admin bearer token")
+	cmd.Flags().StringVar(&listen, "listen", types.DefaultMgrListen, "HTTP listen address")
+	cmd.Flags().StringVar(&adminToken, "admin-token", types.DefaultAdminToken, "admin bearer token")
 	cmd.Flags().StringVar(&etcd, "etcd", "", "comma-separated etcd endpoints advertised to nodes")
-	cmd.Flags().StringVar(&tokenNode, "issue-token-for", "proxy-1", "print a one-hour join token for this node at startup")
+	cmd.Flags().StringVar(&tokenNode, "issue-token-for", types.DefaultIssuedNode, "print a one-hour join token for this node at startup")
 	cmd.Flags().BoolVar(&collector, "collector", true, "run the leader-elected matrix collector when --etcd is set")
-	cmd.Flags().StringVar(&stateDir, "state-dir", "./var/mgr", "directory for the persisted CA")
+	cmd.Flags().StringVar(&stateDir, "state-dir", types.DefaultStateDir, "directory for the persisted CA")
 	cmd.Flags().StringVar(&etcdCA, "etcd-ca", "", "etcd CA certificate PEM")
 	cmd.Flags().StringVar(&etcdCert, "etcd-cert", "", "etcd client certificate PEM")
 	cmd.Flags().StringVar(&etcdKey, "etcd-key", "", "etcd client key PEM")
@@ -200,10 +201,10 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().StringVar(&tlsKey, "tls-key", "", "mgr HTTPS key")
 	cmd.Flags().StringVar(&etcdUser, "etcd-user", "", "etcd admin username (for RBAC provisioning)")
 	cmd.Flags().StringVar(&etcdPass, "etcd-password", "", "etcd admin password")
-	cmd.Flags().StringVar(&sessionDB, "session-db", "./var/mgr/sessions.db", "SQLite session store (empty disables)")
-	cmd.Flags().StringVar(&keyFile, "session-key-file", "./var/mgr/session-keys.json", "trusted session key JSON path (empty disables)")
+	cmd.Flags().StringVar(&sessionDB, "session-db", types.DefaultSessionDB, "SQLite session store (empty disables)")
+	cmd.Flags().StringVar(&keyFile, "session-key-file", types.DefaultSessionKeyFile, "trusted session key JSON path (empty disables)")
 	cmd.Flags().StringVar(&ntpServer, "ntp-server", "", "NTP server (required in production)")
-	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", time.Minute, "NTP resync interval")
+	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", types.DefaultNTPInterval, "NTP resync interval")
 	cmd.AddCommand(newCtlCmd(), newPKICmd(), newEchoCmd(), newJoinCmd(), newRenewCmd(),
 		newEtcdBootstrapCmd(), newSessionKeyCmd(), newVersionCmd())
 	return cmd

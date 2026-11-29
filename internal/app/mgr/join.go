@@ -8,6 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/yourorg/cloudnet/internal/types"
+
 	"github.com/yourorg/cloudnet/internal/join"
 	"github.com/yourorg/cloudnet/internal/model"
 )
@@ -25,7 +27,7 @@ func newJoinCmd() *cobra.Command {
 		mgrCA    string
 	)
 	cmd := &cobra.Command{
-		Use:   "join",
+		Use:   types.CommandJoin,
 		Short: "Join a network with a one-time JWT and write node certificates",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -37,11 +39,11 @@ func newJoinCmd() *cobra.Command {
 			})
 		},
 	}
-	cmd.Flags().StringVar(&mgrURL, "mgr", "http://127.0.0.1:8443", "mgr base URL")
+	cmd.Flags().StringVar(&mgrURL, "mgr", types.DefaultMgrURL, "mgr base URL")
 	cmd.Flags().StringVar(&token, "token", os.Getenv("CLOUDNET_JOIN_TOKEN"), "one-time join token")
 	cmd.Flags().StringVar(&nodeID, "node-id", "", "node id")
 	cmd.Flags().Uint32Var(&index, "index", 1, "numeric node index")
-	cmd.Flags().StringVar(&scheme, "scheme", "quic", "inner transport: quic or tcp")
+	cmd.Flags().StringVar(&scheme, "scheme", types.TransportQUIC, "inner transport: quic or tcp")
 	cmd.Flags().StringVar(&external, "external", "", "external address (ip:port)")
 	cmd.Flags().StringVar(&internal, "internal", "", "internal address (ip:port)")
 	cmd.Flags().StringVar(&stateDir, "state-dir", "./var/node", "output directory for certs")

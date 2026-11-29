@@ -9,6 +9,8 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 func newCtlCmd() *cobra.Command {
@@ -17,10 +19,10 @@ func newCtlCmd() *cobra.Command {
 		token  string
 	)
 	cmd := &cobra.Command{
-		Use:   "ctl",
+		Use:   types.CommandCtl,
 		Short: "Query and administer the management API",
 	}
-	cmd.PersistentFlags().StringVar(&mgrURL, "mgr", "http://127.0.0.1:8443", "mgr base URL")
+	cmd.PersistentFlags().StringVar(&mgrURL, "mgr", types.DefaultMgrURL, "mgr base URL")
 	cmd.PersistentFlags().StringVar(&token, "token", "", "admin bearer token")
 
 	get := func(path string) error {
@@ -68,18 +70,18 @@ func newCtlCmd() *cobra.Command {
 	}
 
 	cmd.AddCommand(&cobra.Command{
-		Use:   "nodes",
+		Use:   types.CommandNodes,
 		Short: "List registered nodes",
 		RunE:  func(cmd *cobra.Command, args []string) error { return get("/api/v1/nodes") },
 	})
 	cmd.AddCommand(&cobra.Command{
-		Use:   "topology",
+		Use:   types.CommandTopology,
 		Short: "Show the topology matrix",
 		RunE:  func(cmd *cobra.Command, args []string) error { return get("/api/v1/topology") },
 	})
 	var sessionLimit int
 	sessions := &cobra.Command{
-		Use:   "sessions",
+		Use:   types.CommandSessions,
 		Short: "Show recent data-channel summaries",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return get(fmt.Sprintf("/api/v1/sessions?limit=%d", sessionLimit))
@@ -89,16 +91,16 @@ func newCtlCmd() *cobra.Command {
 	cmd.AddCommand(sessions)
 
 	var keyRole string
-	keys := &cobra.Command{Use: "keys", Short: "Manage trusted session signing keys"}
+	keys := &cobra.Command{Use: types.CommandKeys, Short: "Manage trusted session signing keys"}
 	keysList := &cobra.Command{
-		Use: "list", Short: "List trusted session keys",
+		Use: types.CommandList, Short: "List trusted session keys",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return get("/api/v1/session-keys?role=" + keyRole)
 		},
 	}
 	keysList.Flags().StringVar(&keyRole, "role", "", "filter role (endpoint|embed)")
 	keysAdd := &cobra.Command{
-		Use: "add <role> <base64-public-key>", Short: "Trust a session signing key",
+		Use: types.CommandAdd + " <role> <base64-public-key>", Short: "Trust a session signing key",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return admin("POST", "/api/v1/session-keys", map[string]string{
@@ -107,7 +109,7 @@ func newCtlCmd() *cobra.Command {
 		},
 	}
 	keysRevoke := &cobra.Command{
-		Use: "revoke <id>", Short: "Revoke a trusted session key",
+		Use: types.CommandRevoke + " <id>", Short: "Revoke a trusted session key",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return admin("DELETE", "/api/v1/session-keys/"+args[0], nil, os.Stdout)
@@ -116,15 +118,15 @@ func newCtlCmd() *cobra.Command {
 	keys.AddCommand(keysList, keysAdd, keysRevoke)
 	cmd.AddCommand(keys)
 
-	configCmd := &cobra.Command{Use: "config", Short: "Get or set configuration"}
+	configCmd := &cobra.Command{Use: types.CommandConfig, Short: "Get or set configuration"}
 	configCmd.AddCommand(&cobra.Command{
-		Use:   "get KEY",
+		Use:   types.CommandGet + " KEY",
 		Short: "Read a config value",
 		Args:  cobra.ExactArgs(1),
 		RunE:  func(cmd *cobra.Command, args []string) error { return get("/api/v1/config/" + args[0]) },
 	})
 	configCmd.AddCommand(&cobra.Command{
-		Use:   "set KEY VALUE",
+		Use:   types.CommandSet + " KEY VALUE",
 		Short: "Write a config value",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -135,7 +137,7 @@ func newCtlCmd() *cobra.Command {
 
 	var ttl int
 	issue := &cobra.Command{
-		Use:   "issue-token NODE_ID",
+		Use:   types.CommandIssueToken + " NODE_ID",
 		Short: "Issue a one-time join token",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -147,7 +149,7 @@ func newCtlCmd() *cobra.Command {
 	cmd.AddCommand(issue)
 
 	cmd.AddCommand(&cobra.Command{
-		Use:   "revoke SERIAL",
+		Use:   types.CommandRevoke + " SERIAL",
 		Short: "Revoke a certificate serial (hex)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -157,7 +159,7 @@ func newCtlCmd() *cobra.Command {
 
 	var crlOut string
 	crl := &cobra.Command{
-		Use:   "crl",
+		Use:   types.CommandCRL,
 		Short: "Download the CRL",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			resp, err := http.Get(mgrURL + "/api/v1/crl")

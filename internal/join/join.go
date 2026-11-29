@@ -16,6 +16,7 @@ import (
 
 	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/pki"
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 type Config struct {
@@ -65,7 +66,7 @@ func mgrClient(caFile string) (*http.Client, error) {
 
 func Run(ctx context.Context, cfg Config) error {
 	if cfg.Inner.Scheme == "" {
-		cfg.Inner.Scheme = "quic"
+		cfg.Inner.Scheme = types.TransportQUIC
 	}
 	key, csr, err := pki.NewCSR(cfg.NodeID)
 	if err != nil {

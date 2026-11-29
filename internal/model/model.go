@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net"
 	"strings"
+
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 // PortRange is an inclusive [Start, End] range.
@@ -43,7 +45,7 @@ func (r NodeRegistration) Validate() error {
 	if r.ID == "" {
 		return fmt.Errorf("id is required")
 	}
-	if r.Inner.Scheme != "quic" && r.Inner.Scheme != "tcp" && r.Inner.Scheme != "ws" {
+	if r.Inner.Scheme != types.TransportQUIC && r.Inner.Scheme != types.TransportTCP && r.Inner.Scheme != types.TransportWS {
 		return fmt.Errorf("inner.scheme must be quic, tcp, or ws")
 	}
 	for name, addr := range map[string]string{
@@ -60,7 +62,7 @@ func (r NodeRegistration) Validate() error {
 		}
 	}
 	for i, s := range r.Service {
-		if s.Scheme != "tcp" && s.Scheme != "udp" {
+		if s.Scheme != types.NetworkTCP && s.Scheme != types.NetworkUDP {
 			return fmt.Errorf("service[%d].scheme must be tcp or udp", i)
 		}
 		if len(s.Ports) == 0 {

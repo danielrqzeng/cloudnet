@@ -20,6 +20,7 @@ import (
 	"github.com/yourorg/cloudnet/internal/session"
 	"github.com/yourorg/cloudnet/internal/topology"
 	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 // Candidate is one address option for a peer.
@@ -90,10 +91,10 @@ type routeEntry struct {
 
 func New(cfg Config) *Proxy {
 	if cfg.Transport == "" {
-		cfg.Transport = "quic"
+		cfg.Transport = types.TransportQUIC
 	}
 	if cfg.Prefix == "" {
-		cfg.Prefix = "/cloudnet"
+		cfg.Prefix = types.DefaultPrefix
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = clock.System{}
@@ -211,9 +212,9 @@ func (p *Proxy) connectCandidates(ctx context.Context, id uint32, cands []Candid
 			var link tunnel.Linker
 			var err error
 			switch p.transportOf(c) {
-			case "tcp":
+			case types.TransportTCP:
 				link, err = tunnel.DialTCP(c.Addr, p.cfg.ClientTLS)
-			case "ws":
+			case types.TransportWS:
 				link, err = tunnel.DialWS(c.Addr, p.cfg.ClientTLS), nil
 			default:
 				link, err = tunnel.Dial(dialCtx, c.Addr, p.cfg.ClientTLS)
@@ -226,7 +227,7 @@ func (p *Proxy) connectCandidates(ctx context.Context, id uint32, cands []Candid
 			p.links[id] = link
 			p.linkMeta[id] = c
 			p.mu.Unlock()
-			if p.cfg.Transport == "quic" {
+			if p.cfg.Transport == types.TransportQUIC {
 				p.sendHello(ctx, link.(*tunnel.Link))
 				go p.handleLink(ctx, link.(*tunnel.Link))
 			}
@@ -272,27 +273,27 @@ func (p *Proxy) PeerTransport(id uint32) string {
 
 func (p *Proxy) transportOf(c Candidate) string {
 	switch p.cfg.Transport {
-	case "tcp", "quic", "ws":
+	case types.TransportTCP, types.TransportQUIC, types.TransportWS:
 		return p.cfg.Transport
 	}
 	if c.Transport != "" {
 		return c.Transport
 	}
-	return "quic"
+	return types.TransportQUIC
 }
 
 func (p *Proxy) Run(ctx context.Context) error {
 	p.SetContext(ctx)
-	if p.cfg.Passive && p.cfg.Transport != "quic" {
+	if p.cfg.Passive && p.cfg.Transport != types.TransportQUIC {
 		return fmt.Errorf("passive mode requires QUIC")
 	}
 	switch p.cfg.Transport {
-	case "quic", "tcp", "both", "ws", "all":
+	case types.TransportQUIC, types.TransportTCP, types.TransportBoth, types.TransportWS, types.TransportAll:
 	default:
 		return fmt.Errorf("invalid transport %q", p.cfg.Transport)
 	}
-	needsWS := p.cfg.Transport == "ws" || p.cfg.Transport == "all" || p.cfg.WSListenAddr != ""
-	if p.cfg.Transport == "both" {
+	needsWS := p.cfg.Transport == types.TransportWS || p.cfg.Transport == types.TransportAll || p.cfg.WSListenAddr != ""
+	if p.cfg.Transport == types.TransportBoth {
 		tcpLn, quicLn, err := listenBoth(p.cfg.ListenAddr, p.cfg.ServerTLS)
 		if err != nil {
 			return err
@@ -305,7 +306,7 @@ func (p *Proxy) Run(ctx context.Context) error {
 		defer quicLn.Close()
 		go p.acceptTCP(ctx, tcpLn)
 		go p.acceptQUIC(ctx, quicLn)
-	} else if p.cfg.Transport == "all" {
+	} else if p.cfg.Transport == types.TransportAll {
 		tcpLn, quicLn, err := listenBoth(p.cfg.ListenAddr, p.cfg.ServerTLS)
 		if err != nil {
 			return err
@@ -318,7 +319,7 @@ func (p *Proxy) Run(ctx context.Context) error {
 		defer quicLn.Close()
 		go p.acceptTCP(ctx, tcpLn)
 		go p.acceptQUIC(ctx, quicLn)
-	} else if p.cfg.Transport == "tcp" {
+	} else if p.cfg.Transport == types.TransportTCP {
 		tl, err := tunnel.ListenTCP(p.cfg.ListenAddr, p.cfg.ServerTLS)
 		if err != nil {
 			return fmt.Errorf("tcp listen: %w", err)
@@ -328,7 +329,7 @@ func (p *Proxy) Run(ctx context.Context) error {
 		p.mu.Unlock()
 		defer tl.Close()
 		go p.acceptTCP(ctx, tl)
-	} else if p.cfg.Transport == "ws" {
+	} else if p.cfg.Transport == types.TransportWS {
 		// handled below
 	} else if !p.cfg.Passive {
 		ln, err := tunnel.Listen(p.cfg.ListenAddr, p.cfg.ServerTLS)
@@ -396,7 +397,7 @@ func (p *Proxy) Run(ctx context.Context) error {
 		go p.runPathProbes(ctx)
 	}
 
-	if p.cfg.Transport == "quic" && !p.cfg.Passive {
+	if p.cfg.Transport == types.TransportQUIC && !p.cfg.Passive {
 		p.acceptQUIC(ctx, p.ln)
 	}
 	<-ctx.Done()
@@ -462,7 +463,7 @@ func (p *Proxy) acceptTCP(ctx context.Context, tl *tunnel.TCPListener) {
 
 func (p *Proxy) connectPeer(ctx context.Context) {
 	for {
-		if p.cfg.Transport == "tcp" {
+		if p.cfg.Transport == types.TransportTCP {
 			link, err := tunnel.DialTCP(p.cfg.PeerAddr, p.cfg.ClientTLS)
 			if err == nil {
 				p.mu.Lock()
@@ -609,9 +610,9 @@ func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
 	var tracker *session.Tracker
 	if p.cfg.SessionSink != nil {
 		port, _ := tunnel.ParsePort(open.Payload)
-		scheme := "tcp"
+		scheme := types.NetworkTCP
 		if open.Flags&tunnel.FlagUDP != 0 {
-			scheme = "udp"
+			scheme = types.NetworkUDP
 		}
 		st := session.Stats{
 			Session: open.Session, NodeID: p.cfg.NodeID,
@@ -649,9 +650,9 @@ func (p *Proxy) recordSession(open tunnel.Frame, start, startMono time.Time, in,
 		return
 	}
 	port, _ := tunnel.ParsePort(open.Payload)
-	scheme := "tcp"
+	scheme := types.NetworkTCP
 	if open.Flags&tunnel.FlagUDP != 0 {
-		scheme = "udp"
+		scheme = types.NetworkUDP
 	}
 	st := session.Stats{
 		Session: open.Session, NodeID: p.cfg.NodeID,

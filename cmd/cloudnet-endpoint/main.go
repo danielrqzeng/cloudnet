@@ -9,7 +9,6 @@ import (
 
 func main() {
 	cmd := appendpoint.NewCommand()
-	cmd.Use = "cloudnet-endpoint"
 	if err := cmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

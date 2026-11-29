@@ -4,14 +4,16 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 func newVersionCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "version",
+		Use:   types.CommandVersion,
 		Short: "Print version",
 		Run: func(cmd *cobra.Command, args []string) {
-			fmt.Println("cloudnet m0")
+			fmt.Printf("%s %s\n", types.AppName, types.Version)
 		},
 	}
 }

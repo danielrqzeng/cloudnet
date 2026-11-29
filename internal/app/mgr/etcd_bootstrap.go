@@ -9,6 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/yourorg/cloudnet/internal/types"
+
 	"github.com/yourorg/cloudnet/internal/etcdrbac"
 	"github.com/yourorg/cloudnet/internal/etcdutil"
 )
@@ -23,7 +25,7 @@ func newEtcdBootstrapCmd() *cobra.Command {
 		rootPass  string
 	)
 	cmd := &cobra.Command{
-		Use:   "etcd-bootstrap",
+		Use:   types.CommandEtcdBootstrap,
 		Short: "Create the etcd root user and enable auth (run once)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -40,7 +42,7 @@ func newEtcdBootstrapCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&endpoints, "etcd", "127.0.0.1:2379", "comma-separated etcd endpoints")
+	cmd.Flags().StringVar(&endpoints, "etcd", types.DefaultEtcdEndpoint, "comma-separated etcd endpoints")
 	cmd.Flags().StringVar(&caFile, "etcd-ca", "", "etcd CA certificate PEM")
 	cmd.Flags().StringVar(&certFile, "etcd-cert", "", "etcd client certificate PEM")
 	cmd.Flags().StringVar(&keyFile, "etcd-key", "", "etcd client key PEM")

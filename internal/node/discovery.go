@@ -9,6 +9,7 @@ import (
 
 	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/proxy"
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 // Discovery watches nodes/* and calls add for every other node with a public
@@ -152,10 +153,10 @@ func candidatesFor(selfLabels map[string]string, reg model.NodeRegistration) []p
 	}
 	add(reg.Inner.ExternalAddr, "public", 1)
 	if reg.Inner.WSInternalAddr != "" && sameNetwork(selfLabels, reg.Labels) {
-		out = append(out, proxy.Candidate{Addr: reg.Inner.WSInternalAddr, Scope: "private", Transport: "ws", Cost: 0})
+		out = append(out, proxy.Candidate{Addr: reg.Inner.WSInternalAddr, Scope: "private", Transport: types.TransportWS, Cost: 0})
 	}
 	if reg.Inner.WSExternalAddr != "" {
-		out = append(out, proxy.Candidate{Addr: reg.Inner.WSExternalAddr, Scope: "public", Transport: "ws", Cost: 1})
+		out = append(out, proxy.Candidate{Addr: reg.Inner.WSExternalAddr, Scope: "public", Transport: types.TransportWS, Cost: 1})
 	}
 	return out
 }
@@ -164,27 +165,27 @@ func transportsFor(label string) []string {
 	hasQ, hasT, hasWS := false, false, false
 	for _, part := range strings.Split(label, ",") {
 		switch strings.TrimSpace(part) {
-		case "quic":
+		case types.TransportQUIC:
 			hasQ = true
-		case "tcp":
+		case types.TransportTCP:
 			hasT = true
-		case "both":
+		case types.TransportBoth:
 			hasQ, hasT = true, true
-		case "all":
+		case types.TransportAll:
 			hasQ, hasT, hasWS = true, true, true
-		case "ws":
+		case types.TransportWS:
 			hasWS = true
 		}
 	}
 	var out []string
 	if hasQ {
-		out = append(out, "quic")
+		out = append(out, types.TransportQUIC)
 	}
 	if hasT {
-		out = append(out, "tcp")
+		out = append(out, types.TransportTCP)
 	}
 	if len(out) == 0 && !hasWS {
-		return []string{"quic"}
+		return []string{types.TransportQUIC}
 	}
 	return out
 }

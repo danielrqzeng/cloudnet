@@ -13,6 +13,7 @@ import (
 	"github.com/yourorg/cloudnet/internal/clock"
 	"github.com/yourorg/cloudnet/internal/endpoint"
 	"github.com/yourorg/cloudnet/internal/httpgw"
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 func NewCommand() *cobra.Command {
@@ -42,7 +43,7 @@ func NewCommand() *cobra.Command {
 		ntpInterval    time.Duration
 	)
 	cmd := &cobra.Command{
-		Use:   "endpoint",
+		Use:   types.BinaryEndpoint,
 		Short: "Run a local endpoint agent",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var key []byte
@@ -115,11 +116,11 @@ func NewCommand() *cobra.Command {
 			return e.Run(ctx)
 		},
 	}
-	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:18080", "local TCP ingress")
+	cmd.Flags().StringVar(&listen, "listen", types.DefaultEndpointListen, "local TCP ingress")
 	cmd.Flags().StringVar(&udpListen, "udp-listen", "", "local UDP ingress (optional)")
-	cmd.Flags().Uint32Var(&forwardNode, "forward-node", 2, "destination node id")
-	cmd.Flags().Uint16Var(&forwardPort, "forward-port", 9000, "destination service port")
-	cmd.Flags().StringVar(&proxyIngress, "proxy-ingress", "127.0.0.1:17000", "local proxy ingress")
+	cmd.Flags().Uint32Var(&forwardNode, "forward-node", types.DefaultForwardNode, "destination node id")
+	cmd.Flags().Uint16Var(&forwardPort, "forward-port", types.DefaultForwardPort, "destination service port")
+	cmd.Flags().StringVar(&proxyIngress, "proxy-ingress", types.DefaultProxyIngress, "local proxy ingress")
 	cmd.Flags().StringArrayVar(&proxyIngresses, "proxy-ingresses", nil, "additional proxy ingress candidates (repeatable)")
 	cmd.Flags().StringVar(&socket, "socket", "", "UDS for overlay delivery (optional)")
 	cmd.Flags().StringVar(&httpListen, "http-listen", "", "HTTP L7 ingress (optional)")
@@ -127,7 +128,7 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().StringVar(&httpTLSCert, "http-tls-cert", "", "HTTP ingress TLS certificate")
 	cmd.Flags().StringVar(&httpTLSKey, "http-tls-key", "", "HTTP ingress TLS key")
 	cmd.Flags().Int64Var(&httpMaxBody, "http-max-body", 0, "max request body bytes (0 = unlimited)")
-	cmd.Flags().DurationVar(&httpTimeout, "http-timeout", 30*time.Second, "upstream timeout")
+	cmd.Flags().DurationVar(&httpTimeout, "http-timeout", types.DefaultHTTPTimeout, "upstream timeout")
 	cmd.Flags().Float64Var(&httpRPS, "http-rps", 0, "requests per second limit (0 = unlimited)")
 	cmd.Flags().IntVar(&httpBurst, "http-burst", 1, "rate limit burst")
 	cmd.Flags().StringVar(&sessionKey, "session-key", "", "base64 end-to-end PSK (16/24/32 bytes)")
@@ -137,6 +138,6 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().StringVar(&keyBundleURL, "key-bundle-url", "", "mgr key bundle URL for embed public keys")
 	cmd.Flags().StringVar(&keyWatchURL, "key-watch-url", "", "mgr key bundle SSE URL for live revocation")
 	cmd.Flags().StringVar(&ntpServer, "ntp-server", "", "NTP server (required in production)")
-	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", time.Minute, "NTP resync interval")
+	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", types.DefaultNTPInterval, "NTP resync interval")
 	return cmd
 }

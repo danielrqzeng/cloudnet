@@ -8,11 +8,13 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 func newSessionKeyCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "session-key",
+		Use:   types.CommandSessionKey,
 		Short: "Generate an X25519 session keypair",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			priv, err := ecdh.X25519().GenerateKey(rand.Reader)

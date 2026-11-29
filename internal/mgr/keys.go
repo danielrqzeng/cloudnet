@@ -17,6 +17,7 @@ import (
 
 	"github.com/yourorg/cloudnet/internal/matrix"
 	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 type SessionKey struct {
@@ -75,7 +76,7 @@ func (k *keyRegistry) saveLocked() error {
 }
 
 func (k *keyRegistry) add(role string, pub []byte) (SessionKey, error) {
-	if role != "endpoint" && role != "embed" {
+	if role != types.RoleEndpoint && role != types.RoleEmbed {
 		return SessionKey{}, errors.New("role must be endpoint or embed")
 	}
 	if len(pub) != ed25519.PublicKeySize {

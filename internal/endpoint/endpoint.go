@@ -20,6 +20,7 @@ import (
 	"github.com/yourorg/cloudnet/internal/clock"
 	"github.com/yourorg/cloudnet/internal/model"
 	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 type Config struct {
@@ -290,9 +291,9 @@ func (e *Endpoint) handleListen(w http.ResponseWriter, r *http.Request) {
 		err    error
 	)
 	switch req.Scheme {
-	case "tcp":
+	case types.NetworkTCP:
 		addr, id, status, err = e.listenTCP(req)
-	case "udp":
+	case types.NetworkUDP:
 		addr, id, status, err = e.listenUDP(req)
 	default:
 		status = http.StatusBadRequest

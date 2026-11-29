@@ -6,12 +6,14 @@ import (
 	"net"
 
 	"github.com/spf13/cobra"
+
+	"github.com/yourorg/cloudnet/internal/types"
 )
 
 func newEchoCmd() *cobra.Command {
 	var listen string
 	cmd := &cobra.Command{
-		Use:   "echo",
+		Use:   types.CommandEcho,
 		Short: "Run a TCP echo backend for demos",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ln, err := net.Listen("tcp", listen)
@@ -32,6 +34,6 @@ func newEchoCmd() *cobra.Command {
 			}
 		},
 	}
-	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:9000", "TCP listen address")
+	cmd.Flags().StringVar(&listen, "listen", types.DefaultEchoListen, "TCP listen address")
 	return cmd
 }

@@ -8,6 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/yourorg/cloudnet/internal/types"
+
 	"github.com/yourorg/cloudnet/internal/renew"
 )
 
@@ -22,7 +24,7 @@ func newRenewCmd() *cobra.Command {
 		mgrCA    string
 	)
 	cmd := &cobra.Command{
-		Use:   "renew",
+		Use:   types.CommandRenew,
 		Short: "Renew the node certificate before it expires",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -39,7 +41,7 @@ func newRenewCmd() *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&mgrURL, "mgr", "http://127.0.0.1:8443", "mgr base URL")
+	cmd.Flags().StringVar(&mgrURL, "mgr", types.DefaultMgrURL, "mgr base URL")
 	cmd.Flags().StringVar(&stateDir, "state-dir", "./var/node", "node state directory")
 	cmd.Flags().BoolVar(&force, "force", false, "renew even if not near expiry")
 	cmd.Flags().BoolVar(&watch, "watch", false, "run forever and renew periodically")
