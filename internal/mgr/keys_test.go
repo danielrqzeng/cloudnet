@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/yourorg/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/matrix"
 )
 
 func TestKeyRegistryPersistence(t *testing.T) {

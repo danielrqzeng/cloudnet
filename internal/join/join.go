@@ -14,9 +14,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/model"
-	"github.com/yourorg/cloudnet/internal/pki"
-	"github.com/yourorg/cloudnet/internal/types"
+	"github.com/danielrqzeng/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
 type Config struct {

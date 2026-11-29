@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/matrix"
 )
 
 // Store keeps configuration under <prefix>/config/<key>.

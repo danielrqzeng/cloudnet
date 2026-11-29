@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/yourorg/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/model"
 )
 
 func testNode(id string, labels map[string]string) model.NodeRegistration {

@@ -16,7 +16,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
 )
 
 type Config struct {

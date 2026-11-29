@@ -246,7 +246,7 @@ pc, _ := node.DialPacketMulti(ctx, 2, 5353, []string{
 `pkg/embed` 是 Go SDK 库，不是独立节点：
 
 ```go
-import "github.com/yourorg/cloudnet/pkg/embed"
+import "github.com/danielrqzeng/cloudnet/pkg/embed"
 
 node, _ := embed.New(embed.Config{
     NodeID:        1,
@@ -259,7 +259,7 @@ node, _ := embed.New(embed.Config{
 - `Dial` / `DialPacket` / `DialSession`：通过本地 proxy ingress 访问目标节点；
 - 控制面是 HTTP/JSON over UDS，其他语言可按 [控制面 API](docs/control-api.md) 实现自己的 SDK；
 - Go 示例见 [examples/embed](examples/embed/main.go)；
-- 模块路径目前是 `github.com/yourorg/cloudnet`，发布前替换为自己的模块路径。
+- 模块路径目前是 `github.com/danielrqzeng/cloudnet`，发布前替换为自己的模块路径。
 
 ## Embed 控制面
 

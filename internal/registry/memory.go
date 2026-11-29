@@ -5,7 +5,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/yourorg/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/model"
 )
 
 // Memory is a thread-safe in-memory Store for tests and single-process demos.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/yourorg/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/model"
 )
 
 var ErrNotFound = errors.New("node not found")

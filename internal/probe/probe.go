@@ -5,8 +5,8 @@ import (
 	"encoding/binary"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/matrix"
-	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
 // Probe measures RTT to one peer by opening a short-lived QUIC stream and

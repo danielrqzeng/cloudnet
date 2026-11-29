@@ -13,14 +13,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/clock"
-	"github.com/yourorg/cloudnet/internal/config"
-	"github.com/yourorg/cloudnet/internal/matrix"
-	"github.com/yourorg/cloudnet/internal/probe"
-	"github.com/yourorg/cloudnet/internal/session"
-	"github.com/yourorg/cloudnet/internal/topology"
-	"github.com/yourorg/cloudnet/internal/tunnel"
-	"github.com/yourorg/cloudnet/internal/types"
+	"github.com/danielrqzeng/cloudnet/internal/clock"
+	"github.com/danielrqzeng/cloudnet/internal/config"
+	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/probe"
+	"github.com/danielrqzeng/cloudnet/internal/session"
+	"github.com/danielrqzeng/cloudnet/internal/topology"
+	"github.com/danielrqzeng/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
 // Candidate is one address option for a peer.

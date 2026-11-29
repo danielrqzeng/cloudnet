@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/yourorg/cloudnet/pkg/embed"
+	"github.com/danielrqzeng/cloudnet/pkg/embed"
 )
 
 func newEmbedCmd() *cobra.Command {

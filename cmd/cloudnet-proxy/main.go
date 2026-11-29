@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	appproxy "github.com/yourorg/cloudnet/internal/app/proxy"
+	appproxy "github.com/danielrqzeng/cloudnet/internal/app/proxy"
 )
 
 func main() {

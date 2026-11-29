@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/matrix"
-	"github.com/yourorg/cloudnet/internal/tunnel"
-	"github.com/yourorg/cloudnet/internal/types"
+	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
 type SessionKey struct {

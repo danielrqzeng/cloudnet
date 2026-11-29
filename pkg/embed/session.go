@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/keybundle"
-	"github.com/yourorg/cloudnet/internal/session"
-	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/keybundle"
+	"github.com/danielrqzeng/cloudnet/internal/session"
+	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
 // DialSession opens a reliable sequenced byte stream over all reachable proxy

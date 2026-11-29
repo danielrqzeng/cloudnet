@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/yourorg/cloudnet/internal/types"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
 func newEchoCmd() *cobra.Command {

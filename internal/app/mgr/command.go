@@ -16,16 +16,16 @@ import (
 	"github.com/spf13/cobra"
 	clientv3 "go.etcd.io/etcd/client/v3"
 
-	"github.com/yourorg/cloudnet/internal/clock"
-	"github.com/yourorg/cloudnet/internal/config"
-	"github.com/yourorg/cloudnet/internal/etcdrbac"
-	"github.com/yourorg/cloudnet/internal/etcdutil"
-	"github.com/yourorg/cloudnet/internal/matrix"
-	"github.com/yourorg/cloudnet/internal/mgr"
-	"github.com/yourorg/cloudnet/internal/pki"
-	"github.com/yourorg/cloudnet/internal/registry"
-	"github.com/yourorg/cloudnet/internal/session"
-	"github.com/yourorg/cloudnet/internal/types"
+	"github.com/danielrqzeng/cloudnet/internal/clock"
+	"github.com/danielrqzeng/cloudnet/internal/config"
+	"github.com/danielrqzeng/cloudnet/internal/etcdrbac"
+	"github.com/danielrqzeng/cloudnet/internal/etcdutil"
+	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/mgr"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/registry"
+	"github.com/danielrqzeng/cloudnet/internal/session"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
 func NewCommand() *cobra.Command {

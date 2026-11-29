@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/yourorg/cloudnet/internal/endpoint"
-	"github.com/yourorg/cloudnet/internal/pki"
-	"github.com/yourorg/cloudnet/internal/proxy"
-	"github.com/yourorg/cloudnet/internal/topology"
-	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/endpoint"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/proxy"
+	"github.com/danielrqzeng/cloudnet/internal/topology"
+	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
 func TestPathFailoverSkipsUnavailableHop(t *testing.T) {

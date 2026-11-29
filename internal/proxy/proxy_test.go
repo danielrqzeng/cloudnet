@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/pki"
-	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
 func keyPEM(t *testing.T, key *ecdsa.PrivateKey) []byte {

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/model"
 )
 
 func startControl(t *testing.T, cfg Config) string {

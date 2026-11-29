@@ -17,10 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/clock"
-	"github.com/yourorg/cloudnet/internal/model"
-	"github.com/yourorg/cloudnet/internal/tunnel"
-	"github.com/yourorg/cloudnet/internal/types"
+	"github.com/danielrqzeng/cloudnet/internal/clock"
+	"github.com/danielrqzeng/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
 type Config struct {

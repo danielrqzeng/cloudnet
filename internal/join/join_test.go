@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/mgr"
-	"github.com/yourorg/cloudnet/internal/model"
-	"github.com/yourorg/cloudnet/internal/pki"
-	"github.com/yourorg/cloudnet/internal/registry"
+	"github.com/danielrqzeng/cloudnet/internal/mgr"
+	"github.com/danielrqzeng/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/registry"
 )
 
 func TestJoinWritesCertificates(t *testing.T) {

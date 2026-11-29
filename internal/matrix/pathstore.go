@@ -3,7 +3,7 @@ package matrix
 import (
 	"sync"
 
-	"github.com/yourorg/cloudnet/internal/topology"
+	"github.com/danielrqzeng/cloudnet/internal/topology"
 )
 
 // PathMetrics is an end-to-end measurement for one ordered node pair.

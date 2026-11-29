@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
 type Route struct {

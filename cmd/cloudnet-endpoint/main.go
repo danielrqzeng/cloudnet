@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	appendpoint "github.com/yourorg/cloudnet/internal/app/endpoint"
+	appendpoint "github.com/danielrqzeng/cloudnet/internal/app/endpoint"
 )
 
 func main() {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	appmgr "github.com/yourorg/cloudnet/internal/app/mgr"
+	appmgr "github.com/danielrqzeng/cloudnet/internal/app/mgr"
 )
 
 func main() {

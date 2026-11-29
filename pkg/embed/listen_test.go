@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/endpoint"
+	"github.com/danielrqzeng/cloudnet/internal/endpoint"
 )
 
 func TestListenViaEndpoint(t *testing.T) {

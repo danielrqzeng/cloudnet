@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/keybundle"
-	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/keybundle"
+	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
 // DialPacket opens a UDP-like connection through the overlay.

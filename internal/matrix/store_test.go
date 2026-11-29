@@ -3,7 +3,7 @@ package matrix
 import (
 	"testing"
 
-	"github.com/yourorg/cloudnet/internal/topology"
+	"github.com/danielrqzeng/cloudnet/internal/topology"
 )
 
 func TestStoreGraph(t *testing.T) {

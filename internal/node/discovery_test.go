@@ -3,8 +3,8 @@ package node
 import (
 	"testing"
 
-	"github.com/yourorg/cloudnet/internal/model"
-	"github.com/yourorg/cloudnet/internal/proxy"
+	"github.com/danielrqzeng/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/proxy"
 )
 
 func TestDiscoveryApply(t *testing.T) {

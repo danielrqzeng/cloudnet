@@ -1746,7 +1746,7 @@ Go 1.24+；启用 `-race` 做测试；`golangci-lint` + `govulncheck`。
 ```proto
 syntax = "proto3";
 package cloudnet.v1;
-option go_package = "github.com/yourorg/cloudnet/pkg/cloudnetpb";
+option go_package = "github.com/danielrqzeng/cloudnet/pkg/cloudnetpb";
 
 // 注册记录（4.4）；NodeInfo 是 mgr 内部视图
 message NodeRegistration {

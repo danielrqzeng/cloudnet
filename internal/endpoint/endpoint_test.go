@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
 func startEcho(t *testing.T) uint16 {

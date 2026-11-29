@@ -15,9 +15,9 @@ import (
 	"go.etcd.io/etcd/client/pkg/v3/transport"
 	"go.etcd.io/etcd/server/v3/embed"
 
-	"github.com/yourorg/cloudnet/internal/etcdutil"
-	"github.com/yourorg/cloudnet/internal/matrix"
-	"github.com/yourorg/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/etcdutil"
+	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
 )
 
 func writeCertFiles(t *testing.T, dir string, ca *pki.CA, server bool) (certFile, keyFile string) {

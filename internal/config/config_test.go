@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/matrix"
 )
 
 func TestStoreDuration(t *testing.T) {

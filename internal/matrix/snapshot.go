@@ -3,7 +3,7 @@ package matrix
 import (
 	"sort"
 
-	"github.com/yourorg/cloudnet/internal/topology"
+	"github.com/danielrqzeng/cloudnet/internal/topology"
 )
 
 type LinkMetric struct {

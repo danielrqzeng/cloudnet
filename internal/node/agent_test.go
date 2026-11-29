@@ -8,7 +8,7 @@ import (
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 
-	"github.com/yourorg/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/model"
 )
 
 func TestRegisterWithLease(t *testing.T) {

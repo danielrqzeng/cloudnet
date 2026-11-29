@@ -7,9 +7,9 @@ import (
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 
-	"github.com/yourorg/cloudnet/internal/model"
-	"github.com/yourorg/cloudnet/internal/proxy"
-	"github.com/yourorg/cloudnet/internal/types"
+	"github.com/danielrqzeng/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/proxy"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
 // Discovery watches nodes/* and calls add for every other node with a public

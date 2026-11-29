@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/yourorg/cloudnet/internal/types"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 
-	"github.com/yourorg/cloudnet/internal/renew"
+	"github.com/danielrqzeng/cloudnet/internal/renew"
 )
 
 func newRenewCmd() *cobra.Command {

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
 )
 
 func TestWebSocketLink(t *testing.T) {

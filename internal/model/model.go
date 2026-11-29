@@ -5,7 +5,7 @@ import (
 	"net"
 	"strings"
 
-	"github.com/yourorg/cloudnet/internal/types"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
 // PortRange is an inclusive [Start, End] range.

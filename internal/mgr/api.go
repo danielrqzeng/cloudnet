@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/session"
+	"github.com/danielrqzeng/cloudnet/internal/session"
 
-	"github.com/yourorg/cloudnet/internal/model"
-	"github.com/yourorg/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
 )
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {

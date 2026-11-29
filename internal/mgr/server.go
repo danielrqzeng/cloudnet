@@ -5,11 +5,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/config"
-	"github.com/yourorg/cloudnet/internal/matrix"
-	"github.com/yourorg/cloudnet/internal/pki"
-	"github.com/yourorg/cloudnet/internal/registry"
-	"github.com/yourorg/cloudnet/internal/session"
+	"github.com/danielrqzeng/cloudnet/internal/config"
+	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/registry"
+	"github.com/danielrqzeng/cloudnet/internal/session"
 )
 
 // Server is the CloudNet management plane: a small HTTP API over the

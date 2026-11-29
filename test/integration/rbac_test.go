@@ -7,7 +7,7 @@ import (
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 
-	"github.com/yourorg/cloudnet/internal/etcdrbac"
+	"github.com/danielrqzeng/cloudnet/internal/etcdrbac"
 )
 
 func TestEtcdNodeRBAC(t *testing.T) {

@@ -8,10 +8,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/yourorg/cloudnet/internal/types"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 
-	"github.com/yourorg/cloudnet/internal/join"
-	"github.com/yourorg/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/join"
+	"github.com/danielrqzeng/cloudnet/internal/model"
 )
 
 func newJoinCmd() *cobra.Command {

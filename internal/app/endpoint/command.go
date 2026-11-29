@@ -10,10 +10,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/yourorg/cloudnet/internal/clock"
-	"github.com/yourorg/cloudnet/internal/endpoint"
-	"github.com/yourorg/cloudnet/internal/httpgw"
-	"github.com/yourorg/cloudnet/internal/types"
+	"github.com/danielrqzeng/cloudnet/internal/clock"
+	"github.com/danielrqzeng/cloudnet/internal/endpoint"
+	"github.com/danielrqzeng/cloudnet/internal/httpgw"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
 func NewCommand() *cobra.Command {

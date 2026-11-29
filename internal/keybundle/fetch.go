@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
 type Key struct {

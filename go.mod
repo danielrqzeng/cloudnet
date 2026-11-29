@@ -1,4 +1,4 @@
-module github.com/yourorg/cloudnet
+module github.com/danielrqzeng/cloudnet
 
 go 1.24.11
 

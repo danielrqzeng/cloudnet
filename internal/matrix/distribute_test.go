@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/topology"
+	"github.com/danielrqzeng/cloudnet/internal/topology"
 )
 
 func TestKVDistribution(t *testing.T) {

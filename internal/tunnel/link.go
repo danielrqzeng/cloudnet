@@ -10,7 +10,7 @@ import (
 
 	"github.com/quic-go/quic-go"
 
-	"github.com/yourorg/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
 )
 
 const ALPN = "cloudnet/1"

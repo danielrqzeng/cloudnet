@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/endpoint"
-	"github.com/yourorg/cloudnet/internal/matrix"
-	"github.com/yourorg/cloudnet/internal/pki"
-	"github.com/yourorg/cloudnet/internal/proxy"
-	"github.com/yourorg/cloudnet/internal/topology"
-	"github.com/yourorg/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/endpoint"
+	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/proxy"
+	"github.com/danielrqzeng/cloudnet/internal/topology"
+	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
 func TestProbeMatrixRouting(t *testing.T) {

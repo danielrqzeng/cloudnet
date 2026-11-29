@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yourorg/cloudnet/internal/topology"
+	"github.com/danielrqzeng/cloudnet/internal/topology"
 )
 
 // Path is one all-pairs shortest-path entry.
