@@ -1,0 +1,21 @@
+# cloudnet-mgr configuration.
+listen: "0.0.0.0:8443"
+adminToken: "${CLOUDNET_ADMIN_TOKEN}"
+stateDir: "/var/lib/cloudnet/mgr"
+sessionDB: "/var/lib/cloudnet/mgr/sessions.db"
+sessionKeyFile: "/var/lib/cloudnet/mgr/session-keys.json"
+
+etcd: ""
+etcdCA: ""
+etcdCert: ""
+etcdKey: ""
+etcdUser: ""
+etcdPassword: ""
+collector: true
+
+tlsCert: "/etc/cloudnet/mgr.pem"
+tlsKey: "/etc/cloudnet/mgr-key.pem"
+joinSecret: "${CLOUDNET_JOIN_SECRET}"
+
+ntpServer: "${CLOUDNET_NTP_SERVER}"
+ntpInterval: "1m"

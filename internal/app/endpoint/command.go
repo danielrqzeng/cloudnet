@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/danielrqzeng/cloudnet/internal/clock"
+	"github.com/danielrqzeng/cloudnet/internal/configfile"
 	"github.com/danielrqzeng/cloudnet/internal/endpoint"
 	"github.com/danielrqzeng/cloudnet/internal/httpgw"
 	"github.com/danielrqzeng/cloudnet/internal/types"
@@ -18,6 +19,7 @@ import (
 
 func NewCommand() *cobra.Command {
 	var (
+		configFile     string
 		listen         string
 		udpListen      string
 		forwardNode    uint32
@@ -46,6 +48,9 @@ func NewCommand() *cobra.Command {
 		Use:   types.BinaryEndpoint,
 		Short: "Run a local endpoint agent",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := configfile.Apply(cmd, configFile); err != nil {
+				return err
+			}
 			var key []byte
 			if sessionKey != "" {
 				k, err := base64.StdEncoding.DecodeString(sessionKey)
@@ -116,6 +121,7 @@ func NewCommand() *cobra.Command {
 			return e.Run(ctx)
 		},
 	}
+	cmd.Flags().StringVarP(&configFile, "config", "c", "", "YAML config file")
 	cmd.Flags().StringVar(&listen, "listen", types.DefaultEndpointListen, "local TCP ingress")
 	cmd.Flags().StringVar(&udpListen, "udp-listen", "", "local UDP ingress (optional)")
 	cmd.Flags().Uint32Var(&forwardNode, "forward-node", types.DefaultForwardNode, "destination node id")
@@ -139,5 +145,6 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().StringVar(&keyWatchURL, "key-watch-url", "", "mgr key bundle SSE URL for live revocation")
 	cmd.Flags().StringVar(&ntpServer, "ntp-server", "", "NTP server (required in production)")
 	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", types.DefaultNTPInterval, "NTP resync interval")
+	configfile.HideFlagsExcept(cmd, "config")
 	return cmd
 }

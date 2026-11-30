@@ -1,0 +1,29 @@
+# cloudnet-endpoint configuration.
+# Lower camelCase keys map to the command flags. ${ENV} is rendered before YAML parsing.
+listen: "0.0.0.0:18080"
+udpListen: ""
+forwardNode: 2
+forwardPort: 9000
+proxyIngress: "127.0.0.1:17000"
+proxyIngresses: []
+socket: "/run/cloudnet/endpoint.sock"
+
+httpListen: ""
+httpRoute: []
+httpTLSCert: ""
+httpTLSKey: ""
+httpMaxBody: 0
+httpTimeout: "30s"
+httpRPS: 0
+httpBurst: 1
+
+sessionKey: "${CLOUDNET_SESSION_KEY}"
+sessionPrivateKey: "${CLOUDNET_SESSION_PRIVATE_KEY}"
+sessionSigningKey: "${CLOUDNET_SESSION_SIGNING_KEY}"
+# Add trusted embed public keys here (repeatable list), base64 Ed25519.
+embedPublicKey: []
+keyBundleURL: ""
+keyWatchURL: ""
+
+ntpServer: "${CLOUDNET_NTP_SERVER}"
+ntpInterval: "1m"

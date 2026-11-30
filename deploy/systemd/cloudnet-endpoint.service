@@ -4,7 +4,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/cloudnet-endpoint --listen 0.0.0.0:18080 \
+ExecStart=/usr/local/bin/cloudnet-endpoint --config /etc/cloudnet/endpoint.yaml
   --forward-node ${CLOUDNET_FORWARD_NODE} --forward-port ${CLOUDNET_FORWARD_PORT} \
   --proxy-ingress 127.0.0.1:17000 --socket /run/cloudnet/endpoint.sock
 EnvironmentFile=-/etc/cloudnet/endpoint.env

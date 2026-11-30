@@ -21,6 +21,16 @@ make demo-reliable   # 输出 hello：X25519 + Ed25519 认证的可靠会话
 
 `make demo` 是四进程最小链路；`make demo-reliable` 启动两个 proxy、一个 endpoint，并用 [examples/embed](examples/embed/main.go) 建立带端到端认证的 `DialSession`。
 
+生产/长期运行时以配置文件为主：
+
+```bash
+cloudnet-mgr      --config configs/mgr.yaml
+cloudnet-proxy    --config configs/proxy.yaml
+cloudnet-endpoint --config configs/endpoint.yaml
+```
+
+配置文件使用 lowerCamelCase 键，并支持 `${ENV}` 环境变量渲染；命令行保留兼容参数，但默认隐藏，配置优先、显式命令行参数覆盖配置。详见 [配置方式](docs/configuration.md)。
+
 完整验证：
 
 ```bash

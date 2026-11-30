@@ -20,6 +20,7 @@ import (
 
 	"github.com/danielrqzeng/cloudnet/internal/clock"
 	"github.com/danielrqzeng/cloudnet/internal/config"
+	"github.com/danielrqzeng/cloudnet/internal/configfile"
 	"github.com/danielrqzeng/cloudnet/internal/etcdutil"
 	"github.com/danielrqzeng/cloudnet/internal/matrix"
 	"github.com/danielrqzeng/cloudnet/internal/model"
@@ -66,6 +67,7 @@ func mgrHTTPClient(caFile string) (*http.Client, error) {
 
 func NewCommand() *cobra.Command {
 	var (
+		configFile      string
 		nodeID          uint32
 		listen          string
 		peer            string
@@ -104,6 +106,9 @@ func NewCommand() *cobra.Command {
 		Use:   types.BinaryProxy,
 		Short: "Run a data-plane proxy",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := configfile.Apply(cmd, configFile); err != nil {
+				return err
+			}
 			certPEM, err := os.ReadFile(certFile)
 			if err != nil {
 				return err
@@ -281,6 +286,7 @@ func NewCommand() *cobra.Command {
 			return p.Run(ctx)
 		},
 	}
+	cmd.Flags().StringVarP(&configFile, "config", "c", "", "YAML config file")
 	cmd.Flags().Uint32Var(&nodeID, "node-id", 1, "numeric node id")
 	cmd.Flags().StringVar(&listen, "listen", types.DefaultProxyListen, "QUIC listen address")
 	cmd.Flags().StringVar(&peer, "peer", "", "peer QUIC address")
@@ -314,5 +320,6 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().StringVar(&ntpServer, "ntp-server", "", "NTP server (empty uses host clock)")
 	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", types.DefaultNTPInterval, "NTP resync interval")
 	cmd.Flags().DurationVar(&routeTTL, "route-ttl", types.DefaultRouteTTL, "flow route cache TTL")
+	configfile.HideFlagsExcept(cmd, "config")
 	return cmd
 }

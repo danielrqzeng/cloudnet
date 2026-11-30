@@ -18,6 +18,7 @@ import (
 
 	"github.com/danielrqzeng/cloudnet/internal/clock"
 	"github.com/danielrqzeng/cloudnet/internal/config"
+	"github.com/danielrqzeng/cloudnet/internal/configfile"
 	"github.com/danielrqzeng/cloudnet/internal/etcdrbac"
 	"github.com/danielrqzeng/cloudnet/internal/etcdutil"
 	"github.com/danielrqzeng/cloudnet/internal/matrix"
@@ -30,6 +31,7 @@ import (
 
 func NewCommand() *cobra.Command {
 	var (
+		configFile  string
 		listen      string
 		adminToken  string
 		etcd        string
@@ -53,6 +55,12 @@ func NewCommand() *cobra.Command {
 		Use:   types.BinaryMgr,
 		Short: "Run the management API and certificate issuer",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := configfile.Apply(cmd, configFile); err != nil {
+				return err
+			}
+			if adminToken == "" {
+				return fmt.Errorf("admin-token is required (use --admin-token or set it in the config)")
+			}
 			ca, err := pki.LoadOrCreateCA(stateDir)
 			if err != nil {
 				return err
@@ -187,6 +195,7 @@ func NewCommand() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVarP(&configFile, "config", "c", "", "YAML config file")
 	cmd.Flags().StringVar(&listen, "listen", types.DefaultMgrListen, "HTTP listen address")
 	cmd.Flags().StringVar(&adminToken, "admin-token", types.DefaultAdminToken, "admin bearer token")
 	cmd.Flags().StringVar(&etcd, "etcd", "", "comma-separated etcd endpoints advertised to nodes")
@@ -207,6 +216,7 @@ func NewCommand() *cobra.Command {
 	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", types.DefaultNTPInterval, "NTP resync interval")
 	cmd.AddCommand(newCtlCmd(), newPKICmd(), newEchoCmd(), newJoinCmd(), newRenewCmd(),
 		newEtcdBootstrapCmd(), newSessionKeyCmd(), newVersionCmd())
+	configfile.HideFlagsExcept(cmd, "config")
 	return cmd
 }
 

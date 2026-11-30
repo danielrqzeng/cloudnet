@@ -28,6 +28,9 @@ sudo install -m 0755 bin/cloudnet-mgr /usr/local/bin/cloudnet-mgr
 sudo install -m 0755 bin/cloudnet-proxy /usr/local/bin/cloudnet-proxy
 sudo install -m 0755 bin/cloudnet-endpoint /usr/local/bin/cloudnet-endpoint
 sudo install -m 0644 deploy/systemd/cloudnet-mgr.service /etc/systemd/system/
+sudo install -m 0644 configs/mgr.yaml /etc/cloudnet/mgr.yaml
+sudo install -m 0644 configs/proxy.yaml /etc/cloudnet/proxy.yaml
+sudo install -m 0644 configs/endpoint.yaml /etc/cloudnet/endpoint.yaml
 ```
 
 ---
@@ -72,18 +75,7 @@ cloudnet-mgr pki --dir /etc/cloudnet --nodes mgr \
 ### 4.2 启动
 
 ```bash
-cloudnet-mgr \
-  --listen 0.0.0.0:8443 \
-  --tls-cert /etc/cloudnet/mgr.pem \
-  --tls-key /etc/cloudnet/mgr-key.pem \
-  --state-dir /var/lib/cloudnet/mgr \
-  --session-db /var/lib/cloudnet/mgr/sessions.db \
-  --session-key-file /var/lib/cloudnet/mgr/session-keys.json \
-  --admin-token "$CLOUDNET_ADMIN_TOKEN" \
-  --join-secret "$CLOUDNET_JOIN_SECRET" \
-  --etcd 127.0.0.1:2379 \
-  --etcd-user root --etcd-password "$ETCD_ROOT_PASSWORD" \
-  --collector
+cloudnet-mgr --config /etc/cloudnet/mgr.yaml
 ```
 
 - `--state-dir` 持久化 CA，重启不换 CA；
@@ -134,19 +126,8 @@ etcd-pass
 ## 6. 启动 proxy
 
 ```bash
-cloudnet-proxy \
-  --node-id 1 --node-name proxy-1 \
-  --listen 0.0.0.0:4433 \
-  --ingress 127.0.0.1:17000 \
-  --cert /var/lib/cloudnet/node/node.pem \
-  --key /var/lib/cloudnet/node/node-key.pem \
-  --ca /var/lib/cloudnet/node/ca.pem \
-  --endpoint-socket /run/cloudnet/endpoint.sock \
-  --etcd 127.0.0.1:2379 \
-  --etcd-user "$(cat /var/lib/cloudnet/node/etcd-user)" \
-  --etcd-password "$(cat /var/lib/cloudnet/node/etcd-pass)" \
-  --mgr https://mgr.internal:8443 \
-  --auto-renew
+# 复制 proxy.yaml 后按节点修改 cert/key/ca/labels
+cloudnet-proxy --config /etc/cloudnet/proxy.yaml
 ```
 
 - `--mgr` + `--auto-renew`：证书到期前自动续；
@@ -159,11 +140,7 @@ cloudnet-proxy \
 TCP：
 
 ```bash
-cloudnet-endpoint \
-  --listen 0.0.0.0:18080 \
-  --forward-node 2 --forward-port 9000 \
-  --proxy-ingress 127.0.0.1:17000 \
-  --socket /run/cloudnet/endpoint.sock
+cloudnet-endpoint --config /etc/cloudnet/endpoint.yaml
 ```
 
 HTTP L7：

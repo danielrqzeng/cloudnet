@@ -1,0 +1,41 @@
+# cloudnet-proxy configuration.
+nodeID: 1
+listen: "0.0.0.0:4433"
+peer: ""
+ingress: "127.0.0.1:17000"
+endpointSocket: "/run/cloudnet/endpoint.sock"
+cert: "/etc/cloudnet/node.pem"
+key: "/etc/cloudnet/node-key.pem"
+ca: "/etc/cloudnet/ca.pem"
+
+transport: "quic"
+preferTransport: ""
+passive: false
+transit: false
+internal: ""
+wsListen: ""
+wsExternal: ""
+wsInternal: ""
+label:
+  - "provider=${CLOUDNET_PROVIDER}"
+  - "region=${CLOUDNET_REGION}"
+  - "network=${CLOUDNET_NETWORK}"
+
+etcd: ""
+etcdCA: ""
+etcdCert: ""
+etcdKey: ""
+etcdUser: ""
+etcdPassword: ""
+nodeName: "proxy-1"
+
+mgr: ""
+mgrCA: ""
+autoRenew: false
+crl: ""
+crlURL: ""
+crlRefresh: "1h"
+
+ntpServer: "${CLOUDNET_NTP_SERVER}"
+ntpInterval: "1m"
+routeTTL: "10s"
