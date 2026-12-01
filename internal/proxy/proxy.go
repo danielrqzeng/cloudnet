@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"sort"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -847,19 +848,19 @@ func (p *Proxy) forwardFrame(ctx context.Context, stream tunnel.Stream, open tun
 }
 
 func (p *Proxy) watchConfig(ctx context.Context) {
-	go p.watchDuration(ctx, "probe_interval", p.probeInt)
-	go p.watchDuration(ctx, "path_probe_interval", p.pathInt)
+	go p.watchSeconds(ctx, types.ConfigProbeIntervalSecond, p.probeInt)
+	go p.watchSeconds(ctx, types.ConfigPathProbeIntervalSecond, p.pathInt)
 }
 
-func (p *Proxy) watchDuration(ctx context.Context, key string, target *probe.Interval) {
+func (p *Proxy) watchSeconds(ctx context.Context, key string, target *probe.Interval) {
 	ch, err := p.cfg.ConfigStore.Watch(ctx, key)
 	if err != nil {
 		return
 	}
 	for raw := range ch {
-		d, err := time.ParseDuration(raw)
-		if err == nil && d > 0 {
-			target.Set(d)
+		n, err := strconv.Atoi(raw)
+		if err == nil && n > 0 {
+			target.Set(time.Duration(n) * time.Second)
 		}
 	}
 }

@@ -13,7 +13,7 @@ httpRoute: []
 httpTLSCert: ""
 httpTLSKey: ""
 httpMaxBody: 0
-httpTimeout: "30s"
+httpTimeoutSecond: 30
 httpRPS: 0
 httpBurst: 1
 
@@ -26,4 +26,4 @@ keyBundleURL: ""
 keyWatchURL: ""
 
 ntpServer: "${CLOUDNET_NTP_SERVER}"
-ntpInterval: "1m"
+ntpIntervalSecond: 60

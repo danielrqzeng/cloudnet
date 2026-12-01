@@ -66,39 +66,39 @@ func mgrHTTPClient(caFile string) (*http.Client, error) {
 }
 
 type fileConfig struct {
-	NodeID          uint32   `yaml:"nodeID"`
-	Listen          string   `yaml:"listen"`
-	Peer            string   `yaml:"peer"`
-	Ingress         string   `yaml:"ingress"`
-	EndpointSocket  string   `yaml:"endpointSocket"`
-	Cert            string   `yaml:"cert"`
-	Key             string   `yaml:"key"`
-	CA              string   `yaml:"ca"`
-	Etcd            string   `yaml:"etcd"`
-	NodeName        string   `yaml:"nodeName"`
-	Internal        string   `yaml:"internal"`
-	WSListen        string   `yaml:"wsListen"`
-	WSExternal      string   `yaml:"wsExternal"`
-	WSInternal      string   `yaml:"wsInternal"`
-	Label           []string `yaml:"label"`
-	Transit         bool     `yaml:"transit"`
-	Transport       string   `yaml:"transport"`
-	PreferTransport string   `yaml:"preferTransport"`
-	Passive         bool     `yaml:"passive"`
-	EtcdCA          string   `yaml:"etcdCA"`
-	EtcdCert        string   `yaml:"etcdCert"`
-	EtcdKey         string   `yaml:"etcdKey"`
-	EtcdUser        string   `yaml:"etcdUser"`
-	EtcdPassword    string   `yaml:"etcdPassword"`
-	CRL             string   `yaml:"crl"`
-	Mgr             string   `yaml:"mgr"`
-	AutoRenew       bool     `yaml:"autoRenew"`
-	CRLURL          string   `yaml:"crlURL"`
-	MgrCA           string   `yaml:"mgrCA"`
-	CRLRefresh      string   `yaml:"crlRefresh"`
-	NTPServer       string   `yaml:"ntpServer"`
-	NTPInterval     string   `yaml:"ntpInterval"`
-	RouteTTL        string   `yaml:"routeTTL"`
+	NodeID            uint32   `yaml:"nodeID"`
+	Listen            string   `yaml:"listen"`
+	Peer              string   `yaml:"peer"`
+	Ingress           string   `yaml:"ingress"`
+	EndpointSocket    string   `yaml:"endpointSocket"`
+	Cert              string   `yaml:"cert"`
+	Key               string   `yaml:"key"`
+	CA                string   `yaml:"ca"`
+	Etcd              string   `yaml:"etcd"`
+	NodeName          string   `yaml:"nodeName"`
+	Internal          string   `yaml:"internal"`
+	WSListen          string   `yaml:"wsListen"`
+	WSExternal        string   `yaml:"wsExternal"`
+	WSInternal        string   `yaml:"wsInternal"`
+	Label             []string `yaml:"label"`
+	Transit           bool     `yaml:"transit"`
+	Transport         string   `yaml:"transport"`
+	PreferTransport   string   `yaml:"preferTransport"`
+	Passive           bool     `yaml:"passive"`
+	EtcdCA            string   `yaml:"etcdCA"`
+	EtcdCert          string   `yaml:"etcdCert"`
+	EtcdKey           string   `yaml:"etcdKey"`
+	EtcdUser          string   `yaml:"etcdUser"`
+	EtcdPassword      string   `yaml:"etcdPassword"`
+	CRL               string   `yaml:"crl"`
+	Mgr               string   `yaml:"mgr"`
+	AutoRenew         bool     `yaml:"autoRenew"`
+	CRLURL            string   `yaml:"crlURL"`
+	MgrCA             string   `yaml:"mgrCA"`
+	CRLRefreshSecond  int64    `yaml:"crlRefreshSecond"`
+	NTPServer         string   `yaml:"ntpServer"`
+	NTPIntervalSecond int64    `yaml:"ntpIntervalSecond"`
+	RouteTTLSecond    int64    `yaml:"routeTTLSecond"`
 }
 
 func NewCommand() *cobra.Command {
@@ -160,19 +160,9 @@ func NewCommand() *cobra.Command {
 			if transport == "" {
 				transport = types.TransportQUIC
 			}
-			var err error
-			crlRefresh, err = durationOr(fc.CRLRefresh, types.DefaultCRLRefresh)
-			if err != nil {
-				return fmt.Errorf("crlRefresh: %w", err)
-			}
-			ntpInterval, err = durationOr(fc.NTPInterval, types.DefaultNTPInterval)
-			if err != nil {
-				return fmt.Errorf("ntpInterval: %w", err)
-			}
-			routeTTL, err = durationOr(fc.RouteTTL, types.DefaultRouteTTL)
-			if err != nil {
-				return fmt.Errorf("routeTTL: %w", err)
-			}
+			crlRefresh = secondsOr(fc.CRLRefreshSecond, types.DefaultCRLRefresh)
+			ntpInterval = secondsOr(fc.NTPIntervalSecond, types.DefaultNTPInterval)
+			routeTTL = secondsOr(fc.RouteTTLSecond, types.DefaultRouteTTL)
 			certPEM, err := os.ReadFile(certFile)
 			if err != nil {
 				return err
@@ -320,8 +310,8 @@ func NewCommand() *cobra.Command {
 					cfg.Local = matrix.New()
 					cfg.Prefix = types.DefaultPrefix
 					cs := config.New(cfg.KV, types.DefaultPrefix)
-					cfg.ProbeInterval = cs.Duration(ctx, "probe_interval", cfg.ProbeInterval)
-					cfg.PathProbeInterval = cs.Duration(ctx, "path_probe_interval", cfg.PathProbeInterval)
+					cfg.ProbeInterval = cs.Seconds(ctx, types.ConfigProbeIntervalSecond, cfg.ProbeInterval)
+					cfg.PathProbeInterval = cs.Seconds(ctx, types.ConfigPathProbeIntervalSecond, cfg.PathProbeInterval)
 					cfg.ConfigStore = cs
 					etcdCli = cli
 				}
@@ -354,9 +344,9 @@ func NewCommand() *cobra.Command {
 	return cmd
 }
 
-func durationOr(raw string, fallback time.Duration) (time.Duration, error) {
-	if raw == "" {
-		return fallback, nil
+func secondsOr(seconds int64, fallback time.Duration) time.Duration {
+	if seconds <= 0 {
+		return fallback
 	}
-	return time.ParseDuration(raw)
+	return time.Duration(seconds) * time.Second
 }

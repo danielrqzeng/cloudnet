@@ -131,7 +131,7 @@ bash scripts/demo.sh   # 输出 hello
 - ✅ `cloudnet-mgr join`：JWT → CSR → 证书落盘
 - ✅ etcd mTLS：`--etcd-ca/--etcd-cert/--etcd-key`（join 证书可直接用）
 - ✅ 路径矩阵分发：探测结果随 `stats` 上报并在节点间 watch
-- ✅ 动态配置：watch `/config/probe_interval`、`/config/path_probe_interval` 热更新
+- ✅ 动态配置：watch `/config/probe_interval_second`、`/config/path_probe_interval_second` 热更新
 - ✅ HA Join Token：etcd 共享一次性 token（`--join-secret`）
 - ✅ CRL：吊销 API + `GET /api/v1/crl` + TLS `VerifyPeerCertificate` 校验（`--crl`）
 - ✅ TLS etcd 集成测试：`TestEtcdMTLS`
@@ -243,7 +243,7 @@ pc, _ := node.DialPacketMulti(ctx, 2, 5353, []string{
 
 ## 统一时钟
 
-三个模块都支持 `--ntp-server` / `--ntp-interval`。配置 NTP 后，启动首次对时失败会直接退出；运行期周期对时失败只记录，不退出。见 [统一时钟](docs/time-sync.md)。
+三个模块都通过 YAML 的 `ntpServer` / `ntpIntervalSecond` 配置 NTP。启动首次对时失败会直接退出；运行期周期对时失败只记录，不退出。见 [统一时钟](docs/time-sync.md)。
 
 ## 会话级质量
 

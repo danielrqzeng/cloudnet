@@ -8,24 +8,24 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/matrix"
 )
 
-func TestStoreDuration(t *testing.T) {
+func TestStoreSeconds(t *testing.T) {
 	kv := matrix.NewMemoryKV()
 	s := New(kv, "/cloudnet")
 	ctx := context.Background()
 
-	if got := s.Duration(ctx, "probe_interval", 10*time.Second); got != 10*time.Second {
+	if got := s.Seconds(ctx, "probe_interval_second", 10*time.Second); got != 10*time.Second {
 		t.Fatalf("default: %v", got)
 	}
-	if err := s.Put(ctx, "probe_interval", "2s"); err != nil {
+	if err := s.Put(ctx, "probe_interval_second", "2"); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Duration(ctx, "probe_interval", 10*time.Second); got != 2*time.Second {
+	if got := s.Seconds(ctx, "probe_interval_second", 10*time.Second); got != 2*time.Second {
 		t.Fatalf("configured: %v", got)
 	}
-	if err := s.Put(ctx, "probe_interval", "bad"); err != nil {
+	if err := s.Put(ctx, "probe_interval_second", "bad"); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Duration(ctx, "probe_interval", 10*time.Second); got != 10*time.Second {
+	if got := s.Seconds(ctx, "probe_interval_second", 10*time.Second); got != 10*time.Second {
 		t.Fatalf("fallback: %v", got)
 	}
 }

@@ -155,11 +155,11 @@ func TestConfigAPI(t *testing.T) {
 	defer ts.Close()
 	s.SetConfig(config.New(matrix.NewMemoryKV(), "/cloudnet"))
 
-	resp := doJSON(t, http.MethodPut, ts.URL+"/api/v1/config/probe_interval", "admin-token", configValue{Value: "2s"})
+	resp := doJSON(t, http.MethodPut, ts.URL+"/api/v1/config/probe_interval_second", "admin-token", configValue{Value: "2"})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("put status %d", resp.StatusCode)
 	}
-	resp = doJSON(t, http.MethodGet, ts.URL+"/api/v1/config/probe_interval", "", nil)
+	resp = doJSON(t, http.MethodGet, ts.URL+"/api/v1/config/probe_interval_second", "", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("get status %d", resp.StatusCode)
 	}
@@ -167,7 +167,7 @@ func TestConfigAPI(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Value != "2s" {
+	if got.Value != "2" {
 		t.Fatalf("got %q", got.Value)
 	}
 }

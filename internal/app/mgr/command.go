@@ -30,24 +30,24 @@ import (
 )
 
 type fileConfig struct {
-	Listen         string `yaml:"listen"`
-	AdminToken     string `yaml:"adminToken"`
-	Etcd           string `yaml:"etcd"`
-	IssueTokenFor  string `yaml:"issueTokenFor"`
-	Collector      bool   `yaml:"collector"`
-	StateDir       string `yaml:"stateDir"`
-	EtcdCA         string `yaml:"etcdCA"`
-	EtcdCert       string `yaml:"etcdCert"`
-	EtcdKey        string `yaml:"etcdKey"`
-	JoinSecret     string `yaml:"joinSecret"`
-	TLSCert        string `yaml:"tlsCert"`
-	TLSKey         string `yaml:"tlsKey"`
-	EtcdUser       string `yaml:"etcdUser"`
-	EtcdPassword   string `yaml:"etcdPassword"`
-	SessionDB      string `yaml:"sessionDB"`
-	SessionKeyFile string `yaml:"sessionKeyFile"`
-	NTPServer      string `yaml:"ntpServer"`
-	NTPInterval    string `yaml:"ntpInterval"`
+	Listen            string `yaml:"listen"`
+	AdminToken        string `yaml:"adminToken"`
+	Etcd              string `yaml:"etcd"`
+	IssueTokenFor     string `yaml:"issueTokenFor"`
+	Collector         bool   `yaml:"collector"`
+	StateDir          string `yaml:"stateDir"`
+	EtcdCA            string `yaml:"etcdCA"`
+	EtcdCert          string `yaml:"etcdCert"`
+	EtcdKey           string `yaml:"etcdKey"`
+	JoinSecret        string `yaml:"joinSecret"`
+	TLSCert           string `yaml:"tlsCert"`
+	TLSKey            string `yaml:"tlsKey"`
+	EtcdUser          string `yaml:"etcdUser"`
+	EtcdPassword      string `yaml:"etcdPassword"`
+	SessionDB         string `yaml:"sessionDB"`
+	SessionKeyFile    string `yaml:"sessionKeyFile"`
+	NTPServer         string `yaml:"ntpServer"`
+	NTPIntervalSecond int64  `yaml:"ntpIntervalSecond"`
 }
 
 func NewCommand() *cobra.Command {
@@ -89,11 +89,7 @@ func NewCommand() *cobra.Command {
 			joinSecret, tlsCert, tlsKey = fc.JoinSecret, fc.TLSCert, fc.TLSKey
 			etcdUser, etcdPass, sessionDB, keyFile = fc.EtcdUser, fc.EtcdPassword, fc.SessionDB, fc.SessionKeyFile
 			ntpServer = fc.NTPServer
-			var err error
-			ntpInterval, err = durationOr(fc.NTPInterval, types.DefaultNTPInterval)
-			if err != nil {
-				return fmt.Errorf("ntpInterval: %w", err)
-			}
+			ntpInterval = secondsOr(fc.NTPIntervalSecond, types.DefaultNTPInterval)
 			if adminToken == "" {
 				return fmt.Errorf("adminToken is required in the config")
 			}
@@ -250,9 +246,9 @@ func (p etcdProvisioner) ProvisionNode(ctx context.Context, nodeID string, index
 	return creds.User, creds.Password, nil
 }
 
-func durationOr(raw string, fallback time.Duration) (time.Duration, error) {
-	if raw == "" {
-		return fallback, nil
+func secondsOr(seconds int64, fallback time.Duration) time.Duration {
+	if seconds <= 0 {
+		return fallback
 	}
-	return time.ParseDuration(raw)
+	return time.Duration(seconds) * time.Second
 }

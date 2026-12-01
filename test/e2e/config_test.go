@@ -10,6 +10,7 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/pki"
 	"github.com/danielrqzeng/cloudnet/internal/proxy"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
 func TestDynamicProbeConfig(t *testing.T) {
@@ -45,9 +46,9 @@ func TestDynamicProbeConfig(t *testing.T) {
 	go func() { _ = pA.Run(ctx) }()
 	waitFor(t, "proxy A", func() bool { return pA.Addr() != "" && pA.PeerReadyFor(2) })
 
-	if err := cs.Put(ctx, "probe_interval", "20ms"); err != nil {
+	if err := cs.Put(ctx, types.ConfigProbeIntervalSecond, "1"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "hot probe interval", func() bool { return pA.ProbeInterval() == 20*time.Millisecond })
+	waitFor(t, "hot probe interval", func() bool { return pA.ProbeInterval() == time.Second })
 	waitFor(t, "probe after config", func() bool { return local.Has(1, 2) })
 }

@@ -32,17 +32,17 @@ func (s *Store) Watch(ctx context.Context, key string) (<-chan string, error) {
 	return s.kv.Watch(ctx, s.key(key))
 }
 
-// Duration returns the configured duration or def when absent/invalid.
-func (s *Store) Duration(ctx context.Context, key string, def time.Duration) time.Duration {
+// Seconds returns an integer-seconds configuration as a duration.
+func (s *Store) Seconds(ctx context.Context, key string, def time.Duration) time.Duration {
 	raw, ok, err := s.Get(ctx, key)
 	if err != nil || !ok {
 		return def
 	}
-	d, err := time.ParseDuration(raw)
-	if err != nil || d <= 0 {
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
 		return def
 	}
-	return d
+	return time.Duration(n) * time.Second
 }
 
 func (s *Store) Int(ctx context.Context, key string, def int) int {

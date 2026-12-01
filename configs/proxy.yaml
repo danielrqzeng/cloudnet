@@ -34,8 +34,8 @@ mgrCA: ""
 autoRenew: false
 crl: ""
 crlURL: ""
-crlRefresh: "1h"
+crlRefreshSecond: 3600
 
 ntpServer: "${CLOUDNET_NTP_SERVER}"
-ntpInterval: "1m"
-routeTTL: "10s"
+ntpIntervalSecond: 60
+routeTTLSecond: 10

@@ -18,4 +18,4 @@ tlsKey: "/etc/cloudnet/mgr-key.pem"
 joinSecret: "${CLOUDNET_JOIN_SECRET}"
 
 ntpServer: "${CLOUDNET_NTP_SERVER}"
-ntpInterval: "1m"
+ntpIntervalSecond: 60

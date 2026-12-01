@@ -95,6 +95,9 @@ const (
 const (
 	WSPath        = "/cloudnet"
 	WSSubprotocol = "cloudnet"
+
+	ConfigProbeIntervalSecond     = "probe_interval_second"
+	ConfigPathProbeIntervalSecond = "path_probe_interval_second"
 )
 
 // Default service target for endpoint demos.

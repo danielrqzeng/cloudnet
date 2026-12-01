@@ -16,20 +16,16 @@ type Clock interface {
 
 ## 使用
 
-```bash
-cloudnet-proxy \
-  --ntp-server 0.cn.pool.ntp.org \
-  --ntp-interval 1m
-
-cloudnet-endpoint --ntp-server 0.cn.pool.ntp.org ...
-cloudnet-mgr --ntp-server 0.cn.pool.ntp.org ...
+```yaml
+ntpServer: "0.cn.pool.ntp.org"
+ntpIntervalSecond: 60
 ```
 
-- 生产环境必须配置 `--ntp-server`；
+- 生产环境必须配置 `ntpServer`；
 - **启动时首次同步失败，进程直接退出**；
-- 启动成功后按 `--ntp-interval` 周期同步；
+- 启动成功后按 `ntpIntervalSecond` 秒周期同步；
 - 周期同步失败只记录 `LastError`，保留上一次 offset，不退出；
-- 未配置 `--ntp-server` 时使用主机时钟，仅用于本地 demo/开发；
+- 未配置 `ntpServer` 时使用主机时钟，仅用于本地 demo/开发；
 - `Offset()` / `LastSync()` / `LastError()` 可观测。
 
 ## 哪些时间用 NTP，哪些不用

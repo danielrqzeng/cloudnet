@@ -108,7 +108,7 @@ async function refresh(){
       stb.appendChild(tr);
     }
     document.querySelector('#topology').textContent=JSON.stringify(await (await fetch('/api/v1/topology')).json(),null,2);
-    document.querySelector('#config').textContent=JSON.stringify(await (await fetch('/api/v1/config/probe_interval')).json(),null,2);
+    document.querySelector('#config').textContent=JSON.stringify(await (await fetch('/api/v1/config/probe_interval_second')).json(),null,2);
   }catch(e){
     document.querySelector('#topology').textContent='error: '+e;
   }

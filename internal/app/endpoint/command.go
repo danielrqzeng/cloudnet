@@ -26,14 +26,14 @@ type fileConfig struct {
 	ProxyIngresses []string `yaml:"proxyIngresses"`
 	Socket         string   `yaml:"socket"`
 
-	HTTPListen  string   `yaml:"httpListen"`
-	HTTPRoutes  []string `yaml:"httpRoute"`
-	HTTPTLSCert string   `yaml:"httpTLSCert"`
-	HTTPTLSKey  string   `yaml:"httpTLSKey"`
-	HTTPMaxBody int64    `yaml:"httpMaxBody"`
-	HTTPTimeout string   `yaml:"httpTimeout"`
-	HTTPRPS     float64  `yaml:"httpRPS"`
-	HTTPBurst   int      `yaml:"httpBurst"`
+	HTTPListen        string   `yaml:"httpListen"`
+	HTTPRoutes        []string `yaml:"httpRoute"`
+	HTTPTLSCert       string   `yaml:"httpTLSCert"`
+	HTTPTLSKey        string   `yaml:"httpTLSKey"`
+	HTTPMaxBody       int64    `yaml:"httpMaxBody"`
+	HTTPTimeoutSecond int64    `yaml:"httpTimeoutSecond"`
+	HTTPRPS           float64  `yaml:"httpRPS"`
+	HTTPBurst         int      `yaml:"httpBurst"`
 
 	SessionKey        string   `yaml:"sessionKey"`
 	SessionPrivateKey string   `yaml:"sessionPrivateKey"`
@@ -42,8 +42,8 @@ type fileConfig struct {
 	KeyBundleURL      string   `yaml:"keyBundleURL"`
 	KeyWatchURL       string   `yaml:"keyWatchURL"`
 
-	NTPServer   string `yaml:"ntpServer"`
-	NTPInterval string `yaml:"ntpInterval"`
+	NTPServer         string `yaml:"ntpServer"`
+	NTPIntervalSecond int64  `yaml:"ntpIntervalSecond"`
 }
 
 func NewCommand() *cobra.Command {
@@ -79,14 +79,8 @@ func NewCommand() *cobra.Command {
 				}
 				embedPubs = append(embedPubs, k)
 			}
-			httpTimeout, err := durationOr(fc.HTTPTimeout, types.DefaultHTTPTimeout)
-			if err != nil {
-				return fmt.Errorf("httpTimeout: %w", err)
-			}
-			ntpInterval, err := durationOr(fc.NTPInterval, types.DefaultNTPInterval)
-			if err != nil {
-				return fmt.Errorf("ntpInterval: %w", err)
-			}
+			httpTimeout := secondsOr(fc.HTTPTimeoutSecond, types.DefaultHTTPTimeout)
+			ntpInterval := secondsOr(fc.NTPIntervalSecond, types.DefaultNTPInterval)
 
 			e := endpoint.New(endpoint.Config{
 				ListenAddr: fc.Listen, UDPListenAddr: fc.UDPListen,
@@ -149,9 +143,9 @@ func decodeOptional(raw string, sizes ...int) ([]byte, error) {
 	return nil, fmt.Errorf("decoded length %d is not one of %v", len(b), sizes)
 }
 
-func durationOr(raw string, fallback time.Duration) (time.Duration, error) {
-	if raw == "" {
-		return fallback, nil
+func secondsOr(seconds int64, fallback time.Duration) time.Duration {
+	if seconds <= 0 {
+		return fallback
 	}
-	return time.ParseDuration(raw)
+	return time.Duration(seconds) * time.Second
 }
