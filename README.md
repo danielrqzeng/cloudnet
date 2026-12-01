@@ -4,6 +4,8 @@
 
 当前状态：**M0–M4 已完成，可本地跑通基础 overlay 与可靠会话 demo。**
 
+> 当前三个模块的启动入口只有 `-config`（YAML）；旧的启动 flag 已移除。配置格式见 [配置方式](docs/configuration.md)。
+
 ## 快速开始
 
 要求：Go 1.24+。
