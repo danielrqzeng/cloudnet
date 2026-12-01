@@ -1,68 +1,44 @@
 # cloudnet-proxy 配置。
 # 未标注“可选”的键均为必填。${ENV} 会在 YAML 解析前渲染。
 
-# 用于路由和 etcd 的数字代理 ID。
-nodeID: 1
-# QUIC/TCP 监听地址。
-listen: "0.0.0.0:4433"
-# 两节点模式下的单个静态对端地址（可选）。
-peer: ""
-# 本地 endpoint 入口地址。
-ingress: "127.0.0.1:17000"
-# 用于 overlay 投递的本地 endpoint UDS。
-endpointSocket: "/run/cloudnet/endpoint.sock"
+nodeID: 1 # 用于路由和 etcd 的数字代理 ID。
+listen: "0.0.0.0:4433" # QUIC/TCP 监听地址。
+peer: "" # 两节点模式下的单个静态对端地址（可选）。
+ingress: "127.0.0.1:17000" # 本地 endpoint 入口地址。
+endpointSocket: "/run/cloudnet/endpoint.sock" # 用于 overlay 投递的本地 endpoint UDS。
 
-# 节点证书、私钥和 CA 路径。
-cert: "/etc/cloudnet/node.pem"
-key: "/etc/cloudnet/node-key.pem"
-ca: "/etc/cloudnet/ca.pem"
+cert: "/etc/cloudnet/node.pem" # 节点证书路径。
+key: "/etc/cloudnet/node-key.pem" # 节点私钥路径。
+ca: "/etc/cloudnet/ca.pem" # 节点 CA 路径。
 
-# 传输方式：quic、tcp、both、ws 或 all。
-transport: "quic"
-# transport=both 时优先使用的传输方式。
-preferTransport: ""
-# 不监听，只向对端拨号。
-passive: false
-# 作为跨区域中转锚点。
-transit: false
-# 向对端通告的私网/VPC 地址（可选）。
-internal: ""
-# WebSocket 监听、外部和内部地址（可选）。
-wsListen: ""
-wsExternal: ""
-wsInternal: ""
-# 写入 etcd 的额外节点标签（可选）。
-label:
+transport: "quic" # 传输方式：quic、tcp、both、ws 或 all。
+preferTransport: "" # transport=both 时优先使用的传输方式。
+passive: false # 不监听，只向对端拨号。
+transit: false # 作为跨区域中转锚点。
+internal: "" # 向对端通告的私网/VPC 地址（可选）。
+wsListen: "" # WebSocket 监听地址（可选）。
+wsExternal: "" # WebSocket 外部地址（可选）。
+wsInternal: "" # WebSocket 内部地址（可选）。
+label: # 写入 etcd 的额外节点标签（可选）。
   - "provider=${CLOUDNET_PROVIDER}"
   - "region=${CLOUDNET_REGION}"
   - "network=${CLOUDNET_NETWORK}"
 
-# etcd 端点；为空时禁用 etcd 发现。
-etcd: ""
-etcdCA: ""
-etcdCert: ""
-etcdKey: ""
-etcdUser: ""
-etcdPassword: ""
-# 写入 etcd 的可读节点 ID。
-nodeName: "proxy-1"
+etcd: "" # etcd 端点；为空时禁用 etcd 发现。
+etcdCA: "" # etcd CA 证书（可选）。
+etcdCert: "" # etcd 客户端证书（可选）。
+etcdKey: "" # etcd 客户端私钥（可选）。
+etcdUser: "" # etcd 用户名（可选）。
+etcdPassword: "" # etcd 密码（可选）。
+nodeName: "proxy-1" # 写入 etcd 的可读节点 ID。
 
-# 用于证书续期的 mgr 基础 URL（可选）。
-mgr: ""
-# 用于校验 mgr HTTPS 的 CA（可选）。
-mgrCA: ""
-# 启用后每次握手重新加载证书。
-autoRenew: false
-# 本地 CRL PEM（可选）。
-crl: ""
-# 定期拉取的 mgr CRL URL（可选）。
-crlURL: ""
-# CRL 刷新间隔，单位为整数秒。
-crlRefreshSecond: 3600
+mgr: "" # 用于证书续期的 mgr 基础 URL（可选）。
+mgrCA: "" # 用于校验 mgr HTTPS 的 CA（可选）。
+autoRenew: false # 启用后每次握手重新加载证书。
+crl: "" # 本地 CRL PEM（可选）。
+crlURL: "" # 定期拉取的 mgr CRL URL（可选）。
+crlRefreshSecond: 3600 # CRL 刷新间隔，单位为整数秒。
 
-# NTP 服务器；为空时在开发环境使用主机时钟。
-ntpServer: "${CLOUDNET_NTP_SERVER}"
-# NTP 重新同步间隔，单位为整数秒。
-ntpIntervalSecond: 60
-# 路由缓存 TTL，单位为整数秒。
-routeTTLSecond: 10
+ntpServer: "${CLOUDNET_NTP_SERVER}" # NTP 服务器；为空时在开发环境使用主机时钟。
+ntpIntervalSecond: 60 # NTP 重新同步间隔，单位为整数秒。
+routeTTLSecond: 10 # 路由缓存 TTL，单位为整数秒。

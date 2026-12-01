@@ -1,34 +1,23 @@
 # cloudnet-mgr 配置。
 # 未标注“可选”的键均为必填。${ENV} 会在 YAML 解析前渲染。
 
-# 管理 API 监听地址。
-listen: "0.0.0.0:8443"
-# 管理员 Bearer Token；必须非空。
-adminToken: "${CLOUDNET_ADMIN_TOKEN}"
-# CA 状态目录。
-stateDir: "/var/lib/cloudnet/mgr"
-# SQLite 会话存储路径；为空时禁用。
-sessionDB: "/var/lib/cloudnet/mgr/sessions.db"
-# 受信任会话密钥 JSON 路径；为空时禁用。
-sessionKeyFile: "/var/lib/cloudnet/mgr/session-keys.json"
+listen: "0.0.0.0:8443" # 管理 API 监听地址。
+adminToken: "${CLOUDNET_ADMIN_TOKEN}" # 管理员 Bearer Token；必须非空。
+stateDir: "/var/lib/cloudnet/mgr" # CA 状态目录。
+sessionDB: "/var/lib/cloudnet/mgr/sessions.db" # SQLite 会话存储路径；为空时禁用。
+sessionKeyFile: "/var/lib/cloudnet/mgr/session-keys.json" # 受信任会话密钥 JSON 路径；为空时禁用。
 
-# etcd 端点；为空时使用内存注册表。
-etcd: ""
-etcdCA: ""
-etcdCert: ""
-etcdKey: ""
-etcdUser: ""
-etcdPassword: ""
-# 配置 etcd 后运行 leader 选举的矩阵 collector。
-collector: true
+etcd: "" # etcd 端点；为空时使用内存注册表。
+etcdCA: "" # etcd CA 证书（可选）。
+etcdCert: "" # etcd 客户端证书（可选）。
+etcdKey: "" # etcd 客户端私钥（可选）。
+etcdUser: "" # etcd 用户名（可选）。
+etcdPassword: "" # etcd 密码（可选）。
+collector: true # 配置 etcd 后运行 leader 选举的矩阵 collector。
 
-# HTTPS 证书和私钥（可选）。
-tlsCert: "/etc/cloudnet/mgr.pem"
-tlsKey: "/etc/cloudnet/mgr-key.pem"
-# join token 的共享 HMAC 密钥；为空时使用临时密钥。
-joinSecret: "${CLOUDNET_JOIN_SECRET}"
+tlsCert: "/etc/cloudnet/mgr.pem" # HTTPS 证书（可选）。
+tlsKey: "/etc/cloudnet/mgr-key.pem" # HTTPS 私钥（可选）。
+joinSecret: "${CLOUDNET_JOIN_SECRET}" # join token 的共享 HMAC 密钥；为空时使用临时密钥。
 
-# NTP 服务器；为空时在开发环境使用主机时钟。
-ntpServer: "${CLOUDNET_NTP_SERVER}"
-# NTP 重新同步间隔，单位为整数秒。
-ntpIntervalSecond: 60
+ntpServer: "${CLOUDNET_NTP_SERVER}" # NTP 服务器；为空时在开发环境使用主机时钟。
+ntpIntervalSecond: 60 # NTP 重新同步间隔，单位为整数秒。

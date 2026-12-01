@@ -1,51 +1,29 @@
 # cloudnet-endpoint 配置。
 # 未标注“可选”的键均为必填。${ENV} 会在 YAML 解析前渲染。
 
-# 本地 TCP 入口地址；为空时禁用 TCP 访问。
-listen: "0.0.0.0:18080"
-# 可选的本地 UDP 入口地址。
-udpListen: ""
-# 接受连接的目标节点 ID。
-forwardNode: 2
-# 目标服务端口。
-forwardPort: 9000
-# 主要的本地代理入口地址。
-proxyIngress: "127.0.0.1:17000"
-# 额外的一跳代理候选地址（可选）。
-proxyIngresses: []
-# 用于 overlay 投递的 UDS（可选）。
-socket: "/run/cloudnet/endpoint.sock"
+listen: "0.0.0.0:18080" # 本地 TCP 入口地址；为空时禁用 TCP 访问。
+udpListen: "" # 可选的本地 UDP 入口地址。
+forwardNode: 2 # 接受连接的目标节点 ID。
+forwardPort: 9000 # 目标服务端口。
+proxyIngress: "127.0.0.1:17000" # 主要的本地代理入口地址。
+proxyIngresses: [] # 额外的一跳代理候选地址（可选）。
+socket: "/run/cloudnet/endpoint.sock" # 用于 overlay 投递的 UDS（可选）。
 
-# HTTP L7 入口地址（可选）。
-httpListen: ""
-# host/path=node:port 形式的 L7 路由（可选）。
-httpRoute: []
-# HTTP 入口 TLS 证书和私钥（可选）。
-httpTLSCert: ""
-httpTLSKey: ""
-# 最大请求体字节数；0 表示不限制。
-httpMaxBody: 0
-# 上游超时时间，单位为整数秒。
-httpTimeoutSecond: 30
-# 每秒请求数上限；0 表示不启用限流。
-httpRPS: 0
-# 限流突发大小。
-httpBurst: 1
+httpListen: "" # HTTP L7 入口地址（可选）。
+httpRoute: [] # host/path=node:port 形式的 L7 路由（可选）。
+httpTLSCert: "" # HTTP 入口 TLS 证书（可选）。
+httpTLSKey: "" # HTTP 入口 TLS 私钥（可选）。
+httpMaxBody: 0 # 最大请求体字节数；0 表示不限制。
+httpTimeoutSecond: 30 # 上游超时时间，单位为整数秒。
+httpRPS: 0 # 每秒请求数上限；0 表示不启用限流。
+httpBurst: 1 # 限流突发大小。
 
-# 端到端 PSK，base64 编码，16/24/32 字节（可选）。
-sessionKey: "${CLOUDNET_SESSION_KEY}"
-# X25519 私钥，base64 编码，32 字节（可选）。
-sessionPrivateKey: "${CLOUDNET_SESSION_PRIVATE_KEY}"
-# Ed25519 签名密钥，base64 编码，32/64 字节（可选）。
-sessionSigningKey: "${CLOUDNET_SESSION_SIGNING_KEY}"
-# 受信任的 embed 公钥，base64 编码，每个 32 字节（可选）。
-embedPublicKey: []
-# mgr 的 key-bundle URL（可选）。
-keyBundleURL: ""
-# mgr 的 key-watch SSE URL（可选）。
-keyWatchURL: ""
+sessionKey: "${CLOUDNET_SESSION_KEY}" # 端到端 PSK，base64 编码，16/24/32 字节（可选）。
+sessionPrivateKey: "${CLOUDNET_SESSION_PRIVATE_KEY}" # X25519 私钥，base64 编码，32 字节（可选）。
+sessionSigningKey: "${CLOUDNET_SESSION_SIGNING_KEY}" # Ed25519 签名密钥，base64 编码，32/64 字节（可选）。
+embedPublicKey: [] # 受信任的 embed 公钥，base64 编码，每个 32 字节（可选）。
+keyBundleURL: "" # mgr 的 key-bundle URL（可选）。
+keyWatchURL: "" # mgr 的 key-watch SSE URL（可选）。
 
-# NTP 服务器；为空时在开发环境使用主机时钟。
-ntpServer: "${CLOUDNET_NTP_SERVER}"
-# NTP 重新同步间隔，单位为整数秒。
-ntpIntervalSecond: 60
+ntpServer: "${CLOUDNET_NTP_SERVER}" # NTP 服务器；为空时在开发环境使用主机时钟。
+ntpIntervalSecond: 60 # NTP 重新同步间隔，单位为整数秒。
