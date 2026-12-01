@@ -16,10 +16,12 @@ type EtcdTokenStore struct {
 	secret []byte
 }
 
+// NewEtcdTokenStore creates an etcd-backed join-token store.
 func NewEtcdTokenStore(cli *clientv3.Client, prefix string, secret []byte) *EtcdTokenStore {
 	return &EtcdTokenStore{cli: cli, prefix: prefix, secret: secret}
 }
 
+// Issue creates a one-time join token.
 func (s *EtcdTokenStore) Issue(nodeID string, labels map[string]string, ttl time.Duration) (string, error) {
 	jti, err := randomID()
 	if err != nil {
@@ -53,6 +55,7 @@ func (s *EtcdTokenStore) Issue(nodeID string, labels map[string]string, ttl time
 	return raw, nil
 }
 
+// Consume validates and deletes a join token.
 func (s *EtcdTokenStore) Consume(raw, nodeID string) error {
 	claims := &joinClaims{}
 	tok, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (any, error) {

@@ -32,6 +32,7 @@ type Server struct {
 	started       time.Time
 }
 
+// NewServer creates a management server from its dependencies.
 func NewServer(store registry.Store, adminToken string, ca *pki.CA, tokens pki.JoinTokens, etcdEndpoints []string) *Server {
 	return &Server{
 		store:      store,
@@ -44,28 +45,38 @@ func NewServer(store registry.Store, adminToken string, ca *pki.CA, tokens pki.J
 	}
 }
 
+// SetConfig attaches the dynamic configuration store.
 func (s *Server) SetConfig(store *config.Store) { s.config = store }
 
+// SetRevocations attaches the certificate revocation store.
 func (s *Server) SetRevocations(r pki.Revocations) { s.revocations = r }
 
+// SetReady installs the readiness check used by /readyz.
 func (s *Server) SetReady(fn func(context.Context) error) { s.ready = fn }
 
+// NodeProvisioner creates per-node etcd credentials.
 type NodeProvisioner interface {
+	// ProvisionNode returns the etcd user and password for a node.
 	ProvisionNode(ctx context.Context, nodeID string, index uint32) (user, password string, err error)
 }
 
+// SetNodeProvisioner installs the etcd RBAC provisioner.
 func (s *Server) SetNodeProvisioner(p NodeProvisioner) { s.provisioner = p }
 
+// SetSessions attaches the session metadata store.
 func (s *Server) SetSessions(kv matrix.KV, prefix string) {
 	s.sessions, s.sessionPrefix = kv, prefix
 }
 
+// SetSessionStore attaches the SQLite session store.
 func (s *Server) SetSessionStore(store session.Store) { s.sessionStore = store }
 
+// SetKeyKV attaches the trusted session key store.
 func (s *Server) SetKeyKV(kv matrix.KV, prefix string) {
 	s.keys = newKVKeyRegistry(kv, prefix)
 }
 
+// SetKeyFile loads trusted session keys from a JSON file.
 func (s *Server) SetKeyFile(path string) error {
 	if path == "" {
 		return nil
@@ -74,6 +85,7 @@ func (s *Server) SetKeyFile(path string) error {
 	return nil
 }
 
+// Handler returns the management HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
@@ -110,6 +122,7 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// CleanupSessions removes session data older than retain.
 func (s *Server) CleanupSessions(ctx context.Context, retain time.Duration) error {
 	if s.sessionStore == nil {
 		return nil

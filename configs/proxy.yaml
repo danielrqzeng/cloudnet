@@ -1,41 +1,68 @@
 # cloudnet-proxy configuration.
+# All keys are required unless marked optional. ${ENV} is rendered before YAML parsing.
+
+# Numeric proxy id used in routing and etcd.
 nodeID: 1
+# QUIC/TCP listen address.
 listen: "0.0.0.0:4433"
+# Single static peer address (optional; used by two-node mode).
 peer: ""
+# Local endpoint ingress address.
 ingress: "127.0.0.1:17000"
+# Local endpoint UDS used for overlay delivery.
 endpointSocket: "/run/cloudnet/endpoint.sock"
+
+# Node certificate/key/CA paths.
 cert: "/etc/cloudnet/node.pem"
 key: "/etc/cloudnet/node-key.pem"
 ca: "/etc/cloudnet/ca.pem"
 
+# Transport: quic, tcp, both, ws, or all.
 transport: "quic"
+# Preferred transport when transport=both.
 preferTransport: ""
+# Do not listen; only dial peers.
 passive: false
+# Act as a cross-region transit anchor.
 transit: false
+# Private/VPC address advertised to peers (optional).
 internal: ""
+# WebSocket listen/external/internal addresses (optional).
 wsListen: ""
 wsExternal: ""
 wsInternal: ""
+# Extra node labels written to etcd (optional).
 label:
   - "provider=${CLOUDNET_PROVIDER}"
   - "region=${CLOUDNET_REGION}"
   - "network=${CLOUDNET_NETWORK}"
 
+# etcd endpoints; empty disables etcd discovery.
 etcd: ""
 etcdCA: ""
 etcdCert: ""
 etcdKey: ""
 etcdUser: ""
 etcdPassword: ""
+# Human-readable node id written to etcd.
 nodeName: "proxy-1"
 
+# mgr base URL for renewal (optional).
 mgr: ""
+# CA used to verify mgr HTTPS (optional).
 mgrCA: ""
+# Reload certificates per handshake when enabled.
 autoRenew: false
+# Local CRL PEM (optional).
 crl: ""
+# mgr CRL URL fetched periodically (optional).
 crlURL: ""
+# CRL refresh interval in integer seconds.
 crlRefreshSecond: 3600
 
+# NTP server; empty uses host clock in development.
 ntpServer: "${CLOUDNET_NTP_SERVER}"
+# NTP resync interval in integer seconds.
 ntpIntervalSecond: 60
+# Route cache TTL in integer seconds.
 routeTTLSecond: 10

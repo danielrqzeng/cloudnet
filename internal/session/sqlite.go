@@ -65,10 +65,12 @@ CREATE TABLE IF NOT EXISTS session_paths (
 CREATE INDEX IF NOT EXISTS idx_paths_session ON session_paths(session, updated_at);
 `
 
+// SQLiteStore persists session summaries, buckets and path stats.
 type SQLiteStore struct {
 	db *sql.DB
 }
 
+// OpenSQLite opens or creates a SQLite session store.
 func OpenSQLite(path string) (*SQLiteStore, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -98,6 +100,7 @@ func OpenSQLite(path string) (*SQLiteStore, error) {
 	return &SQLiteStore{db: db}, nil
 }
 
+// Ingest writes a telemetry batch.
 func (s *SQLiteStore) Ingest(ctx context.Context, batch Batch) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -166,6 +169,7 @@ ON CONFLICT(id,bucket_start,direction) DO UPDATE SET
 	return tx.Commit()
 }
 
+// List returns session summaries matching filter.
 func (s *SQLiteStore) List(ctx context.Context, filter Filter) ([]Stats, error) {
 	if filter.Limit <= 0 || filter.Limit > 1000 {
 		filter.Limit = 100
@@ -194,6 +198,7 @@ func (s *SQLiteStore) List(ctx context.Context, filter Filter) ([]Stats, error) 
 	return out, rows.Err()
 }
 
+// Get returns one session and its buckets.
 func (s *SQLiteStore) Get(ctx context.Context, id string) (Stats, []Bucket, error) {
 	st, err := scanStats(s.db.QueryRowContext(ctx, `SELECT id,node_id,src_node,dst_node,port,scheme,scope,start_at,end_at,duration_ms,bytes_in,bytes_out,rtt_ms,loss,close_reason FROM sessions WHERE id = ?`, id))
 	if err != nil {
@@ -220,6 +225,7 @@ FROM session_buckets WHERE id = ? ORDER BY bucket_start ASC, direction ASC`, id)
 	return st, buckets, rows.Err()
 }
 
+// Paths returns per-path samples for a session.
 func (s *SQLiteStore) Paths(ctx context.Context, sessionID uint64) ([]PathStat, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT node_id,session,addr,scope,rtt_ms,is_primary,switches,sent,retransmits,failures,in_flight,bw_kbps,cwnd,coupled_cwnd,rto_ms,updated_at
@@ -245,6 +251,7 @@ FROM session_paths WHERE session = ? ORDER BY updated_at DESC`, sessionID)
 	return out, rows.Err()
 }
 
+// Cleanup deletes session data older than before.
 func (s *SQLiteStore) Cleanup(ctx context.Context, before time.Time) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM session_buckets WHERE bucket_start < ?`, before.UnixMilli()); err != nil {
 		return err
@@ -256,6 +263,7 @@ func (s *SQLiteStore) Cleanup(ctx context.Context, before time.Time) error {
 	return err
 }
 
+// Close closes the database.
 func (s *SQLiteStore) Close() error { return s.db.Close() }
 
 type rowScanner interface {

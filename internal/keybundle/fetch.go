@@ -15,8 +15,11 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
+// Key is one trusted session signing key.
 type Key struct {
-	ID     [8]byte
+	// ID is the truncated key identifier.
+	ID [8]byte
+	// Public is the Ed25519 public key.
 	Public ed25519.PublicKey
 }
 
@@ -33,6 +36,7 @@ func Fetch(ctx context.Context, url string) ([]ed25519.PublicKey, error) {
 	return out, nil
 }
 
+// FetchWithIDs downloads keys together with their identifiers.
 func FetchWithIDs(ctx context.Context, url string) ([]Key, error) {
 	if url == "" {
 		return nil, nil

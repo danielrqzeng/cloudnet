@@ -30,26 +30,40 @@ import (
 )
 
 type fileConfig struct {
-	Listen            string `yaml:"listen"`
-	AdminToken        string `yaml:"adminToken"`
-	Etcd              string `yaml:"etcd"`
-	IssueTokenFor     string `yaml:"issueTokenFor"`
-	Collector         bool   `yaml:"collector"`
-	StateDir          string `yaml:"stateDir"`
-	EtcdCA            string `yaml:"etcdCA"`
-	EtcdCert          string `yaml:"etcdCert"`
-	EtcdKey           string `yaml:"etcdKey"`
-	JoinSecret        string `yaml:"joinSecret"`
-	TLSCert           string `yaml:"tlsCert"`
-	TLSKey            string `yaml:"tlsKey"`
-	EtcdUser          string `yaml:"etcdUser"`
-	EtcdPassword      string `yaml:"etcdPassword"`
-	SessionDB         string `yaml:"sessionDB"`
-	SessionKeyFile    string `yaml:"sessionKeyFile"`
-	NTPServer         string `yaml:"ntpServer"`
-	NTPIntervalSecond int64  `yaml:"ntpIntervalSecond"`
+	// Listen is the HTTP management API listen address.
+	Listen string `yaml:"listen"`
+	// AdminToken authenticates admin API calls. It must not be empty.
+	AdminToken string `yaml:"adminToken"`
+	// Etcd is the comma-separated etcd endpoint list.
+	Etcd string `yaml:"etcd"`
+	// IssueTokenFor prints a one-hour join token for this node at startup.
+	IssueTokenFor string `yaml:"issueTokenFor"`
+	// Collector starts the leader-elected matrix collector when etcd is set.
+	Collector bool `yaml:"collector"`
+	// StateDir stores the CA certificate and key.
+	StateDir string `yaml:"stateDir"`
+	// EtcdCA, EtcdCert, EtcdKey, EtcdUser and EtcdPassword authenticate to etcd.
+	EtcdCA       string `yaml:"etcdCA"`
+	EtcdCert     string `yaml:"etcdCert"`
+	EtcdKey      string `yaml:"etcdKey"`
+	EtcdUser     string `yaml:"etcdUser"`
+	EtcdPassword string `yaml:"etcdPassword"`
+	// JoinSecret is the shared HMAC secret for join tokens.
+	JoinSecret string `yaml:"joinSecret"`
+	// TLSCert and TLSKey enable the HTTPS management API.
+	TLSCert string `yaml:"tlsCert"`
+	TLSKey  string `yaml:"tlsKey"`
+	// SessionDB is the SQLite session store path; empty disables it.
+	SessionDB string `yaml:"sessionDB"`
+	// SessionKeyFile is the trusted session key JSON path; empty disables it.
+	SessionKeyFile string `yaml:"sessionKeyFile"`
+	// NTPServer is the NTP server. Empty uses the host clock in development.
+	NTPServer string `yaml:"ntpServer"`
+	// NTPIntervalSecond is the NTP resync interval in integer seconds.
+	NTPIntervalSecond int64 `yaml:"ntpIntervalSecond"`
 }
 
+// NewCommand builds the cloudnet-mgr command. Startup is configured only by YAML.
 func NewCommand() *cobra.Command {
 	var (
 		configFile  string
@@ -238,6 +252,7 @@ type etcdProvisioner struct {
 	prefix string
 }
 
+// ProvisionNode creates per-node etcd credentials.
 func (p etcdProvisioner) ProvisionNode(ctx context.Context, nodeID string, index uint32) (string, string, error) {
 	creds, err := etcdrbac.New(p.cli, p.prefix).ProvisionNode(ctx, nodeID, index)
 	if err != nil {
@@ -246,6 +261,7 @@ func (p etcdProvisioner) ProvisionNode(ctx context.Context, nodeID string, index
 	return creds.User, creds.Password, nil
 }
 
+// secondsOr converts integer seconds to a duration, using fallback for zero or negative values.
 func secondsOr(seconds int64, fallback time.Duration) time.Duration {
 	if seconds <= 0 {
 		return fallback

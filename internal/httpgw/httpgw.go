@@ -17,27 +17,42 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
+// Route maps an HTTP host/path to an overlay node and port.
 type Route struct {
-	Host       string
+	// Host is the optional request host.
+	Host string
+	// PathPrefix is the optional path prefix.
 	PathPrefix string
-	Node       uint32
-	Port       uint16
+	// Node is the destination node id.
+	Node uint32
+	// Port is the destination service port.
+	Port uint16
 }
 
+// Config contains HTTP gateway options.
 type Config struct {
-	ListenAddr      string
-	ProxyIngress    string
-	Routes          []Route
-	DefaultNode     uint32
-	DefaultPort     uint16
-	TLSCertFile     string
-	TLSKeyFile      string
-	MaxBodyBytes    int64
+	// ListenAddr is the HTTP ingress address.
+	ListenAddr string
+	// ProxyIngress is the local proxy ingress.
+	ProxyIngress string
+	// Routes are explicit host/path mappings.
+	Routes []Route
+	// DefaultNode and DefaultPort are used when no route matches.
+	DefaultNode uint32
+	DefaultPort uint16
+	// TLSCertFile and TLSKeyFile enable HTTPS.
+	TLSCertFile string
+	TLSKeyFile  string
+	// MaxBodyBytes limits request bodies; zero means unlimited.
+	MaxBodyBytes int64
+	// UpstreamTimeout bounds the overlay request.
 	UpstreamTimeout time.Duration
-	RequestsPerSec  float64
-	Burst           int
+	// RequestsPerSec and Burst configure rate limiting.
+	RequestsPerSec float64
+	Burst          int
 }
 
+// Gateway is the HTTP L7 ingress.
 type Gateway struct {
 	cfg     Config
 	mu      sync.Mutex
@@ -45,6 +60,7 @@ type Gateway struct {
 	limiter *rate.Limiter
 }
 
+// New creates an HTTP gateway.
 func New(cfg Config) *Gateway {
 	g := &Gateway{cfg: cfg}
 	if cfg.RequestsPerSec > 0 {
@@ -57,6 +73,7 @@ func New(cfg Config) *Gateway {
 	return g
 }
 
+// Addr returns the bound listen address.
 func (g *Gateway) Addr() string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -66,6 +83,7 @@ func (g *Gateway) Addr() string {
 	return g.ln.Addr().String()
 }
 
+// Run starts the HTTP gateway and blocks until it stops.
 func (g *Gateway) Run(ctx context.Context) error {
 	ln, err := net.Listen("tcp", g.cfg.ListenAddr)
 	if err != nil {
@@ -137,6 +155,7 @@ func hostMatch(pattern, host string) bool {
 	return pattern == host
 }
 
+// Handler returns the gateway HTTP handler.
 func (g *Gateway) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
@@ -188,6 +207,7 @@ type overlayTransport struct {
 	port    uint16
 }
 
+// RoundTrip forwards one request through the overlay.
 func (t *overlayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	conn, err := net.DialTimeout("tcp", t.ingress, 5*time.Second)
 	if err != nil {
@@ -223,6 +243,7 @@ type connBody struct {
 	once sync.Once
 }
 
+// Close closes the underlying overlay connection.
 func (b *connBody) Close() error {
 	var err error
 	b.once.Do(func() { err = b.conn.Close() })

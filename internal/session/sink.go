@@ -17,6 +17,7 @@ type HTTPSink struct {
 	done   chan struct{}
 }
 
+// NewHTTPSink creates a batched HTTP telemetry sink.
 func NewHTTPSink(url string, client *http.Client) *HTTPSink {
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
@@ -27,6 +28,7 @@ func NewHTTPSink(url string, client *http.Client) *HTTPSink {
 	return s
 }
 
+// Write posts one telemetry batch.
 func (s *HTTPSink) Write(batch Batch) {
 	select {
 	case s.ch <- batch:
@@ -63,6 +65,7 @@ func (s *HTTPSink) post(ctx context.Context, batch Batch) {
 	}
 }
 
+// Close flushes and stops the sink.
 func (s *HTTPSink) Close() {
 	s.cancel()
 	<-s.done
@@ -73,10 +76,12 @@ type MemorySink struct {
 	Batches chan Batch
 }
 
+// NewMemorySink creates an in-memory telemetry sink for tests.
 func NewMemorySink() *MemorySink {
 	return &MemorySink{Batches: make(chan Batch, 128)}
 }
 
+// Write stores a batch in memory.
 func (s *MemorySink) Write(batch Batch) {
 	select {
 	case s.Batches <- batch:

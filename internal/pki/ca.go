@@ -22,6 +22,7 @@ type CA struct {
 	CertPEM []byte
 }
 
+// NewCA creates a new self-signed CA.
 func NewCA(commonName string) (*CA, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

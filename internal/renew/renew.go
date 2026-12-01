@@ -19,13 +19,20 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/pki"
 )
 
+// Config controls certificate renewal.
 type Config struct {
-	MgrURL      string
-	MgrCA       string
-	StateDir    string
+	// MgrURL is the management API base URL.
+	MgrURL string
+	// MgrCA is the CA used to verify the management API.
+	MgrCA string
+	// StateDir contains node.pem and node-key.pem.
+	StateDir string
+	// RenewBefore is the renewal window before expiry.
 	RenewBefore time.Duration
-	Interval    time.Duration
-	Force       bool
+	// Interval is the retry/check interval.
+	Interval time.Duration
+	// Force renews even when not inside the renewal window.
+	Force bool
 }
 
 type request struct {
@@ -142,6 +149,7 @@ func Once(ctx context.Context, cfg Config) (bool, error) {
 	return true, nil
 }
 
+// Run periodically renews the node certificate until ctx is canceled.
 func Run(ctx context.Context, cfg Config) {
 	if cfg.Interval <= 0 {
 		cfg.Interval = time.Hour

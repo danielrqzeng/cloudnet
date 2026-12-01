@@ -11,4 +11,5 @@ type Clock interface {
 // System uses the host clock.
 type System struct{}
 
+// Now returns the current host time in UTC.
 func (System) Now() time.Time { return time.Now().UTC() }

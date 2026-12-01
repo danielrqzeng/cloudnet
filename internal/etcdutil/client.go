@@ -41,10 +41,12 @@ func TLSConfig(caFile, certFile, keyFile string) (*tls.Config, error) {
 	return cfg, nil
 }
 
+// New creates an etcd client with optional mTLS.
 func New(endpoints []string, caFile, certFile, keyFile string) (*clientv3.Client, error) {
 	return NewWithAuth(endpoints, caFile, certFile, keyFile, "", "")
 }
 
+// NewWithAuth creates an etcd client with optional mTLS and username/password.
 func NewWithAuth(endpoints []string, caFile, certFile, keyFile, username, password string) (*clientv3.Client, error) {
 	tlsCfg, err := TLSConfig(caFile, certFile, keyFile)
 	if err != nil {

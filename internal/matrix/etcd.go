@@ -14,13 +14,16 @@ type EtcdKV struct {
 	cli *clientv3.Client
 }
 
+// NewEtcdKV wraps an etcd client as a matrix KV.
 func NewEtcdKV(cli *clientv3.Client) *EtcdKV { return &EtcdKV{cli: cli} }
 
+// Put stores a value in etcd.
 func (e *EtcdKV) Put(ctx context.Context, key, value string) error {
 	_, err := e.cli.Put(ctx, key, value)
 	return err
 }
 
+// Get returns a value from etcd.
 func (e *EtcdKV) Get(ctx context.Context, key string) (string, bool, error) {
 	resp, err := e.cli.Get(ctx, key)
 	if err != nil {
@@ -32,6 +35,7 @@ func (e *EtcdKV) Get(ctx context.Context, key string) (string, bool, error) {
 	return string(resp.Kvs[0].Value), true, nil
 }
 
+// List returns keys under a prefix.
 func (e *EtcdKV) List(ctx context.Context, prefix string) (map[string]string, error) {
 	resp, err := e.cli.Get(ctx, prefix, clientv3.WithPrefix())
 	if err != nil {
@@ -44,6 +48,7 @@ func (e *EtcdKV) List(ctx context.Context, prefix string) (map[string]string, er
 	return out, nil
 }
 
+// WatchPrefix signals changes under a prefix.
 func (e *EtcdKV) WatchPrefix(ctx context.Context, prefix string) (<-chan struct{}, error) {
 	ch := make(chan struct{}, 1)
 	wch := e.cli.Watch(ctx, prefix, clientv3.WithPrefix())
@@ -63,6 +68,7 @@ func (e *EtcdKV) WatchPrefix(ctx context.Context, prefix string) (<-chan struct{
 	return ch, nil
 }
 
+// Watch streams value changes for a key.
 func (e *EtcdKV) Watch(ctx context.Context, key string) (<-chan string, error) {
 	ch := make(chan string, 8)
 	resp, err := e.cli.Get(ctx, key)
@@ -100,6 +106,7 @@ type EtcdCollector struct {
 	paths    *PathStore
 }
 
+// NewEtcdCollector creates a leader-elected matrix collector.
 func NewEtcdCollector(cli *clientv3.Client, prefix string, interval time.Duration, paths *PathStore) *EtcdCollector {
 	if interval <= 0 {
 		interval = 10 * time.Second
@@ -107,6 +114,7 @@ func NewEtcdCollector(cli *clientv3.Client, prefix string, interval time.Duratio
 	return &EtcdCollector{cli: cli, prefix: prefix, interval: interval, paths: paths}
 }
 
+// Run collects matrix data until ctx is canceled.
 func (c *EtcdCollector) Run(ctx context.Context) {
 	kv := NewEtcdKV(c.cli)
 	for {

@@ -19,14 +19,23 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
+// Config controls the join flow.
 type Config struct {
-	MgrURL     string
-	Token      string
-	NodeID     string
-	Index      uint32
-	Inner      model.Inner
-	StateDir   string
-	MgrCA      string
+	// MgrURL is the management API base URL.
+	MgrURL string
+	// Token is the one-time join JWT.
+	Token string
+	// NodeID is the registered node name.
+	NodeID string
+	// Index is the numeric node id.
+	Index uint32
+	// Inner is the advertised transport address.
+	Inner model.Inner
+	// StateDir receives the issued certificate and key.
+	StateDir string
+	// MgrCA verifies the management API certificate.
+	MgrCA string
+	// HTTPClient optionally overrides the default HTTP client.
 	HTTPClient *http.Client
 }
 
@@ -64,6 +73,7 @@ func mgrClient(caFile string) (*http.Client, error) {
 	}, nil
 }
 
+// Run joins the network and writes the issued node certificate.
 func Run(ctx context.Context, cfg Config) error {
 	if cfg.Inner.Scheme == "" {
 		cfg.Inner.Scheme = types.TransportQUIC

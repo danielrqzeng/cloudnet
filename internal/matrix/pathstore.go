@@ -18,16 +18,19 @@ type PathStore struct {
 	paths map[topology.Edge]PathMetrics
 }
 
+// NewPathStore creates an empty path metric store.
 func NewPathStore() *PathStore {
 	return &PathStore{paths: make(map[topology.Edge]PathMetrics)}
 }
 
+// Observe records a path measurement.
 func (s *PathStore) Observe(from, to uint32, rttMs, loss float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.paths[topology.Edge{From: from, To: to}] = PathMetrics{RTTms: rttMs, Loss: loss}
 }
 
+// Get returns path metrics.
 func (s *PathStore) Get(from, to uint32) (PathMetrics, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -35,6 +38,7 @@ func (s *PathStore) Get(from, to uint32) (PathMetrics, bool) {
 	return m, ok
 }
 
+// Snapshot returns a copy of all path metrics.
 func (s *PathStore) Snapshot() map[topology.Edge]PathMetrics {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

@@ -25,6 +25,7 @@ type Discovery struct {
 	known         map[string]uint32
 }
 
+// NewDiscovery creates a simple peer discovery watcher.
 func NewDiscovery(cli *clientv3.Client, prefix string, self uint32, add func(uint32, string)) *Discovery {
 	return &Discovery{cli: cli, prefix: prefix, self: self, add: add}
 }
@@ -34,6 +35,7 @@ func NewDiscoveryCandidates(cli *clientv3.Client, prefix string, self uint32, se
 	return NewDiscoveryCandidatesWithRemove(cli, prefix, self, selfLabels, add, nil)
 }
 
+// NewDiscoveryCandidatesWithRemove creates a candidate watcher with removal callbacks.
 func NewDiscoveryCandidatesWithRemove(cli *clientv3.Client, prefix string, self uint32, selfLabels map[string]string, add func(uint32, []proxy.Candidate), remove func(uint32)) *Discovery {
 	return &Discovery{
 		cli: cli, prefix: prefix, self: self, selfLabels: selfLabels,
@@ -41,6 +43,7 @@ func NewDiscoveryCandidatesWithRemove(cli *clientv3.Client, prefix string, self 
 	}
 }
 
+// Run watches registrations until ctx is canceled.
 func (d *Discovery) Run(ctx context.Context) {
 	d.list(ctx)
 	wch := d.cli.Watch(ctx, d.prefix+"/nodes/", clientv3.WithPrefix())

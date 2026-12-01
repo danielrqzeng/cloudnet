@@ -12,6 +12,7 @@ type PrefixWatcher interface {
 	WatchPrefix(ctx context.Context, prefix string) (<-chan struct{}, error)
 }
 
+// KV is the minimal key-value store used by matrix distribution.
 type KV interface {
 	Put(ctx context.Context, key, value string) error
 	Get(ctx context.Context, key string) (string, bool, error)
@@ -27,6 +28,7 @@ type MemoryKV struct {
 	prefixWatchers map[string][]chan struct{}
 }
 
+// NewMemoryKV creates an in-memory KV.
 func NewMemoryKV() *MemoryKV {
 	return &MemoryKV{
 		values: make(map[string]string), watchers: make(map[string][]chan string),
@@ -34,6 +36,7 @@ func NewMemoryKV() *MemoryKV {
 	}
 }
 
+// Put stores a value and notifies watchers.
 func (m *MemoryKV) Put(_ context.Context, key, value string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -58,6 +61,7 @@ func (m *MemoryKV) Put(_ context.Context, key, value string) error {
 	return nil
 }
 
+// WatchPrefix signals changes under a prefix.
 func (m *MemoryKV) WatchPrefix(ctx context.Context, prefix string) (<-chan struct{}, error) {
 	ch := make(chan struct{}, 1)
 	m.mu.Lock()
@@ -79,6 +83,7 @@ func (m *MemoryKV) WatchPrefix(ctx context.Context, prefix string) (<-chan struc
 	return ch, nil
 }
 
+// Get returns a value.
 func (m *MemoryKV) Get(_ context.Context, key string) (string, bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -86,6 +91,7 @@ func (m *MemoryKV) Get(_ context.Context, key string) (string, bool, error) {
 	return v, ok, nil
 }
 
+// List returns all keys under a prefix.
 func (m *MemoryKV) List(_ context.Context, prefix string) (map[string]string, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -98,6 +104,7 @@ func (m *MemoryKV) List(_ context.Context, prefix string) (map[string]string, er
 	return out, nil
 }
 
+// Watch streams value changes for a key.
 func (m *MemoryKV) Watch(ctx context.Context, key string) (<-chan string, error) {
 	ch := make(chan string, 1)
 	m.mu.Lock()

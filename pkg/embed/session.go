@@ -118,6 +118,7 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 	return s, nil
 }
 
+// PathStat is one per-path transport sample for an embed session.
 type PathStat struct {
 	Addr        string
 	RTT         time.Duration
@@ -843,6 +844,7 @@ func (s *sessionConn) retransmitOnce() {
 	}
 }
 
+// Write sends bytes over the reliable overlay session.
 func (s *sessionConn) Write(b []byte) (int, error) {
 	done := 0
 	for done < len(b) {
@@ -928,6 +930,7 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
+// Read receives bytes from the reliable overlay session.
 func (s *sessionConn) Read(b []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -943,6 +946,7 @@ func (s *sessionConn) Read(b []byte) (int, error) {
 	return s.readBuf.Read(b)
 }
 
+// CloseWrite half-closes the sending side and waits for FIN-ACK.
 func (s *sessionConn) CloseWrite() error {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -979,6 +983,7 @@ func (s *sessionConn) CloseWrite() error {
 	return nil
 }
 
+// Close closes the session and its proxy connection.
 func (s *sessionConn) Close() error {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -1035,6 +1040,7 @@ func (s *sessionConn) Close() error {
 	return nil
 }
 
+// PathStats returns current per-path transport samples.
 func (s *sessionConn) PathStats() []PathStat {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1050,10 +1056,19 @@ func (s *sessionConn) PathStats() []PathStat {
 	return out
 }
 
+// LocalAddr reports a synthetic session address.
 func (s *sessionConn) LocalAddr() net.Addr { return packetAddr(fmt.Sprintf("session-%d", s.id)) }
+
+// RemoteAddr reports the destination node and port.
 func (s *sessionConn) RemoteAddr() net.Addr {
 	return packetAddr(fmt.Sprintf("node-%d:%d", s.nodeID, s.port))
 }
-func (s *sessionConn) SetDeadline(time.Time) error      { return nil }
-func (s *sessionConn) SetReadDeadline(time.Time) error  { return nil }
+
+// SetDeadline is a no-op; deadlines are handled internally.
+func (s *sessionConn) SetDeadline(time.Time) error { return nil }
+
+// SetReadDeadline is a no-op.
+func (s *sessionConn) SetReadDeadline(time.Time) error { return nil }
+
+// SetWriteDeadline is a no-op.
 func (s *sessionConn) SetWriteDeadline(time.Time) error { return nil }

@@ -33,6 +33,7 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
+// fetchCRL downloads a CRL with a bounded response body.
 func fetchCRL(ctx context.Context, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -49,6 +50,7 @@ func fetchCRL(ctx context.Context, url string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 }
 
+// mgrHTTPClient builds an HTTP client that trusts the configured mgr CA.
 func mgrHTTPClient(caFile string) (*http.Client, error) {
 	tr := &http.Transport{}
 	if caFile != "" {
@@ -66,41 +68,68 @@ func mgrHTTPClient(caFile string) (*http.Client, error) {
 }
 
 type fileConfig struct {
-	NodeID            uint32   `yaml:"nodeID"`
-	Listen            string   `yaml:"listen"`
-	Peer              string   `yaml:"peer"`
-	Ingress           string   `yaml:"ingress"`
-	EndpointSocket    string   `yaml:"endpointSocket"`
-	Cert              string   `yaml:"cert"`
-	Key               string   `yaml:"key"`
-	CA                string   `yaml:"ca"`
-	Etcd              string   `yaml:"etcd"`
-	NodeName          string   `yaml:"nodeName"`
-	Internal          string   `yaml:"internal"`
-	WSListen          string   `yaml:"wsListen"`
-	WSExternal        string   `yaml:"wsExternal"`
-	WSInternal        string   `yaml:"wsInternal"`
-	Label             []string `yaml:"label"`
-	Transit           bool     `yaml:"transit"`
-	Transport         string   `yaml:"transport"`
-	PreferTransport   string   `yaml:"preferTransport"`
-	Passive           bool     `yaml:"passive"`
-	EtcdCA            string   `yaml:"etcdCA"`
-	EtcdCert          string   `yaml:"etcdCert"`
-	EtcdKey           string   `yaml:"etcdKey"`
-	EtcdUser          string   `yaml:"etcdUser"`
-	EtcdPassword      string   `yaml:"etcdPassword"`
-	CRL               string   `yaml:"crl"`
-	Mgr               string   `yaml:"mgr"`
-	AutoRenew         bool     `yaml:"autoRenew"`
-	CRLURL            string   `yaml:"crlURL"`
-	MgrCA             string   `yaml:"mgrCA"`
-	CRLRefreshSecond  int64    `yaml:"crlRefreshSecond"`
-	NTPServer         string   `yaml:"ntpServer"`
-	NTPIntervalSecond int64    `yaml:"ntpIntervalSecond"`
-	RouteTTLSecond    int64    `yaml:"routeTTLSecond"`
+	// NodeID is the numeric proxy id used in etcd and frame routing.
+	NodeID uint32 `yaml:"nodeID"`
+	// Listen is the QUIC/TCP listen address.
+	Listen string `yaml:"listen"`
+	// Peer is a single static peer address for the simple two-node mode.
+	Peer string `yaml:"peer"`
+	// Ingress is the local endpoint ingress address.
+	Ingress string `yaml:"ingress"`
+	// EndpointSocket is the local endpoint UDS used for overlay delivery.
+	EndpointSocket string `yaml:"endpointSocket"`
+	// Cert, Key and CA are the node certificate material paths.
+	Cert string `yaml:"cert"`
+	Key  string `yaml:"key"`
+	CA   string `yaml:"ca"`
+	// Etcd is the comma-separated etcd endpoint list.
+	Etcd string `yaml:"etcd"`
+	// NodeName is the human-readable node id written to etcd.
+	NodeName string `yaml:"nodeName"`
+	// Internal is the private/VPC address advertised to peers.
+	Internal string `yaml:"internal"`
+	// WSListen is the optional WebSocket listen address.
+	WSListen string `yaml:"wsListen"`
+	// WSExternal and WSInternal are WebSocket addresses advertised to peers.
+	WSExternal string `yaml:"wsExternal"`
+	WSInternal string `yaml:"wsInternal"`
+	// Label are additional node labels written to etcd.
+	Label []string `yaml:"label"`
+	// Transit marks this proxy as a cross-region transit anchor.
+	Transit bool `yaml:"transit"`
+	// Transport selects quic, tcp, both, ws, or all.
+	Transport string `yaml:"transport"`
+	// PreferTransport selects the preferred transport when Transport is both.
+	PreferTransport string `yaml:"preferTransport"`
+	// Passive disables listening and only dials configured peers.
+	Passive bool `yaml:"passive"`
+	// EtcdCA, EtcdCert, EtcdKey, EtcdUser and EtcdPassword authenticate to etcd.
+	EtcdCA       string `yaml:"etcdCA"`
+	EtcdCert     string `yaml:"etcdCert"`
+	EtcdKey      string `yaml:"etcdKey"`
+	EtcdUser     string `yaml:"etcdUser"`
+	EtcdPassword string `yaml:"etcdPassword"`
+	// CRL is a local CRL PEM used to verify peer certificates.
+	CRL string `yaml:"crl"`
+	// Mgr is the mgr base URL used for certificate renewal.
+	Mgr string `yaml:"mgr"`
+	// AutoRenew reloads certificates per handshake when enabled.
+	AutoRenew bool `yaml:"autoRenew"`
+	// CRLURL is the mgr CRL URL fetched periodically.
+	CRLURL string `yaml:"crlURL"`
+	// MgrCA is the CA used to verify the mgr HTTPS endpoint.
+	MgrCA string `yaml:"mgrCA"`
+	// CRLRefreshSecond is the CRL refresh interval in integer seconds.
+	CRLRefreshSecond int64 `yaml:"crlRefreshSecond"`
+	// NTPServer is the NTP server. Empty uses the host clock in development.
+	NTPServer string `yaml:"ntpServer"`
+	// NTPIntervalSecond is the NTP resync interval in integer seconds.
+	NTPIntervalSecond int64 `yaml:"ntpIntervalSecond"`
+	// RouteTTLSecond is the route-cache TTL in integer seconds.
+	RouteTTLSecond int64 `yaml:"routeTTLSecond"`
 }
 
+// NewCommand builds the cloudnet-proxy command. Startup is configured only by YAML.
 func NewCommand() *cobra.Command {
 	var (
 		configFile      string
@@ -344,6 +373,7 @@ func NewCommand() *cobra.Command {
 	return cmd
 }
 
+// secondsOr converts integer seconds to a duration, using fallback for zero or negative values.
 func secondsOr(seconds int64, fallback time.Duration) time.Duration {
 	if seconds <= 0 {
 		return fallback

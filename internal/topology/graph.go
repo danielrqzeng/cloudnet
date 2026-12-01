@@ -8,49 +8,66 @@ import (
 )
 
 var (
-	ErrNoPath      = errors.New("no path")
+	// ErrNoPath means no route exists between the two nodes.
+	ErrNoPath = errors.New("no path")
+	// ErrTooManyHops means the route exceeded MaxHops.
 	ErrTooManyHops = errors.New("too many hops")
 )
 
+// MaxHops bounds the source-route length and frame TTL.
 const MaxHops = 8
 
+// Metrics is the cost input for one directed edge.
 type Metrics struct {
-	RTTms  float64
-	Loss   float64
+	// RTTms is the measured round-trip time in milliseconds.
+	RTTms float64
+	// Loss is the measured packet loss ratio.
+	Loss float64
+	// Jitter is the measured jitter in milliseconds.
 	Jitter float64
-	Cost   float64 // policy weight, preserved across probe updates
+	// Cost is a policy weight preserved across probe updates.
+	Cost float64
 }
 
+// Weight combines latency, loss, jitter, and policy cost.
 func (m Metrics) Weight() float64 {
 	return m.RTTms + m.Loss*1000 + m.Jitter*0.5 + m.Cost
 }
 
+// Edge is a directed graph edge.
 type Edge struct {
+	// From is the source node id.
 	From uint32
-	To   uint32
+	// To is the destination node id.
+	To uint32
 }
 
+// Graph stores directed edge metrics.
 type Graph struct {
 	mu    sync.RWMutex
 	links map[Edge]Metrics
 }
 
+// New creates an empty graph.
 func New() *Graph {
 	return &Graph{links: make(map[Edge]Metrics)}
 }
 
+// SetLink inserts or updates a directed edge.
 func (g *Graph) SetLink(from, to uint32, m Metrics) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.links[Edge{from, to}] = m
 }
 
+// RemoveLink deletes a directed edge.
 func (g *Graph) RemoveLink(from, to uint32) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.links, Edge{from, to})
 }
 
+// Metrics returns the metrics for a directed edge.
 func (g *Graph) Metrics(from, to uint32) (Metrics, bool) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
@@ -161,10 +178,19 @@ type item struct {
 
 type priorityQueue []item
 
-func (pq priorityQueue) Len() int           { return len(pq) }
+// Len implements heap.Interface.
+func (pq priorityQueue) Len() int { return len(pq) }
+
+// Less implements heap.Interface.
 func (pq priorityQueue) Less(i, j int) bool { return pq[i].dist < pq[j].dist }
-func (pq priorityQueue) Swap(i, j int)      { pq[i], pq[j] = pq[j], pq[i] }
-func (pq *priorityQueue) Push(x any)        { *pq = append(*pq, x.(item)) }
+
+// Swap implements heap.Interface.
+func (pq priorityQueue) Swap(i, j int) { pq[i], pq[j] = pq[j], pq[i] }
+
+// Push implements heap.Interface.
+func (pq *priorityQueue) Push(x any) { *pq = append(*pq, x.(item)) }
+
+// Pop implements heap.Interface.
 func (pq *priorityQueue) Pop() any {
 	old := *pq
 	n := len(old)

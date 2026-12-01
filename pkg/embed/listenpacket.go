@@ -51,6 +51,7 @@ type leasePacketConn struct {
 	closeOnce sync.Once
 }
 
+// ReadFrom receives one datagram from the lease socket.
 func (p *leasePacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	buf := make([]byte, 65535)
 	n, relay, err := p.data.ReadFromUDP(buf)
@@ -67,6 +68,7 @@ func (p *leasePacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	return copy(b, payload), client, nil
 }
 
+// WriteTo sends one datagram through the lease socket.
 func (p *leasePacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 	client, ok := addr.(*net.UDPAddr)
 	if !ok {
@@ -88,6 +90,7 @@ func (p *leasePacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 	return len(b), nil
 }
 
+// Close releases the packet lease.
 func (p *leasePacketConn) Close() error {
 	var err error
 	p.closeOnce.Do(func() {
@@ -99,10 +102,16 @@ func (p *leasePacketConn) Close() error {
 	return err
 }
 
+// LocalAddr returns the bound address.
 func (p *leasePacketConn) LocalAddr() net.Addr { return p.addr }
 
-func (p *leasePacketConn) SetDeadline(t time.Time) error      { return p.data.SetDeadline(t) }
-func (p *leasePacketConn) SetReadDeadline(t time.Time) error  { return p.data.SetReadDeadline(t) }
+// SetDeadline sets the socket deadline.
+func (p *leasePacketConn) SetDeadline(t time.Time) error { return p.data.SetDeadline(t) }
+
+// SetReadDeadline sets the read deadline.
+func (p *leasePacketConn) SetReadDeadline(t time.Time) error { return p.data.SetReadDeadline(t) }
+
+// SetWriteDeadline sets the write deadline.
 func (p *leasePacketConn) SetWriteDeadline(t time.Time) error { return p.data.SetWriteDeadline(t) }
 
 func encodeLeasePacket(client *net.UDPAddr, payload []byte) []byte {

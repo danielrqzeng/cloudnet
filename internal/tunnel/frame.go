@@ -59,20 +59,31 @@ var (
 // Frame is the overlay wire format. The fixed header is 40 bytes; the TLV
 // block carries the source route (hop list).
 type Frame struct {
+	// Version is the wire version.
 	Version uint8
-	Type    uint8
-	Flags   uint16
+	// Type is Open, Data, Fin, Ping, Pong, Rst, Datagram or DatagramStats.
+	Type uint8
+	// Flags carries hop-by-hop, UDP, encryption and authentication bits.
+	Flags uint16
+	// Session is the overlay session id.
 	Session uint64
-	Stream  uint32
-	Seq     uint32
+	// Stream is the UDP packet timestamp or stream id.
+	Stream uint32
+	// Seq is the datagram/reliable sequence number.
+	Seq uint32
+	// DstNode and SrcNode identify the destination and source.
 	DstNode uint32
 	SrcNode uint32
-	TTL     uint8
-	Hops    uint8
+	// TTL and Hops bound and count source-route hops.
+	TTL  uint8
+	Hops uint8
+	// HopList is the remaining source route.
 	HopList []uint32
+	// Payload is the frame body.
 	Payload []byte
 }
 
+// Encode serializes a frame with its fixed header and TLV block.
 func Encode(f Frame) ([]byte, error) {
 	if f.Version == 0 {
 		f.Version = Version
@@ -103,6 +114,7 @@ func Encode(f Frame) ([]byte, error) {
 	return buf, nil
 }
 
+// Decode parses and validates a wire frame.
 func Decode(b []byte) (Frame, error) {
 	if len(b) < HeaderSize {
 		return Frame{}, ErrShortFrame
@@ -181,6 +193,7 @@ func decodeTLV(b []byte) ([]uint32, error) {
 }
 
 // PortPayload encodes the target service port in an OPEN frame payload.
+// PortPayload encodes a port as a 2-byte payload.
 func PortPayload(port uint16) []byte {
 	b := make([]byte, 2)
 	binary.BigEndian.PutUint16(b, port)
@@ -188,6 +201,7 @@ func PortPayload(port uint16) []byte {
 }
 
 // ParsePort decodes the target service port from an OPEN frame payload.
+// ParsePort decodes a 2-byte port payload.
 func ParsePort(b []byte) (uint16, error) {
 	if len(b) < 2 {
 		return 0, ErrShortFrame

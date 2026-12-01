@@ -5,10 +5,13 @@ import "encoding/binary"
 // SACKRange is an inclusive range of received sequence numbers above the
 // cumulative ACK.
 type SACKRange struct {
+	// Start is the first received sequence in the range.
 	Start uint32
-	End   uint32
+	// End is the last received sequence in the range.
+	End uint32
 }
 
+// EncodeSACK encodes up to 128 inclusive sequence ranges.
 func EncodeSACK(ranges []SACKRange) []byte {
 	if len(ranges) > 128 {
 		ranges = ranges[:128]
@@ -21,6 +24,7 @@ func EncodeSACK(ranges []SACKRange) []byte {
 	return buf
 }
 
+// DecodeSACK decodes inclusive sequence ranges.
 func DecodeSACK(b []byte) []SACKRange {
 	if len(b)%8 != 0 {
 		return nil

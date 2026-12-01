@@ -18,18 +18,30 @@ import (
 
 // Config points the SDK at a local proxy ingress and endpoint control socket.
 type Config struct {
-	NodeID              uint32
-	ProxyIngress        string
-	ProxyIngresses      []string
-	ControlSocket       string
-	SessionSink         session.Sink
-	SessionKey          []byte
-	EndpointPublicKey   []byte
-	EndpointSigningKey  []byte
+	// NodeID is the destination node id for Dial/Listen calls.
+	NodeID uint32
+	// ProxyIngress is the local proxy ingress address.
+	ProxyIngress string
+	// ProxyIngresses are additional first-hop candidates.
+	ProxyIngresses []string
+	// ControlSocket is the endpoint HTTP/JSON control UDS.
+	ControlSocket string
+	// SessionSink optionally receives session telemetry.
+	SessionSink session.Sink
+	// SessionKey is an optional end-to-end PSK.
+	SessionKey []byte
+	// EndpointPublicKey is the endpoint X25519 public key.
+	EndpointPublicKey []byte
+	// EndpointSigningKey is one endpoint Ed25519 key.
+	EndpointSigningKey []byte
+	// EndpointSigningKeys are additional endpoint Ed25519 keys.
 	EndpointSigningKeys [][]byte
-	EmbedSigningKey     []byte
-	KeyBundleURL        string
-	KeyWatchURL         string
+	// EmbedSigningKey is this client's Ed25519 key.
+	EmbedSigningKey []byte
+	// KeyBundleURL fetches trusted keys from mgr.
+	KeyBundleURL string
+	// KeyWatchURL streams key revocations from mgr.
+	KeyWatchURL string
 	// Now is the wall-clock source for packet timestamps. Nil uses time.Now.
 	Now func() time.Time
 }
@@ -43,6 +55,7 @@ type Node struct {
 	baseURL    string
 }
 
+// New creates an embed SDK client.
 func New(cfg Config) (*Node, error) {
 	if cfg.ProxyIngress == "" && cfg.ControlSocket == "" {
 		return nil, fmt.Errorf("proxy ingress or control socket is required")
@@ -134,6 +147,7 @@ type leaseListener struct {
 	closeOnce sync.Once
 }
 
+// Accept waits for the next leased connection.
 func (l *leaseListener) Accept() (net.Conn, error) {
 	c, err := l.ln.Accept()
 	if err != nil {
@@ -147,6 +161,7 @@ func (l *leaseListener) Accept() (net.Conn, error) {
 	return c, nil
 }
 
+// Close closes the lease listener.
 func (l *leaseListener) Close() error {
 	var err error
 	l.closeOnce.Do(func() {
@@ -159,8 +174,10 @@ func (l *leaseListener) Close() error {
 	return err
 }
 
+// Addr returns the advertised listen address.
 func (l *leaseListener) Addr() net.Addr { return l.addr }
 
+// Dial opens a reliable overlay connection to nodeID:port.
 func (n *Node) Dial(ctx context.Context, nodeID uint32, port uint16) (net.Conn, error) {
 	if n.cfg.ProxyIngress == "" {
 		return nil, fmt.Errorf("proxy ingress is not configured")
@@ -183,6 +200,7 @@ func (n *Node) Dial(ctx context.Context, nodeID uint32, port uint16) (net.Conn, 
 	return conn, nil
 }
 
+// Close releases SDK resources.
 func (n *Node) Close() error {
 	if n.httpClient != nil {
 		n.httpClient.CloseIdleConnections()

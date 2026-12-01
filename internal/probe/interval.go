@@ -13,10 +13,12 @@ type Interval struct {
 	wake chan struct{}
 }
 
+// NewInterval creates a hot-reloadable interval.
 func NewInterval(d time.Duration) *Interval {
 	return &Interval{d: d, wake: make(chan struct{})}
 }
 
+// Duration returns the current interval.
 func (i *Interval) Duration() time.Duration {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
@@ -26,12 +28,14 @@ func (i *Interval) Duration() time.Duration {
 	return i.d
 }
 
+// Raw returns the current interval without defaulting.
 func (i *Interval) Raw() time.Duration {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
 	return i.d
 }
 
+// Set updates the interval and wakes waiters.
 func (i *Interval) Set(d time.Duration) {
 	if d <= 0 {
 		return
@@ -47,6 +51,7 @@ func (i *Interval) Set(d time.Duration) {
 	i.mu.Unlock()
 }
 
+// Wake returns a channel closed on interval change.
 func (i *Interval) Wake() <-chan struct{} {
 	i.mu.RLock()
 	defer i.mu.RUnlock()

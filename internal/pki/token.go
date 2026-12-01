@@ -17,17 +17,20 @@ var (
 	ErrTokenUsed    = errors.New("join token already used")
 )
 
+// JoinTokens issues and consumes one-time join tokens.
 type JoinTokens interface {
 	Issue(nodeID string, labels map[string]string, ttl time.Duration) (string, error)
 	Consume(raw, nodeID string) error
 }
 
+// TokenStore keeps join tokens in memory.
 type TokenStore struct {
 	mu     sync.Mutex
 	secret []byte
 	used   map[string]time.Time // jti hash -> expiry
 }
 
+// NewTokenStore creates an in-memory join-token store.
 func NewTokenStore(secret []byte) *TokenStore {
 	return &TokenStore{secret: secret, used: make(map[string]time.Time)}
 }

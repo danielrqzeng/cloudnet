@@ -41,6 +41,7 @@ type NodeRegistration struct {
 	Service []ServiceCapability `json:"service,omitempty"`
 }
 
+// Validate checks required fields and supported transports.
 func (r NodeRegistration) Validate() error {
 	if r.ID == "" {
 		return fmt.Errorf("id is required")
@@ -87,4 +88,5 @@ func (r NodeRegistration) MatchLabels(filter map[string]string) bool {
 	return true
 }
 
+// NormalizeScheme canonicalizes a transport name.
 func NormalizeScheme(s string) string { return strings.ToLower(strings.TrimSpace(s)) }

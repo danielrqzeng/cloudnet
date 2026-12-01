@@ -1,21 +1,34 @@
 # cloudnet-mgr configuration.
+# All keys are required unless marked optional. ${ENV} is rendered before YAML parsing.
+
+# Management API listen address.
 listen: "0.0.0.0:8443"
+# Admin bearer token; MUST be non-empty.
 adminToken: "${CLOUDNET_ADMIN_TOKEN}"
+# CA state directory.
 stateDir: "/var/lib/cloudnet/mgr"
+# SQLite session store path; empty disables it.
 sessionDB: "/var/lib/cloudnet/mgr/sessions.db"
+# Trusted session key JSON path; empty disables it.
 sessionKeyFile: "/var/lib/cloudnet/mgr/session-keys.json"
 
+# etcd endpoints; empty uses in-memory registry.
 etcd: ""
 etcdCA: ""
 etcdCert: ""
 etcdKey: ""
 etcdUser: ""
 etcdPassword: ""
+# Run the leader-elected matrix collector when etcd is set.
 collector: true
 
+# HTTPS certificate/key (optional).
 tlsCert: "/etc/cloudnet/mgr.pem"
 tlsKey: "/etc/cloudnet/mgr-key.pem"
+# Shared HMAC secret for join tokens; empty uses an ephemeral secret.
 joinSecret: "${CLOUDNET_JOIN_SECRET}"
 
+# NTP server; empty uses host clock in development.
 ntpServer: "${CLOUDNET_NTP_SERVER}"
+# NTP resync interval in integer seconds.
 ntpIntervalSecond: 60

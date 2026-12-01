@@ -77,8 +77,11 @@ func (n *Node) ingresses() []string {
 
 type packetAddr string
 
+// Network implements net.Addr.
 func (a packetAddr) Network() string { return "udp" }
-func (a packetAddr) String() string  { return string(a) }
+
+// String implements net.Addr.
+func (a packetAddr) String() string { return string(a) }
 
 type packetPath struct {
 	idx      int
@@ -351,6 +354,7 @@ func (p *packetConn) heartbeat() {
 	}
 }
 
+// WriteTo sends one datagram over all active paths.
 func (p *packetConn) WriteTo(b []byte, _ net.Addr) (int, error) {
 	p.wmu.Lock()
 	defer p.wmu.Unlock()
@@ -406,6 +410,7 @@ func (p *packetConn) WriteTo(b []byte, _ net.Addr) (int, error) {
 	return len(b), nil
 }
 
+// ReadFrom receives one datagram with its synthetic source address.
 func (p *packetConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	for {
 		select {
@@ -438,10 +443,16 @@ func (p *packetConn) deadlineTimer() <-chan time.Time {
 
 type timeoutError struct{}
 
-func (timeoutError) Error() string   { return "i/o timeout" }
-func (timeoutError) Timeout() bool   { return true }
+// Error implements net.Error.
+func (timeoutError) Error() string { return "i/o timeout" }
+
+// Timeout implements net.Error.
+func (timeoutError) Timeout() bool { return true }
+
+// Temporary implements net.Error.
 func (timeoutError) Temporary() bool { return true }
 
+// Close closes the packet connection.
 func (p *packetConn) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -463,8 +474,10 @@ func (p *packetConn) Close() error {
 	return err
 }
 
+// LocalAddr returns the remote destination address.
 func (p *packetConn) LocalAddr() net.Addr { return p.remote }
 
+// SetDeadline sets the read/write deadline.
 func (p *packetConn) SetDeadline(t time.Time) error {
 	p.mu.Lock()
 	p.readDL = t
@@ -479,9 +492,13 @@ func (p *packetConn) SetDeadline(t time.Time) error {
 	return nil
 }
 
+// SetReadDeadline sets the read deadline.
 func (p *packetConn) SetReadDeadline(t time.Time) error { return p.SetDeadline(t) }
-func (p *packetConn) SetWriteDeadline(time.Time) error  { return nil }
 
+// SetWriteDeadline is a no-op.
+func (p *packetConn) SetWriteDeadline(time.Time) error { return nil }
+
+// PathCount returns the number of active paths.
 func (p *packetConn) PathCount() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()

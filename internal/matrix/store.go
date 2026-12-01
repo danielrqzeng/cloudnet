@@ -13,6 +13,7 @@ type Store struct {
 	edges map[topology.Edge]topology.Metrics
 }
 
+// New creates an empty matrix store.
 func New() *Store {
 	return &Store{edges: make(map[topology.Edge]topology.Metrics)}
 }
@@ -35,6 +36,7 @@ func (s *Store) Observe(from, to uint32, rttMs, loss float64) {
 	s.edges[e] = m
 }
 
+// Has reports whether a link measurement exists.
 func (s *Store) Has(from, to uint32) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -42,6 +44,7 @@ func (s *Store) Has(from, to uint32) bool {
 	return ok
 }
 
+// Get returns link metrics.
 func (s *Store) Get(from, to uint32) (topology.Metrics, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -49,6 +52,7 @@ func (s *Store) Get(from, to uint32) (topology.Metrics, bool) {
 	return m, ok
 }
 
+// Snapshot returns a copy of all link metrics.
 func (s *Store) Snapshot() map[topology.Edge]topology.Metrics {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

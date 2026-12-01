@@ -1,29 +1,51 @@
 # cloudnet-endpoint configuration.
-# Lower camelCase keys map to the command flags. ${ENV} is rendered before YAML parsing.
+# All keys are required unless marked optional. ${ENV} is rendered before YAML parsing.
+
+# Local TCP ingress address; empty disables TCP access.
 listen: "0.0.0.0:18080"
+# Optional local UDP ingress address.
 udpListen: ""
+# Destination node id for accepted connections.
 forwardNode: 2
+# Destination service port.
 forwardPort: 9000
+# Primary local proxy ingress address.
 proxyIngress: "127.0.0.1:17000"
+# Additional first-hop proxy candidates (optional).
 proxyIngresses: []
+# UDS used for overlay delivery (optional).
 socket: "/run/cloudnet/endpoint.sock"
 
+# HTTP L7 ingress address (optional).
 httpListen: ""
+# L7 routes in host/path=node:port form (optional).
 httpRoute: []
+# HTTP ingress TLS certificate/key (optional).
 httpTLSCert: ""
 httpTLSKey: ""
+# Maximum request body in bytes; 0 means unlimited.
 httpMaxBody: 0
+# Upstream timeout in integer seconds.
 httpTimeoutSecond: 30
+# Per-second request limit; 0 disables limiting.
 httpRPS: 0
+# Rate-limit burst size.
 httpBurst: 1
 
+# End-to-end PSK, base64 16/24/32 bytes (optional).
 sessionKey: "${CLOUDNET_SESSION_KEY}"
+# X25519 private key, base64 32 bytes (optional).
 sessionPrivateKey: "${CLOUDNET_SESSION_PRIVATE_KEY}"
+# Ed25519 signing key, base64 32/64 bytes (optional).
 sessionSigningKey: "${CLOUDNET_SESSION_SIGNING_KEY}"
-# Add trusted embed public keys here (repeatable list), base64 Ed25519.
+# Trusted embed public keys, base64 32 bytes each (optional).
 embedPublicKey: []
+# mgr key-bundle URL (optional).
 keyBundleURL: ""
+# mgr key-watch SSE URL (optional).
 keyWatchURL: ""
 
+# NTP server; empty uses host clock in development.
 ntpServer: "${CLOUDNET_NTP_SERVER}"
+# NTP resync interval in integer seconds.
 ntpIntervalSecond: 60

@@ -24,41 +24,69 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-// Candidate is one address option for a peer.
+// errNoRoute means no usable next hop was found.
 var errNoRoute = errors.New("no route")
 
+// Candidate is one address option for a peer.
 type Candidate struct {
-	Addr      string
-	Scope     string // private or public
-	Transport string // quic or tcp; empty means use proxy default
-	Cost      float64
+	// Addr is the dialable address.
+	Addr string
+	// Scope is private or public and drives candidate preference.
+	Scope string
+	// Transport is quic, tcp, or ws; empty uses the proxy default.
+	Transport string
+	// Cost is the local preference cost; lower is preferred.
+	Cost float64
 }
 
+// Config contains all proxy startup options.
 type Config struct {
-	NodeID            uint32
-	ListenAddr        string
-	PeerAddr          string            // M0 single peer
-	Peers             map[uint32]string // M1 multi-link: node id -> addr
-	Graph             *topology.Graph
-	Matrix            *matrix.Store
-	Local             *matrix.Store
-	KV                matrix.KV
-	Prefix            string
-	ConfigStore       *config.Store
-	SessionSink       session.Sink
-	Clock             clock.Clock
-	Paths             *matrix.PathStore
-	ProbeInterval     time.Duration
+	// NodeID is the numeric id used in routing and etcd.
+	NodeID uint32
+	// ListenAddr is the QUIC/TCP listen address.
+	ListenAddr string
+	// PeerAddr is the simple two-node static peer.
+	PeerAddr string
+	// Peers maps node ids to addresses for static multi-link mode.
+	Peers map[uint32]string
+	// Graph and Matrix provide topology and measured link costs.
+	Graph  *topology.Graph
+	Matrix *matrix.Store
+	// Local records locally measured link stats.
+	Local *matrix.Store
+	// KV stores matrix and path data.
+	KV matrix.KV
+	// Prefix is the etcd key prefix.
+	Prefix string
+	// ConfigStore provides hot-reloaded interval settings.
+	ConfigStore *config.Store
+	// SessionSink receives session summaries and buckets.
+	SessionSink session.Sink
+	// Clock supplies synchronized wall-clock timestamps.
+	Clock clock.Clock
+	// Paths stores per-path measurements.
+	Paths *matrix.PathStore
+	// ProbeInterval is the link probe interval.
+	ProbeInterval time.Duration
+	// PathProbeInterval is the end-to-end path probe interval.
 	PathProbeInterval time.Duration
-	WSListenAddr      string
-	IngressAddr       string
-	EndpointSocket    string
-	ServerTLS         *tls.Config
-	ClientTLS         *tls.Config
-	Passive           bool
-	Transport         string // quic (default), tcp, or both
-	PreferTransport   string // quic or tcp; used when Transport=both
-	RouteTTL          time.Duration
+	// WSListenAddr is the optional WebSocket listener.
+	WSListenAddr string
+	// IngressAddr is the local endpoint ingress.
+	IngressAddr string
+	// EndpointSocket is the local endpoint UDS.
+	EndpointSocket string
+	// ServerTLS and ClientTLS configure mesh certificates.
+	ServerTLS *tls.Config
+	ClientTLS *tls.Config
+	// Passive disables listening and only dials peers.
+	Passive bool
+	// Transport selects quic, tcp, both, ws, or all.
+	Transport string
+	// PreferTransport selects quic or tcp when Transport is both.
+	PreferTransport string
+	// RouteTTL is the destination route-cache lifetime.
+	RouteTTL time.Duration
 }
 
 // Proxy is the data plane. It accepts local ingress streams, computes a
@@ -85,11 +113,13 @@ type Proxy struct {
 	routes  map[uint32]routeEntry
 }
 
+// routeEntry is a cached source route and its expiry.
 type routeEntry struct {
 	path    []uint32
 	expires time.Time
 }
 
+// New creates a proxy and fills safe defaults for optional settings.
 func New(cfg Config) *Proxy {
 	if cfg.Transport == "" {
 		cfg.Transport = types.TransportQUIC
@@ -111,6 +141,7 @@ func New(cfg Config) *Proxy {
 	}
 }
 
+// Addr returns the primary listener address.
 func (p *Proxy) Addr() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -126,6 +157,7 @@ func (p *Proxy) Addr() string {
 	return ""
 }
 
+// WSAddr returns the WebSocket listener address.
 func (p *Proxy) WSAddr() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -135,6 +167,7 @@ func (p *Proxy) WSAddr() string {
 	return p.wsLn.Addr().String()
 }
 
+// IngressAddr returns the local endpoint ingress address.
 func (p *Proxy) IngressAddr() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -144,10 +177,13 @@ func (p *Proxy) IngressAddr() string {
 	return p.ingress.Addr().String()
 }
 
+// Relayed reports the number of relayed frames.
 func (p *Proxy) Relayed() uint64 { return p.relayed.Load() }
 
+// ProbeInterval returns the current link probe interval.
 func (p *Proxy) ProbeInterval() time.Duration { return p.probeInt.Duration() }
 
+// SetContext stores the lifecycle context used by background loops.
 func (p *Proxy) SetContext(ctx context.Context) {
 	p.mu.Lock()
 	p.ctx = ctx
@@ -160,7 +196,7 @@ func (p *Proxy) AddPeer(id uint32, addr string) {
 }
 
 // AddPeerCandidates tries private candidates before public ones and picks the
-// first that connects.
+// best transport and cost for a peer.
 func (p *Proxy) AddPeerCandidates(id uint32, cands []Candidate) {
 	p.routeMu.Lock()
 	p.routes = make(map[uint32]routeEntry)
@@ -260,12 +296,14 @@ func (p *Proxy) seedCost(id uint32, c Candidate) {
 	}
 }
 
+// PeerScope returns the scope of the selected candidate.
 func (p *Proxy) PeerScope(id uint32) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.linkMeta[id].Scope
 }
 
+// PeerTransport returns the transport of the selected candidate.
 func (p *Proxy) PeerTransport(id uint32) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -283,6 +321,7 @@ func (p *Proxy) transportOf(c Candidate) string {
 	return types.TransportQUIC
 }
 
+// Run starts listeners, peer links, probes, and ingress handling.
 func (p *Proxy) Run(ctx context.Context) error {
 	p.SetContext(ctx)
 	if p.cfg.Passive && p.cfg.Transport != types.TransportQUIC {
@@ -491,8 +530,10 @@ func (p *Proxy) connectPeer(ctx context.Context) {
 	}
 }
 
+// PeerReady reports whether any peer link is available.
 func (p *Proxy) PeerReady() bool { return p.peerLink() != nil }
 
+// PeerReadyFor reports whether the link to id is ready.
 func (p *Proxy) PeerReadyFor(id uint32) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -692,9 +733,13 @@ func (p *Proxy) currentGraph() *topology.Graph {
 }
 
 // routeTo applies the matrix graph (or M0 peer fallback) and fills the hop list.
+// routeTo returns the next link and source route for a destination.
+// It uses a short TTL cache for healthy traffic, but bypasses the cache while
+// retrying around a failed next hop.
 func (p *Proxy) routeTo(open *tunnel.Frame, blocked map[uint32]bool) (tunnel.Linker, []uint32, error) {
 	graph := p.currentGraph()
 	if graph != nil {
+		// Only a healthy, unblocked request may reuse the cached route.
 		if len(blocked) == 0 {
 			p.routeMu.Lock()
 			entry, ok := p.routes[open.DstNode]
@@ -711,6 +756,7 @@ func (p *Proxy) routeTo(open *tunnel.Frame, blocked map[uint32]bool) (tunnel.Lin
 		if err != nil || len(path) < 2 {
 			return nil, nil, errNoRoute
 		}
+		// Cache only routes chosen without a blocked-hop retry.
 		if len(blocked) == 0 {
 			p.routeMu.Lock()
 			p.routes[open.DstNode] = routeEntry{
@@ -1031,6 +1077,7 @@ type countingWriter struct {
 	onWrite func(int)
 }
 
+// Write counts and forwards bytes.
 func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n.Add(uint64(n))
@@ -1040,8 +1087,10 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// Load returns the counted bytes.
 func (c *countingWriter) Load() uint64 { return c.n.Load() }
 
+// RemovePeer closes a peer link and drops cached routes.
 func (p *Proxy) RemovePeer(id uint32) {
 	p.routeMu.Lock()
 	p.routes = make(map[uint32]routeEntry)

@@ -19,15 +19,18 @@ type Revocations interface {
 	List(ctx context.Context) ([]string, error)
 }
 
+// MemoryRevocations keeps revoked serials in memory.
 type MemoryRevocations struct {
 	mu sync.RWMutex
 	m  map[string]time.Time
 }
 
+// NewMemoryRevocations creates an in-memory revocation list.
 func NewMemoryRevocations() *MemoryRevocations {
 	return &MemoryRevocations{m: make(map[string]time.Time)}
 }
 
+// Revoke records a revoked serial.
 func (s *MemoryRevocations) Revoke(_ context.Context, serialHex string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -35,6 +38,7 @@ func (s *MemoryRevocations) Revoke(_ context.Context, serialHex string) error {
 	return nil
 }
 
+// List returns revoked serials.
 func (s *MemoryRevocations) List(_ context.Context) ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -51,14 +55,17 @@ type KVRevocations struct {
 	prefix string
 }
 
+// NewKVRevocations creates a KV-backed revocation list.
 func NewKVRevocations(kv matrix.KV, prefix string) *KVRevocations {
 	return &KVRevocations{kv: kv, prefix: prefix}
 }
 
+// Revoke records a revoked serial in KV.
 func (s *KVRevocations) Revoke(ctx context.Context, serialHex string) error {
 	return s.kv.Put(ctx, s.prefix+"/revoked/"+serialHex, time.Now().UTC().Format(time.RFC3339))
 }
 
+// List returns revoked serials from KV.
 func (s *KVRevocations) List(ctx context.Context) ([]string, error) {
 	all, err := s.kv.List(ctx, s.prefix+"/revoked/")
 	if err != nil {
@@ -101,6 +108,7 @@ func (ca *CA) CRL(serials []string, ttl time.Duration) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der}), nil
 }
 
+// ParseCRL parses a PEM CRL.
 func ParseCRL(crlPEM []byte) (*x509.RevocationList, error) {
 	block, _ := pem.Decode(crlPEM)
 	if block == nil {
@@ -115,8 +123,10 @@ type CRLSet struct {
 	list *x509.RevocationList
 }
 
+// NewCRLSet creates a reloadable CRL verifier.
 func NewCRLSet() *CRLSet { return &CRLSet{} }
 
+// Update replaces the active CRL.
 func (s *CRLSet) Update(crlPEM []byte) error {
 	list, err := ParseCRL(crlPEM)
 	if err != nil {
@@ -128,6 +138,7 @@ func (s *CRLSet) Update(crlPEM []byte) error {
 	return nil
 }
 
+// Verifier returns a TLS peer-certificate verifier.
 func (s *CRLSet) Verifier() func(rawCerts [][]byte, chains [][]*x509.Certificate) error {
 	return func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 		if len(rawCerts) == 0 {

@@ -35,16 +35,21 @@ func already(err error) bool {
 	return strings.Contains(err.Error(), "already exists")
 }
 
+// Credentials are per-node etcd credentials.
 type Credentials struct {
-	User     string `json:"user"`
+	// User is the etcd username.
+	User string `json:"user"`
+	// Password is the etcd password.
 	Password string `json:"password"`
 }
 
+// Manager provisions etcd RBAC users and roles.
 type Manager struct {
 	cli    *clientv3.Client
 	prefix string
 }
 
+// New creates an etcd RBAC manager.
 func New(cli *clientv3.Client, prefix string) *Manager {
 	return &Manager{cli: cli, prefix: prefix}
 }

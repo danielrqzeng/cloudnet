@@ -7,12 +7,17 @@ import (
 
 // DatagramStats is sent by the receiving endpoint back to the ingress proxy.
 type DatagramStats struct {
-	Received  uint64
-	Lost      uint64
+	// Received is the total datagrams received.
+	Received uint64
+	// Lost is the estimated sequence gap count.
+	Lost uint64
+	// Reordered is the out-of-order count.
 	Reordered uint64
-	JitterMS  float64
+	// JitterMS is the measured jitter in milliseconds.
+	JitterMS float64
 }
 
+// EncodeDatagramStats encodes stats into the fixed 32-byte wire form.
 func EncodeDatagramStats(s DatagramStats) []byte {
 	b := make([]byte, 32)
 	binary.BigEndian.PutUint64(b[0:8], s.Received)
@@ -22,6 +27,7 @@ func EncodeDatagramStats(s DatagramStats) []byte {
 	return b
 }
 
+// DecodeDatagramStats decodes a fixed 32-byte stats payload.
 func DecodeDatagramStats(b []byte) (DatagramStats, bool) {
 	if len(b) < 32 {
 		return DatagramStats{}, false

@@ -49,6 +49,7 @@ type Collector struct {
 	latest map[topology.Edge]Path
 }
 
+// NewCollector creates a local path collector.
 func NewCollector(store *Store, interval time.Duration) *Collector {
 	if interval <= 0 {
 		interval = 10 * time.Second
@@ -56,6 +57,7 @@ func NewCollector(store *Store, interval time.Duration) *Collector {
 	return &Collector{store: store, interval: interval}
 }
 
+// Run samples path metrics until ctx is canceled.
 func (c *Collector) Run(ctx context.Context) {
 	c.refresh()
 	ticker := time.NewTicker(c.interval)
@@ -77,6 +79,7 @@ func (c *Collector) refresh() {
 	c.mu.Unlock()
 }
 
+// Latest returns the newest path samples.
 func (c *Collector) Latest() map[topology.Edge]Path {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

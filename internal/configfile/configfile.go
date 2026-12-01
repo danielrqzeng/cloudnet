@@ -8,6 +8,7 @@ import (
 	"gopkg.in/yaml.v2"
 )
 
+// Load reads a YAML file and renders ${ENV} using the process environment.
 func Load(path string) (map[string]any, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -20,6 +21,7 @@ func Load(path string) (map[string]any, error) {
 	return out, nil
 }
 
+// LoadInto strictly decodes YAML into out and rejects unknown fields.
 func LoadInto(path string, out any) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {

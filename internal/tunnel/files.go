@@ -8,6 +8,7 @@ import (
 
 // ServerTLSFromFiles reloads the keypair on every handshake so certificate
 // rotation does not require a process restart.
+// ServerTLSFromFiles builds a server config that reloads certificate files per handshake.
 func ServerTLSFromFiles(certFile, keyFile, caFile string) (*tls.Config, error) {
 	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
@@ -37,6 +38,7 @@ func ServerTLSFromFiles(certFile, keyFile, caFile string) (*tls.Config, error) {
 	}, nil
 }
 
+// ClientTLSFromFiles builds a client config that reloads certificate files per handshake.
 func ClientTLSFromFiles(certFile, keyFile, caFile string) (*tls.Config, error) {
 	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {

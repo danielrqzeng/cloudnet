@@ -21,6 +21,7 @@ type Stats struct {
 	CloseReason string    `json:"close_reason"`
 }
 
+// Key returns the storage key for a session summary.
 func (s Stats) Key(prefix string) string {
 	return prefix + "/sessions/" + itoa(s.NodeID) + "/" + itoa64(s.Session)
 }

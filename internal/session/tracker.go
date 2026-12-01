@@ -48,10 +48,13 @@ type Tracker struct {
 	wg   sync.WaitGroup
 }
 
+// NewTracker creates a tracker using the host clock.
 func NewTracker(stats Stats, sink Sink) *Tracker {
 	return NewTrackerWithClock(stats, sink, time.Now)
 }
 
+// NewTrackerWithClock creates a tracker with an explicit wall clock. The
+// duration is measured with a separate monotonic reading.
 func NewTrackerWithClock(stats Stats, sink Sink, now func() time.Time) *Tracker {
 	if now == nil {
 		now = time.Now
@@ -63,6 +66,7 @@ func NewTrackerWithClock(stats Stats, sink Sink, now func() time.Time) *Tracker 
 	}
 }
 
+// Start begins periodic bucket flushes.
 func (t *Tracker) Start(ctx context.Context) {
 	if t.sink == nil {
 		return
@@ -85,17 +89,23 @@ func (t *Tracker) Start(ctx context.Context) {
 	}()
 }
 
-func (t *Tracker) AddIn(n uint64)  { t.in.Add(n) }
+// AddIn adds received bytes.
+func (t *Tracker) AddIn(n uint64) { t.in.Add(n) }
+
+// AddOut adds sent bytes.
 func (t *Tracker) AddOut(n uint64) { t.out.Add(n) }
 
+// AddUpPacket increments the upstream packet count.
 func (t *Tracker) AddUpPacket() { t.upPackets.Add(1) }
 
+// SetUpStats updates upstream loss/reorder/jitter.
 func (t *Tracker) SetUpStats(lost, reordered uint64, jitter float64) {
 	t.mu.Lock()
 	t.upLost, t.upReordered, t.upJitter = lost, reordered, jitter
 	t.mu.Unlock()
 }
 
+// AddDownPacket records a downstream datagram and its send timestamp.
 func (t *Tracker) AddDownPacket(seq uint32, sendMS int64) {
 	t.downPackets.Add(1)
 	now := t.now().UnixMilli()
@@ -199,6 +209,7 @@ func (t *Tracker) Stop(reason string) {
 		return
 	}
 	t.stats.End = t.now().UTC()
+	// NTP can jump; duration must come from the monotonic start reading.
 	t.stats.DurationMS = time.Since(t.startMono).Milliseconds()
 	t.stats.BytesIn = t.in.Load()
 	t.stats.BytesOut = t.out.Load()

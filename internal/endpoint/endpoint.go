@@ -23,33 +23,58 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
+// Config contains all endpoint startup options.
 type Config struct {
-	ListenAddr        string
-	UDPListenAddr     string
-	ForwardNode       uint32
-	ForwardPort       uint16
-	ProxyIngress      string
-	ProxyIngresses    []string
-	Socket            string
-	ControlSocket     string
-	PortRanges        []model.PortRange
-	SessionKey        []byte
+	// ListenAddr is the local TCP ingress address.
+	ListenAddr string
+	// UDPListenAddr is the local UDP ingress address.
+	UDPListenAddr string
+	// ForwardNode is the destination node id for accepted connections.
+	ForwardNode uint32
+	// ForwardPort is the destination service port.
+	ForwardPort uint16
+	// ProxyIngress is the primary local proxy ingress.
+	ProxyIngress string
+	// ProxyIngresses are additional first-hop candidates.
+	ProxyIngresses []string
+	// Socket is the UDS used for overlay delivery.
+	Socket string
+	// ControlSocket is the local HTTP control socket.
+	ControlSocket string
+	// PortRanges restricts dynamic listen ports.
+	PortRanges []model.PortRange
+	// SessionKey is an optional end-to-end PSK.
+	SessionKey []byte
+	// SessionPrivateKey is the X25519 private key for ECDH sessions.
 	SessionPrivateKey []byte
+	// SessionSigningKey is the Ed25519 signing key.
 	SessionSigningKey []byte
-	EmbedPublicKey    []byte
-	EmbedPublicKeys   [][]byte
-	KeyBundleURL      string
-	KeyWatchURL       string
-	Clock             clock.Clock
+	// EmbedPublicKey is one trusted embed public key.
+	EmbedPublicKey []byte
+	// EmbedPublicKeys are additional trusted embed public keys.
+	EmbedPublicKeys [][]byte
+	// KeyBundleURL fetches trusted embed keys from mgr.
+	KeyBundleURL string
+	// KeyWatchURL streams key revocations from mgr.
+	KeyWatchURL string
+	// Clock supplies synchronized wall-clock timestamps.
+	Clock clock.Clock
 }
 
+// lease is one dynamic listener handed to an embed client.
 type lease struct {
-	id       string
-	ln       net.Listener
-	udp      *net.UDPConn
-	relay    *net.UDPConn
+	// id is the opaque lease id returned to the client.
+	id string
+	// ln is the TCP listener; nil for a UDP lease.
+	ln net.Listener
+	// udp is the public UDP socket; nil for a TCP lease.
+	udp *net.UDPConn
+	// relay is the internal UDP relay socket.
+	relay *net.UDPConn
+	// dataAddr is the optional packet delivery address.
 	dataAddr *net.UDPAddr
-	port     uint16
+	// port is the leased port.
+	port uint16
 }
 
 // Endpoint is the local access agent. It delivers overlay streams to local
@@ -78,6 +103,7 @@ type Endpoint struct {
 	keyMu      sync.Mutex
 }
 
+// New creates an endpoint from config, deriving session keys when present.
 func New(cfg Config) *Endpoint {
 	var ecdhPriv *ecdh.PrivateKey
 	if len(cfg.SessionPrivateKey) == 32 {
@@ -166,12 +192,14 @@ func (e *Endpoint) dialProxy() (net.Conn, error) {
 	return best.conn, nil
 }
 
+// SetClock replaces the endpoint wall-clock source.
 func (e *Endpoint) SetClock(clk clock.Clock) {
 	if clk != nil {
 		e.clock = clk
 	}
 }
 
+// UDPAddr returns the local UDP ingress address.
 func (e *Endpoint) UDPAddr() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -181,6 +209,7 @@ func (e *Endpoint) UDPAddr() string {
 	return e.udp.LocalAddr().String()
 }
 
+// Addr returns the local TCP ingress address.
 func (e *Endpoint) Addr() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -190,6 +219,7 @@ func (e *Endpoint) Addr() string {
 	return e.ingress.Addr().String()
 }
 
+// Run starts the endpoint ingress and control loops.
 func (e *Endpoint) Run(ctx context.Context) error {
 	if e.cfg.ControlSocket != "" {
 		go e.serveControl(ctx)
@@ -238,18 +268,25 @@ func (e *Endpoint) Run(ctx context.Context) error {
 }
 
 type listenRequest struct {
-	Scheme     string `json:"scheme"`
-	Addr       string `json:"addr"`
+	// Scheme is tcp or udp.
+	Scheme string `json:"scheme"`
+	// Addr is the requested listen address.
+	Addr string `json:"addr"`
+	// DataSocket is the optional UDS for packet delivery.
 	DataSocket string `json:"data_socket"`
-	DataAddr   string `json:"data_addr"`
+	// DataAddr is the optional UDP data address.
+	DataAddr string `json:"data_addr"`
 }
 
 type listenResponse struct {
-	Addr    string `json:"addr"`
+	// Addr is the actual bound address.
+	Addr string `json:"addr"`
+	// LeaseID identifies the lease for release.
 	LeaseID string `json:"lease_id"`
 }
 
 type releaseRequest struct {
+	// LeaseID identifies the lease to release.
 	LeaseID string `json:"lease_id"`
 }
 
@@ -430,6 +467,7 @@ func (e *Endpoint) release(id string) {
 	}
 }
 
+// ActivePorts returns the currently leased local ports.
 func (e *Endpoint) ActivePorts() []uint16 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -514,14 +552,22 @@ func (e *Endpoint) deliver(conn net.Conn) {
 }
 
 type udpSession struct {
-	mu     sync.Mutex
+	// mu serializes sequence allocation and frame writes.
+	mu sync.Mutex
+	// client is the public UDP socket.
 	client *net.UDPConn
-	addr   *net.UDPAddr
-	proxy  net.Conn
-	id     uint64
-	seq    uint32
-	last   time.Time
-	clock  clock.Clock
+	// addr is the client UDP address.
+	addr *net.UDPAddr
+	// proxy is the ingress-proxy stream.
+	proxy net.Conn
+	// id is the overlay session id.
+	id uint64
+	// seq is the next datagram sequence.
+	seq uint32
+	// last is the last activity time.
+	last time.Time
+	// clock supplies the packet timestamp.
+	clock clock.Clock
 }
 
 func (s *udpSession) send(data []byte) error {
@@ -678,23 +724,39 @@ func (e *Endpoint) acceptUDPLease(pc, relay *net.UDPConn, data *net.UDPAddr, lea
 }
 
 type udpDelivery struct {
-	mu            sync.Mutex
-	done          chan struct{}
-	lastSeen      time.Time
-	session       uint64
-	port          uint16
-	backend       *net.UDPConn
-	active        net.Conn
-	seen          map[uint32]time.Time
-	outSeq        uint32
-	clock         clock.Clock
-	aead          cipher.AEAD
-	ecdhPriv      *ecdh.PrivateKey
-	signKey       ed25519.PrivateKey
-	embedKeys     []ed25519.PublicKey
-	endpointPub   []byte
+	// mu protects mutable delivery state and sequence stats.
+	mu sync.Mutex
+	// done closes when the delivery stops.
+	done chan struct{}
+	// lastSeen is the last activity time.
+	lastSeen time.Time
+	// session is the overlay session id.
+	session uint64
+	// port is the destination service port.
+	port uint16
+	// backend is the local UDP backend socket.
+	backend *net.UDPConn
+	// active is the current ingress-proxy stream.
+	active net.Conn
+	// seen tracks recently received sequence numbers for dedup/reorder stats.
+	seen map[uint32]time.Time
+	// outSeq is the next downstream sequence.
+	outSeq uint32
+	// clock supplies packet timestamps and jitter arrival times.
+	clock clock.Clock
+	// aead decrypts upstream datagrams when encryption is enabled.
+	aead cipher.AEAD
+	// ecdhPriv and signKey authenticate this endpoint.
+	ecdhPriv *ecdh.PrivateKey
+	signKey  ed25519.PrivateKey
+	// embedKeys are trusted embed signing keys.
+	embedKeys []ed25519.PublicKey
+	// endpointPub is the endpoint public key sent to clients.
+	endpointPub []byte
+	// requireClient requires a client signature.
 	requireClient bool
 
+	// Upstream sequence tracking and jitter stats.
 	upInit       bool
 	upBase       uint32
 	upHighest    uint32

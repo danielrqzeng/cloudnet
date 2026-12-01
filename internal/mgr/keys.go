@@ -20,12 +20,18 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
+// SessionKey is one trusted session signing key.
 type SessionKey struct {
-	ID        string    `json:"id"`
-	Role      string    `json:"role"`
-	PublicKey string    `json:"public_key"`
-	Created   time.Time `json:"created"`
-	Revoked   bool      `json:"revoked,omitempty"`
+	// ID is the key identifier.
+	ID string `json:"id"`
+	// Role is endpoint or embed.
+	Role string `json:"role"`
+	// PublicKey is the base64 Ed25519 public key.
+	PublicKey string `json:"public_key"`
+	// Created is the registration time.
+	Created time.Time `json:"created"`
+	// Revoked marks the key unusable.
+	Revoked bool `json:"revoked,omitempty"`
 }
 
 type keyRegistry struct {

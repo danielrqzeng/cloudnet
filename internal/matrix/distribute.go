@@ -24,6 +24,7 @@ type Reporter struct {
 	interval time.Duration
 }
 
+// NewReporter creates a periodic matrix reporter.
 func NewReporter(kv KV, prefix string, nodeID uint32, store *Store, interval time.Duration, paths ...*PathStore) *Reporter {
 	if interval <= 0 {
 		interval = 10 * time.Second
@@ -35,6 +36,7 @@ func NewReporter(kv KV, prefix string, nodeID uint32, store *Store, interval tim
 	return r
 }
 
+// Run publishes local matrix snapshots periodically.
 func (r *Reporter) Run(ctx context.Context) {
 	r.publish(ctx)
 	ticker := time.NewTicker(r.interval)
@@ -70,6 +72,7 @@ type KVCollector struct {
 	paths    *PathStore
 }
 
+// NewCollectorKV creates an etcd matrix collector.
 func NewCollectorKV(kv KV, prefix string, interval time.Duration, paths *PathStore) *KVCollector {
 	if interval <= 0 {
 		interval = 10 * time.Second
@@ -77,6 +80,7 @@ func NewCollectorKV(kv KV, prefix string, interval time.Duration, paths *PathSto
 	return &KVCollector{kv: kv, prefix: prefix, interval: interval, paths: paths}
 }
 
+// Run collects distributed matrix snapshots.
 func (c *KVCollector) Run(ctx context.Context) {
 	c.refresh(ctx)
 	ticker := time.NewTicker(c.interval)
@@ -135,10 +139,12 @@ type Watcher struct {
 	paths  *PathStore
 }
 
+// NewWatcher creates a remote matrix watcher.
 func NewWatcher(kv KV, prefix string, store *Store, paths *PathStore) *Watcher {
 	return &Watcher{kv: kv, prefix: prefix, store: store, paths: paths}
 }
 
+// Run watches remote matrix updates.
 func (w *Watcher) Run(ctx context.Context) {
 	ch, err := w.kv.Watch(ctx, w.prefix+matrixSuffix)
 	if err != nil {

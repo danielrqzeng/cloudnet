@@ -10,6 +10,7 @@ import (
 	"strings"
 )
 
+// ParseCertificate parses a PEM certificate.
 func ParseCertificate(certPEM []byte) (*x509.Certificate, error) {
 	block, _ := pem.Decode(certPEM)
 	if block == nil {
@@ -29,11 +30,13 @@ func NodeIDFromCert(cert *x509.Certificate) (string, error) {
 	return "", fmt.Errorf("certificate has no cloudnet node URI")
 }
 
+// Sign signs data with ECDSA.
 func Sign(key *ecdsa.PrivateKey, data []byte) ([]byte, error) {
 	sum := sha256.Sum256(data)
 	return ecdsa.SignASN1(rand.Reader, key, sum[:])
 }
 
+// Verify checks an ECDSA signature.
 func Verify(pub *ecdsa.PublicKey, data, sig []byte) bool {
 	sum := sha256.Sum256(data)
 	return ecdsa.VerifyASN1(pub, sum[:], sig)

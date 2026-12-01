@@ -19,14 +19,17 @@ type Probe struct {
 	interval *Interval
 }
 
+// New creates a fixed-interval link probe.
 func New(link tunnel.Linker, self, peer uint32, store *matrix.Store, interval time.Duration) *Probe {
 	return NewDynamic(link, self, peer, store, NewInterval(interval))
 }
 
+// NewDynamic creates a probe with a hot-reloadable interval.
 func NewDynamic(link tunnel.Linker, self, peer uint32, store *matrix.Store, interval *Interval) *Probe {
 	return &Probe{link: link, self: self, peer: peer, store: store, interval: interval}
 }
 
+// Run probes the peer until ctx is canceled.
 func (p *Probe) Run(ctx context.Context) {
 	for {
 		timer := time.NewTimer(p.interval.Duration())

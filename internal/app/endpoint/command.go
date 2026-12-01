@@ -18,34 +18,58 @@ import (
 )
 
 type fileConfig struct {
-	Listen         string   `yaml:"listen"`
-	UDPListen      string   `yaml:"udpListen"`
-	ForwardNode    uint32   `yaml:"forwardNode"`
-	ForwardPort    uint16   `yaml:"forwardPort"`
-	ProxyIngress   string   `yaml:"proxyIngress"`
+	// Listen is the local TCP ingress. Empty disables TCP access.
+	Listen string `yaml:"listen"`
+	// UDPListen is the optional local UDP ingress.
+	UDPListen string `yaml:"udpListen"`
+	// ForwardNode is the destination node id for accepted connections.
+	ForwardNode uint32 `yaml:"forwardNode"`
+	// ForwardPort is the destination service port.
+	ForwardPort uint16 `yaml:"forwardPort"`
+	// ProxyIngress is the primary local proxy ingress address.
+	ProxyIngress string `yaml:"proxyIngress"`
+	// ProxyIngresses are additional first-hop candidates.
 	ProxyIngresses []string `yaml:"proxyIngresses"`
-	Socket         string   `yaml:"socket"`
+	// Socket is the optional local UDS for overlay delivery.
+	Socket string `yaml:"socket"`
 
-	HTTPListen        string   `yaml:"httpListen"`
-	HTTPRoutes        []string `yaml:"httpRoute"`
-	HTTPTLSCert       string   `yaml:"httpTLSCert"`
-	HTTPTLSKey        string   `yaml:"httpTLSKey"`
-	HTTPMaxBody       int64    `yaml:"httpMaxBody"`
-	HTTPTimeoutSecond int64    `yaml:"httpTimeoutSecond"`
-	HTTPRPS           float64  `yaml:"httpRPS"`
-	HTTPBurst         int      `yaml:"httpBurst"`
+	// HTTPListen is the optional HTTP L7 ingress address.
+	HTTPListen string `yaml:"httpListen"`
+	// HTTPRoutes are host/path=node:port L7 routes.
+	HTTPRoutes []string `yaml:"httpRoute"`
+	// HTTPTLSCert is the HTTP ingress certificate path.
+	HTTPTLSCert string `yaml:"httpTLSCert"`
+	// HTTPTLSKey is the HTTP ingress private-key path.
+	HTTPTLSKey string `yaml:"httpTLSKey"`
+	// HTTPMaxBody is the maximum request body in bytes; zero means unlimited.
+	HTTPMaxBody int64 `yaml:"httpMaxBody"`
+	// HTTPTimeoutSecond is the upstream timeout in integer seconds.
+	HTTPTimeoutSecond int64 `yaml:"httpTimeoutSecond"`
+	// HTTPRPS is the per-second request limit; zero disables limiting.
+	HTTPRPS float64 `yaml:"httpRPS"`
+	// HTTPBurst is the rate-limit burst size.
+	HTTPBurst int `yaml:"httpBurst"`
 
-	SessionKey        string   `yaml:"sessionKey"`
-	SessionPrivateKey string   `yaml:"sessionPrivateKey"`
-	SessionSigningKey string   `yaml:"sessionSigningKey"`
-	EmbedPublicKeys   []string `yaml:"embedPublicKey"`
-	KeyBundleURL      string   `yaml:"keyBundleURL"`
-	KeyWatchURL       string   `yaml:"keyWatchURL"`
+	// SessionKey is a base64 end-to-end PSK (16/24/32 bytes).
+	SessionKey string `yaml:"sessionKey"`
+	// SessionPrivateKey is a base64 X25519 private key (32 bytes).
+	SessionPrivateKey string `yaml:"sessionPrivateKey"`
+	// SessionSigningKey is a base64 Ed25519 signing key (32 or 64 bytes).
+	SessionSigningKey string `yaml:"sessionSigningKey"`
+	// EmbedPublicKeys are trusted embed Ed25519 public keys (base64, 32 bytes).
+	EmbedPublicKeys []string `yaml:"embedPublicKey"`
+	// KeyBundleURL is the mgr URL for trusted embed public keys.
+	KeyBundleURL string `yaml:"keyBundleURL"`
+	// KeyWatchURL is the mgr SSE URL for live key revocation.
+	KeyWatchURL string `yaml:"keyWatchURL"`
 
-	NTPServer         string `yaml:"ntpServer"`
-	NTPIntervalSecond int64  `yaml:"ntpIntervalSecond"`
+	// NTPServer is the NTP server. Empty uses the host clock in development.
+	NTPServer string `yaml:"ntpServer"`
+	// NTPIntervalSecond is the NTP resync interval in integer seconds.
+	NTPIntervalSecond int64 `yaml:"ntpIntervalSecond"`
 }
 
+// NewCommand builds the cloudnet-endpoint command. Startup is configured only by YAML.
 func NewCommand() *cobra.Command {
 	var configFile string
 	cmd := &cobra.Command{
@@ -127,6 +151,7 @@ func NewCommand() *cobra.Command {
 	return cmd
 }
 
+// decodeOptional decodes an optional base64 value and checks its allowed lengths.
 func decodeOptional(raw string, sizes ...int) ([]byte, error) {
 	if raw == "" {
 		return nil, nil
@@ -143,6 +168,7 @@ func decodeOptional(raw string, sizes ...int) ([]byte, error) {
 	return nil, fmt.Errorf("decoded length %d is not one of %v", len(b), sizes)
 }
 
+// secondsOr converts integer seconds to a duration, using fallback for zero or negative values.
 func secondsOr(seconds int64, fallback time.Duration) time.Duration {
 	if seconds <= 0 {
 		return fallback

@@ -14,10 +14,12 @@ type Memory struct {
 	nodes map[string]model.NodeRegistration
 }
 
+// NewMemory creates an in-memory registry.
 func NewMemory() *Memory {
 	return &Memory{nodes: make(map[string]model.NodeRegistration)}
 }
 
+// PutNode upserts a node registration.
 func (m *Memory) PutNode(_ context.Context, n model.NodeRegistration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -25,6 +27,7 @@ func (m *Memory) PutNode(_ context.Context, n model.NodeRegistration) error {
 	return nil
 }
 
+// GetNode returns a node by id.
 func (m *Memory) GetNode(_ context.Context, id string) (model.NodeRegistration, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -35,6 +38,7 @@ func (m *Memory) GetNode(_ context.Context, id string) (model.NodeRegistration, 
 	return n, nil
 }
 
+// ListNodes returns nodes matching all labels.
 func (m *Memory) ListNodes(_ context.Context, labels map[string]string) ([]model.NodeRegistration, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -48,6 +52,7 @@ func (m *Memory) ListNodes(_ context.Context, labels map[string]string) ([]model
 	return out, nil
 }
 
+// DeleteNode removes a node registration.
 func (m *Memory) DeleteNode(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
