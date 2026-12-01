@@ -1,68 +1,68 @@
-# cloudnet-proxy configuration.
-# All keys are required unless marked optional. ${ENV} is rendered before YAML parsing.
+# cloudnet-proxy 配置。
+# 未标注“可选”的键均为必填。${ENV} 会在 YAML 解析前渲染。
 
-# Numeric proxy id used in routing and etcd.
+# 用于路由和 etcd 的数字代理 ID。
 nodeID: 1
-# QUIC/TCP listen address.
+# QUIC/TCP 监听地址。
 listen: "0.0.0.0:4433"
-# Single static peer address (optional; used by two-node mode).
+# 两节点模式下的单个静态对端地址（可选）。
 peer: ""
-# Local endpoint ingress address.
+# 本地 endpoint 入口地址。
 ingress: "127.0.0.1:17000"
-# Local endpoint UDS used for overlay delivery.
+# 用于 overlay 投递的本地 endpoint UDS。
 endpointSocket: "/run/cloudnet/endpoint.sock"
 
-# Node certificate/key/CA paths.
+# 节点证书、私钥和 CA 路径。
 cert: "/etc/cloudnet/node.pem"
 key: "/etc/cloudnet/node-key.pem"
 ca: "/etc/cloudnet/ca.pem"
 
-# Transport: quic, tcp, both, ws, or all.
+# 传输方式：quic、tcp、both、ws 或 all。
 transport: "quic"
-# Preferred transport when transport=both.
+# transport=both 时优先使用的传输方式。
 preferTransport: ""
-# Do not listen; only dial peers.
+# 不监听，只向对端拨号。
 passive: false
-# Act as a cross-region transit anchor.
+# 作为跨区域中转锚点。
 transit: false
-# Private/VPC address advertised to peers (optional).
+# 向对端通告的私网/VPC 地址（可选）。
 internal: ""
-# WebSocket listen/external/internal addresses (optional).
+# WebSocket 监听、外部和内部地址（可选）。
 wsListen: ""
 wsExternal: ""
 wsInternal: ""
-# Extra node labels written to etcd (optional).
+# 写入 etcd 的额外节点标签（可选）。
 label:
   - "provider=${CLOUDNET_PROVIDER}"
   - "region=${CLOUDNET_REGION}"
   - "network=${CLOUDNET_NETWORK}"
 
-# etcd endpoints; empty disables etcd discovery.
+# etcd 端点；为空时禁用 etcd 发现。
 etcd: ""
 etcdCA: ""
 etcdCert: ""
 etcdKey: ""
 etcdUser: ""
 etcdPassword: ""
-# Human-readable node id written to etcd.
+# 写入 etcd 的可读节点 ID。
 nodeName: "proxy-1"
 
-# mgr base URL for renewal (optional).
+# 用于证书续期的 mgr 基础 URL（可选）。
 mgr: ""
-# CA used to verify mgr HTTPS (optional).
+# 用于校验 mgr HTTPS 的 CA（可选）。
 mgrCA: ""
-# Reload certificates per handshake when enabled.
+# 启用后每次握手重新加载证书。
 autoRenew: false
-# Local CRL PEM (optional).
+# 本地 CRL PEM（可选）。
 crl: ""
-# mgr CRL URL fetched periodically (optional).
+# 定期拉取的 mgr CRL URL（可选）。
 crlURL: ""
-# CRL refresh interval in integer seconds.
+# CRL 刷新间隔，单位为整数秒。
 crlRefreshSecond: 3600
 
-# NTP server; empty uses host clock in development.
+# NTP 服务器；为空时在开发环境使用主机时钟。
 ntpServer: "${CLOUDNET_NTP_SERVER}"
-# NTP resync interval in integer seconds.
+# NTP 重新同步间隔，单位为整数秒。
 ntpIntervalSecond: 60
-# Route cache TTL in integer seconds.
+# 路由缓存 TTL，单位为整数秒。
 routeTTLSecond: 10

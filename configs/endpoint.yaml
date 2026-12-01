@@ -1,51 +1,51 @@
-# cloudnet-endpoint configuration.
-# All keys are required unless marked optional. ${ENV} is rendered before YAML parsing.
+# cloudnet-endpoint 配置。
+# 未标注“可选”的键均为必填。${ENV} 会在 YAML 解析前渲染。
 
-# Local TCP ingress address; empty disables TCP access.
+# 本地 TCP 入口地址；为空时禁用 TCP 访问。
 listen: "0.0.0.0:18080"
-# Optional local UDP ingress address.
+# 可选的本地 UDP 入口地址。
 udpListen: ""
-# Destination node id for accepted connections.
+# 接受连接的目标节点 ID。
 forwardNode: 2
-# Destination service port.
+# 目标服务端口。
 forwardPort: 9000
-# Primary local proxy ingress address.
+# 主要的本地代理入口地址。
 proxyIngress: "127.0.0.1:17000"
-# Additional first-hop proxy candidates (optional).
+# 额外的一跳代理候选地址（可选）。
 proxyIngresses: []
-# UDS used for overlay delivery (optional).
+# 用于 overlay 投递的 UDS（可选）。
 socket: "/run/cloudnet/endpoint.sock"
 
-# HTTP L7 ingress address (optional).
+# HTTP L7 入口地址（可选）。
 httpListen: ""
-# L7 routes in host/path=node:port form (optional).
+# host/path=node:port 形式的 L7 路由（可选）。
 httpRoute: []
-# HTTP ingress TLS certificate/key (optional).
+# HTTP 入口 TLS 证书和私钥（可选）。
 httpTLSCert: ""
 httpTLSKey: ""
-# Maximum request body in bytes; 0 means unlimited.
+# 最大请求体字节数；0 表示不限制。
 httpMaxBody: 0
-# Upstream timeout in integer seconds.
+# 上游超时时间，单位为整数秒。
 httpTimeoutSecond: 30
-# Per-second request limit; 0 disables limiting.
+# 每秒请求数上限；0 表示不启用限流。
 httpRPS: 0
-# Rate-limit burst size.
+# 限流突发大小。
 httpBurst: 1
 
-# End-to-end PSK, base64 16/24/32 bytes (optional).
+# 端到端 PSK，base64 编码，16/24/32 字节（可选）。
 sessionKey: "${CLOUDNET_SESSION_KEY}"
-# X25519 private key, base64 32 bytes (optional).
+# X25519 私钥，base64 编码，32 字节（可选）。
 sessionPrivateKey: "${CLOUDNET_SESSION_PRIVATE_KEY}"
-# Ed25519 signing key, base64 32/64 bytes (optional).
+# Ed25519 签名密钥，base64 编码，32/64 字节（可选）。
 sessionSigningKey: "${CLOUDNET_SESSION_SIGNING_KEY}"
-# Trusted embed public keys, base64 32 bytes each (optional).
+# 受信任的 embed 公钥，base64 编码，每个 32 字节（可选）。
 embedPublicKey: []
-# mgr key-bundle URL (optional).
+# mgr 的 key-bundle URL（可选）。
 keyBundleURL: ""
-# mgr key-watch SSE URL (optional).
+# mgr 的 key-watch SSE URL（可选）。
 keyWatchURL: ""
 
-# NTP server; empty uses host clock in development.
+# NTP 服务器；为空时在开发环境使用主机时钟。
 ntpServer: "${CLOUDNET_NTP_SERVER}"
-# NTP resync interval in integer seconds.
+# NTP 重新同步间隔，单位为整数秒。
 ntpIntervalSecond: 60

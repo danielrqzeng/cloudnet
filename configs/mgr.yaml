@@ -1,34 +1,34 @@
-# cloudnet-mgr configuration.
-# All keys are required unless marked optional. ${ENV} is rendered before YAML parsing.
+# cloudnet-mgr 配置。
+# 未标注“可选”的键均为必填。${ENV} 会在 YAML 解析前渲染。
 
-# Management API listen address.
+# 管理 API 监听地址。
 listen: "0.0.0.0:8443"
-# Admin bearer token; MUST be non-empty.
+# 管理员 Bearer Token；必须非空。
 adminToken: "${CLOUDNET_ADMIN_TOKEN}"
-# CA state directory.
+# CA 状态目录。
 stateDir: "/var/lib/cloudnet/mgr"
-# SQLite session store path; empty disables it.
+# SQLite 会话存储路径；为空时禁用。
 sessionDB: "/var/lib/cloudnet/mgr/sessions.db"
-# Trusted session key JSON path; empty disables it.
+# 受信任会话密钥 JSON 路径；为空时禁用。
 sessionKeyFile: "/var/lib/cloudnet/mgr/session-keys.json"
 
-# etcd endpoints; empty uses in-memory registry.
+# etcd 端点；为空时使用内存注册表。
 etcd: ""
 etcdCA: ""
 etcdCert: ""
 etcdKey: ""
 etcdUser: ""
 etcdPassword: ""
-# Run the leader-elected matrix collector when etcd is set.
+# 配置 etcd 后运行 leader 选举的矩阵 collector。
 collector: true
 
-# HTTPS certificate/key (optional).
+# HTTPS 证书和私钥（可选）。
 tlsCert: "/etc/cloudnet/mgr.pem"
 tlsKey: "/etc/cloudnet/mgr-key.pem"
-# Shared HMAC secret for join tokens; empty uses an ephemeral secret.
+# join token 的共享 HMAC 密钥；为空时使用临时密钥。
 joinSecret: "${CLOUDNET_JOIN_SECRET}"
 
-# NTP server; empty uses host clock in development.
+# NTP 服务器；为空时在开发环境使用主机时钟。
 ntpServer: "${CLOUDNET_NTP_SERVER}"
-# NTP resync interval in integer seconds.
+# NTP 重新同步间隔，单位为整数秒。
 ntpIntervalSecond: 60
