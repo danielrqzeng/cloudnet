@@ -11,8 +11,7 @@ import (
 	"golang.org/x/crypto/hkdf"
 )
 
-// NewAEAD builds AES-GCM for an end-to-end session key.
-// NewAEAD creates an AES-GCM AEAD from a 32-byte key.
+// NewAEAD 为端到端会话密钥构建 AES-GCM。
 func NewAEAD(key []byte) (cipher.AEAD, error) {
 	if len(key) != 16 && len(key) != 24 && len(key) != 32 {
 		return nil, fmt.Errorf("session key must be 16, 24 or 32 bytes")
@@ -39,15 +38,13 @@ func sessionAAD(session uint64, dir byte, seq uint32) []byte {
 	return aad
 }
 
-// SealSession encrypts a reliable-session DATA payload.
-// SealSession encrypts a session payload with direction and sequence as AAD.
+// SealSession 加密可靠会话的 DATA 载荷。
 func SealSession(aead cipher.AEAD, session uint64, dir byte, seq uint32, plaintext []byte) []byte {
 	nonce := sessionNonce(dir, seq)
 	return aead.Seal(nil, nonce[:], plaintext, sessionAAD(session, dir, seq))
 }
 
-// DeriveSessionKey expands an X25519 shared secret into a per-session key.
-// DeriveSessionKey derives a per-session AES key with HKDF.
+// DeriveSessionKey 把 X25519 共享密钥扩展为每会话密钥。
 func DeriveSessionKey(shared []byte, session uint64) ([]byte, error) {
 	var salt [8]byte
 	binary.BigEndian.PutUint64(salt[:], session)
@@ -59,8 +56,7 @@ func DeriveSessionKey(shared []byte, session uint64) ([]byte, error) {
 	return key, nil
 }
 
-// OpenSession decrypts a reliable-session DATA payload.
-// OpenSession decrypts and authenticates a session payload.
+// OpenSession 解密可靠会话的 DATA 载荷。
 func OpenSession(aead cipher.AEAD, session uint64, dir byte, seq uint32, ciphertext []byte) ([]byte, error) {
 	nonce := sessionNonce(dir, seq)
 	return aead.Open(nil, nonce[:], ciphertext, sessionAAD(session, dir, seq))

@@ -6,31 +6,31 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/topology"
 )
 
-// PathMetrics is an end-to-end measurement for one ordered node pair.
+// PathMetrics 是一个有序节点对的端到端测量结果。
 type PathMetrics struct {
 	RTTms float64
 	Loss  float64
 }
 
-// PathStore holds measured all-pairs path RTTs.
+// PathStore 保存测量得到的全对路径 RTT。
 type PathStore struct {
 	mu    sync.RWMutex
 	paths map[topology.Edge]PathMetrics
 }
 
-// NewPathStore creates an empty path metric store.
+// NewPathStore 创建一个空的路径指标存储。
 func NewPathStore() *PathStore {
 	return &PathStore{paths: make(map[topology.Edge]PathMetrics)}
 }
 
-// Observe records a path measurement.
+// Observe 记录一次路径测量。
 func (s *PathStore) Observe(from, to uint32, rttMs, loss float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.paths[topology.Edge{From: from, To: to}] = PathMetrics{RTTms: rttMs, Loss: loss}
 }
 
-// Get returns path metrics.
+// Get 返回路径指标。
 func (s *PathStore) Get(from, to uint32) (PathMetrics, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -38,7 +38,7 @@ func (s *PathStore) Get(from, to uint32) (PathMetrics, bool) {
 	return m, ok
 }
 
-// Snapshot returns a copy of all path metrics.
+// Snapshot 返回所有路径指标的副本。
 func (s *PathStore) Snapshot() map[topology.Edge]PathMetrics {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

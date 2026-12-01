@@ -2,7 +2,7 @@ package session
 
 import "time"
 
-// Stats is a closed data-channel summary written by the ingress proxy.
+// Stats 是入口代理写入的已关闭数据通道摘要。
 type Stats struct {
 	Session     uint64    `json:"session"`
 	NodeID      uint32    `json:"node_id"`
@@ -21,7 +21,7 @@ type Stats struct {
 	CloseReason string    `json:"close_reason"`
 }
 
-// Key returns the storage key for a session summary.
+// Key 返回会话摘要的存储键。
 func (s Stats) Key(prefix string) string {
 	return prefix + "/sessions/" + itoa(s.NodeID) + "/" + itoa64(s.Session)
 }

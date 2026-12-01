@@ -22,12 +22,12 @@ func quicConfig() *quic.Config {
 	}
 }
 
-// Listener accepts QUIC links over mTLS.
+// Listener 在 mTLS 上接受 QUIC 链路。
 type Listener struct {
 	ln *quic.Listener
 }
 
-// Listen starts a QUIC listener over mTLS.
+// Listen 启动基于 mTLS 的 QUIC 监听器。
 func Listen(addr string, tlsConf *tls.Config) (*Listener, error) {
 	ln, err := quic.ListenAddr(addr, tlsConf, quicConfig())
 	if err != nil {
@@ -36,13 +36,13 @@ func Listen(addr string, tlsConf *tls.Config) (*Listener, error) {
 	return &Listener{ln: ln}, nil
 }
 
-// Addr returns the QUIC listener address.
+// Addr 返回 QUIC 监听器地址。
 func (l *Listener) Addr() net.Addr { return l.ln.Addr() }
 
-// Close stops the QUIC listener.
+// Close 停止 QUIC 监听器。
 func (l *Listener) Close() error { return l.ln.Close() }
 
-// Accept accepts one QUIC connection as a Link.
+// Accept 接受一个 QUIC 连接作为 Link。
 func (l *Listener) Accept(ctx context.Context) (*Link, error) {
 	conn, err := l.ln.Accept(ctx)
 	if err != nil {
@@ -51,12 +51,12 @@ func (l *Listener) Accept(ctx context.Context) (*Link, error) {
 	return &Link{conn: conn}, nil
 }
 
-// Link is one QUIC connection between two proxies.
+// Link 是两个代理之间的一条 QUIC 连接。
 type Link struct {
 	conn quic.Connection
 }
 
-// Dial opens a QUIC link to a peer.
+// Dial 向对端打开一条 QUIC 链路。
 func Dial(ctx context.Context, addr string, tlsConf *tls.Config) (*Link, error) {
 	conn, err := quic.DialAddr(ctx, addr, tlsConf, quicConfig())
 	if err != nil {
@@ -65,31 +65,30 @@ func Dial(ctx context.Context, addr string, tlsConf *tls.Config) (*Link, error) 
 	return &Link{conn: conn}, nil
 }
 
-// OpenStream opens a raw QUIC stream.
+// OpenStream 打开一条原始 QUIC 流。
 func (l *Link) OpenStream(ctx context.Context) (quic.Stream, error) {
 	return l.conn.OpenStreamSync(ctx)
 }
 
-// Open implements Linker.
+// Open 实现 Linker 接口。
 func (l *Link) Open(ctx context.Context) (Stream, error) {
 	return l.OpenStream(ctx)
 }
 
-// AcceptStream accepts a raw QUIC stream.
+// AcceptStream 接受一条原始 QUIC 流。
 func (l *Link) AcceptStream(ctx context.Context) (quic.Stream, error) {
 	return l.conn.AcceptStream(ctx)
 }
 
-// RemoteAddr returns the peer address.
+// RemoteAddr 返回对端地址。
 func (l *Link) RemoteAddr() net.Addr { return l.conn.RemoteAddr() }
 
-// Close closes the QUIC connection.
+// Close 关闭 QUIC 连接。
 func (l *Link) Close() error {
 	return l.conn.CloseWithError(0, "closed")
 }
 
-// ServerTLS requires a client certificate signed by caPEM.
-// ServerTLS builds an mTLS server config.
+// ServerTLS 要求客户端证书由 caPEM 签发。
 func ServerTLS(certPEM, keyPEM, caPEM []byte) (*tls.Config, error) {
 	cert, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
@@ -108,9 +107,8 @@ func ServerTLS(certPEM, keyPEM, caPEM []byte) (*tls.Config, error) {
 	}, nil
 }
 
-// ClientTLS verifies the server certificate against caPEM. M0 certificates
-// carry only URI SANs, so hostname verification is replaced by a CA check.
-// ClientTLS builds an mTLS client config.
+// ClientTLS 依据 caPEM 校验服务端证书。M0 证书
+// 只带 URI SAN，因此用 CA 校验替代主机名校验。
 func ClientTLS(certPEM, keyPEM, caPEM []byte) (*tls.Config, error) {
 	cert, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
@@ -124,7 +122,7 @@ func ClientTLS(certPEM, keyPEM, caPEM []byte) (*tls.Config, error) {
 		Certificates:       []tls.Certificate{cert},
 		MinVersion:         tls.VersionTLS13,
 		NextProtos:         []string{ALPN},
-		InsecureSkipVerify: true, // replaced by VerifyPeerCertificate below
+		InsecureSkipVerify: true, // 由下方的 VerifyPeerCertificate 接管
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			if len(rawCerts) == 0 {
 				return fmt.Errorf("no server certificate")
@@ -142,8 +140,7 @@ func ClientTLS(certPEM, keyPEM, caPEM []byte) (*tls.Config, error) {
 	}, nil
 }
 
-// ServerTLSWithCRL adds a CRL check on top of the normal mTLS verification.
-// ServerTLSWithCRL builds an mTLS server config with CRL checking.
+// ServerTLSWithCRL 在常规 mTLS 校验之上增加 CRL 检查。
 func ServerTLSWithCRL(certPEM, keyPEM, caPEM, crlPEM []byte) (*tls.Config, error) {
 	cfg, err := ServerTLS(certPEM, keyPEM, caPEM)
 	if err != nil {
@@ -157,7 +154,7 @@ func ServerTLSWithCRL(certPEM, keyPEM, caPEM, crlPEM []byte) (*tls.Config, error
 	return cfg, nil
 }
 
-// ClientTLSWithCRL builds an mTLS client config with CRL checking.
+// ClientTLSWithCRL 构建带 CRL 检查的 mTLS 客户端配置。
 func ClientTLSWithCRL(certPEM, keyPEM, caPEM, crlPEM []byte) (*tls.Config, error) {
 	cfg, err := ClientTLS(certPEM, keyPEM, caPEM)
 	if err != nil {

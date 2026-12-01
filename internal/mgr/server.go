@@ -12,9 +12,8 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/session"
 )
 
-// Server is the CloudNet management plane: a small HTTP API over the
-// registry plus certificate issuance. It is not in the registration or data
-// path.
+// Server 是 CloudNet 管理平面：一个位于注册表之上的小型 HTTP API，
+// 外加证书签发。它不在注册路径或数据路径中。
 type Server struct {
 	store         registry.Store
 	adminToken    string
@@ -32,7 +31,7 @@ type Server struct {
 	started       time.Time
 }
 
-// NewServer creates a management server from its dependencies.
+// NewServer 根据其依赖项创建一个管理服务器。
 func NewServer(store registry.Store, adminToken string, ca *pki.CA, tokens pki.JoinTokens, etcdEndpoints []string) *Server {
 	return &Server{
 		store:      store,
@@ -45,38 +44,38 @@ func NewServer(store registry.Store, adminToken string, ca *pki.CA, tokens pki.J
 	}
 }
 
-// SetConfig attaches the dynamic configuration store.
+// SetConfig 挂载动态配置存储。
 func (s *Server) SetConfig(store *config.Store) { s.config = store }
 
-// SetRevocations attaches the certificate revocation store.
+// SetRevocations 挂载证书吊销存储。
 func (s *Server) SetRevocations(r pki.Revocations) { s.revocations = r }
 
-// SetReady installs the readiness check used by /readyz.
+// SetReady 安装 /readyz 使用的就绪检查。
 func (s *Server) SetReady(fn func(context.Context) error) { s.ready = fn }
 
-// NodeProvisioner creates per-node etcd credentials.
+// NodeProvisioner 创建按节点的 etcd 凭据。
 type NodeProvisioner interface {
-	// ProvisionNode returns the etcd user and password for a node.
+	// ProvisionNode 返回某个节点的 etcd 用户名和密码。
 	ProvisionNode(ctx context.Context, nodeID string, index uint32) (user, password string, err error)
 }
 
-// SetNodeProvisioner installs the etcd RBAC provisioner.
+// SetNodeProvisioner 安装 etcd RBAC 配置器。
 func (s *Server) SetNodeProvisioner(p NodeProvisioner) { s.provisioner = p }
 
-// SetSessions attaches the session metadata store.
+// SetSessions 挂载会话元数据存储。
 func (s *Server) SetSessions(kv matrix.KV, prefix string) {
 	s.sessions, s.sessionPrefix = kv, prefix
 }
 
-// SetSessionStore attaches the SQLite session store.
+// SetSessionStore 挂载 SQLite 会话存储。
 func (s *Server) SetSessionStore(store session.Store) { s.sessionStore = store }
 
-// SetKeyKV attaches the trusted session key store.
+// SetKeyKV 挂载受信任的会话密钥存储。
 func (s *Server) SetKeyKV(kv matrix.KV, prefix string) {
 	s.keys = newKVKeyRegistry(kv, prefix)
 }
 
-// SetKeyFile loads trusted session keys from a JSON file.
+// SetKeyFile 从 JSON 文件加载受信任的会话密钥。
 func (s *Server) SetKeyFile(path string) error {
 	if path == "" {
 		return nil
@@ -85,7 +84,7 @@ func (s *Server) SetKeyFile(path string) error {
 	return nil
 }
 
-// Handler returns the management HTTP handler.
+// Handler 返回管理 HTTP 处理器。
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
@@ -122,7 +121,7 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// CleanupSessions removes session data older than retain.
+// CleanupSessions 删除早于 retain 的会话数据。
 func (s *Server) CleanupSessions(ctx context.Context, retain time.Duration) error {
 	if s.sessionStore == nil {
 		return nil

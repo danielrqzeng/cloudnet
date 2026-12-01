@@ -13,8 +13,8 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-// WSListener accepts WebSocket connections; each connection is one stream.
-// WSListener accepts WebSocket streams over TLS.
+// WSListener 接受 WebSocket 连接；每个连接就是一条流。
+// WSListener 在 TLS 上接受 WebSocket 流。
 type WSListener struct {
 	ln      net.Listener
 	srv     *http.Server
@@ -22,7 +22,7 @@ type WSListener struct {
 	done    chan struct{}
 }
 
-// ListenWS starts a WebSocket listener.
+// ListenWS 启动 WebSocket 监听器。
 func ListenWS(addr string, tlsConf *tls.Config) (*WSListener, error) {
 	cfg := tlsConf.Clone()
 	cfg.NextProtos = []string{"http/1.1"}
@@ -57,7 +57,7 @@ func (l *WSListener) handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Accept accepts one WebSocket stream.
+// Accept 接受一条 WebSocket 流。
 func (l *WSListener) Accept(ctx context.Context) (Stream, error) {
 	select {
 	case <-ctx.Done():
@@ -69,29 +69,29 @@ func (l *WSListener) Accept(ctx context.Context) (Stream, error) {
 	}
 }
 
-// Addr returns the listener address.
+// Addr 返回监听器地址。
 func (l *WSListener) Addr() net.Addr { return l.ln.Addr() }
 
-// Close stops the listener and HTTP server.
+// Close 停止监听器和 HTTP 服务。
 func (l *WSListener) Close() error {
 	close(l.done)
 	_ = l.srv.Close()
 	return l.ln.Close()
 }
 
-// WSLink dials one WebSocket connection per Open.
-// WSLink dials a peer over WebSocket.
+// WSLink 每次 Open 拨号一条 WebSocket 连接。
+// WSLink 通过 WebSocket 拨号对端。
 type WSLink struct {
 	addr string
 	tls  *tls.Config
 }
 
-// DialWS creates a WebSocket linker.
+// DialWS 创建 WebSocket 链路器。
 func DialWS(addr string, tlsConf *tls.Config) *WSLink {
 	return &WSLink{addr: addr, tls: tlsConf}
 }
 
-// Open dials one WebSocket stream.
+// Open 拨号一条 WebSocket 流。
 func (l *WSLink) Open(ctx context.Context) (Stream, error) {
 	cfg := l.tls.Clone()
 	cfg.NextProtos = []string{"http/1.1"}
@@ -109,5 +109,5 @@ func (l *WSLink) Open(ctx context.Context) (Stream, error) {
 	return websocket.NetConn(ctx, c, websocket.MessageBinary), nil
 }
 
-// Close is a no-op; streams own their WebSocket connections.
+// Close 是空操作；各条流拥有自己的 WebSocket 连接。
 func (l *WSLink) Close() error { return nil }

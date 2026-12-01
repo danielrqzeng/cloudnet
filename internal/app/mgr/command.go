@@ -30,40 +30,40 @@ import (
 )
 
 type fileConfig struct {
-	// Listen is the HTTP management API listen address.
+	// Listen 是 HTTP 管理 API 的监听地址。
 	Listen string `yaml:"listen"`
-	// AdminToken authenticates admin API calls. It must not be empty.
+	// AdminToken 用于认证管理 API 调用，不能为空。
 	AdminToken string `yaml:"adminToken"`
-	// Etcd is the comma-separated etcd endpoint list.
+	// Etcd 是逗号分隔的 etcd 端点列表。
 	Etcd string `yaml:"etcd"`
-	// IssueTokenFor prints a one-hour join token for this node at startup.
+	// IssueTokenFor 在启动时为该节点打印有效期为 1 小时的加入令牌。
 	IssueTokenFor string `yaml:"issueTokenFor"`
-	// Collector starts the leader-elected matrix collector when etcd is set.
+	// Collector 在设置 etcd 时启动基于领导者选举的 matrix 采集器。
 	Collector bool `yaml:"collector"`
-	// StateDir stores the CA certificate and key.
+	// StateDir 存储 CA 证书和私钥。
 	StateDir string `yaml:"stateDir"`
-	// EtcdCA, EtcdCert, EtcdKey, EtcdUser and EtcdPassword authenticate to etcd.
+	// EtcdCA、EtcdCert、EtcdKey、EtcdUser 和 EtcdPassword 用于认证到 etcd。
 	EtcdCA       string `yaml:"etcdCA"`
 	EtcdCert     string `yaml:"etcdCert"`
 	EtcdKey      string `yaml:"etcdKey"`
 	EtcdUser     string `yaml:"etcdUser"`
 	EtcdPassword string `yaml:"etcdPassword"`
-	// JoinSecret is the shared HMAC secret for join tokens.
+	// JoinSecret 是加入令牌使用的共享 HMAC 密钥。
 	JoinSecret string `yaml:"joinSecret"`
-	// TLSCert and TLSKey enable the HTTPS management API.
+	// TLSCert 和 TLSKey 启用 HTTPS 管理 API。
 	TLSCert string `yaml:"tlsCert"`
 	TLSKey  string `yaml:"tlsKey"`
-	// SessionDB is the SQLite session store path; empty disables it.
+	// SessionDB 是 SQLite 会话存储路径；为空时禁用。
 	SessionDB string `yaml:"sessionDB"`
-	// SessionKeyFile is the trusted session key JSON path; empty disables it.
+	// SessionKeyFile 是受信任会话密钥 JSON 的路径；为空时禁用。
 	SessionKeyFile string `yaml:"sessionKeyFile"`
-	// NTPServer is the NTP server. Empty uses the host clock in development.
+	// NTPServer 是 NTP 服务器。为空时在开发环境使用主机时钟。
 	NTPServer string `yaml:"ntpServer"`
-	// NTPIntervalSecond is the NTP resync interval in integer seconds.
+	// NTPIntervalSecond 是 NTP 重新同步间隔，单位为整数秒。
 	NTPIntervalSecond int64 `yaml:"ntpIntervalSecond"`
 }
 
-// NewCommand builds the cloudnet-mgr command. Startup is configured only by YAML.
+// NewCommand 构建 cloudnet-mgr 命令。启动仅通过 YAML 配置。
 func NewCommand() *cobra.Command {
 	var (
 		configFile  string
@@ -252,7 +252,7 @@ type etcdProvisioner struct {
 	prefix string
 }
 
-// ProvisionNode creates per-node etcd credentials.
+// ProvisionNode 创建每个节点专用的 etcd 凭据。
 func (p etcdProvisioner) ProvisionNode(ctx context.Context, nodeID string, index uint32) (string, string, error) {
 	creds, err := etcdrbac.New(p.cli, p.prefix).ProvisionNode(ctx, nodeID, index)
 	if err != nil {
@@ -261,7 +261,7 @@ func (p etcdProvisioner) ProvisionNode(ctx context.Context, nodeID string, index
 	return creds.User, creds.Password, nil
 }
 
-// secondsOr converts integer seconds to a duration, using fallback for zero or negative values.
+// secondsOr 将整数秒转换为时长，零或负值使用 fallback。
 func secondsOr(seconds int64, fallback time.Duration) time.Duration {
 	if seconds <= 0 {
 		return fallback

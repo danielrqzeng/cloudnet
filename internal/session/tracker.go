@@ -7,12 +7,12 @@ import (
 	"time"
 )
 
-// Sink receives batched session summaries and buckets.
+// Sink 接收分批的会话摘要和桶。
 type Sink interface {
 	Write(Batch)
 }
 
-// Tracker samples one data channel into 1s buckets and flushes every 5s.
+// Tracker 将一个数据通道采样为 1 秒粒度的桶，并每 5 秒刷新一次。
 type Tracker struct {
 	stats Stats
 	sink  Sink
@@ -48,13 +48,13 @@ type Tracker struct {
 	wg   sync.WaitGroup
 }
 
-// NewTracker creates a tracker using the host clock.
+// NewTracker 使用主机时钟创建一个跟踪器。
 func NewTracker(stats Stats, sink Sink) *Tracker {
 	return NewTrackerWithClock(stats, sink, time.Now)
 }
 
-// NewTrackerWithClock creates a tracker with an explicit wall clock. The
-// duration is measured with a separate monotonic reading.
+// NewTrackerWithClock 使用显式的挂钟时钟创建一个跟踪器。
+// 时长使用单独的单调时钟读数测量。
 func NewTrackerWithClock(stats Stats, sink Sink, now func() time.Time) *Tracker {
 	if now == nil {
 		now = time.Now
@@ -66,7 +66,7 @@ func NewTrackerWithClock(stats Stats, sink Sink, now func() time.Time) *Tracker 
 	}
 }
 
-// Start begins periodic bucket flushes.
+// Start 开始定期刷新桶。
 func (t *Tracker) Start(ctx context.Context) {
 	if t.sink == nil {
 		return
@@ -89,23 +89,23 @@ func (t *Tracker) Start(ctx context.Context) {
 	}()
 }
 
-// AddIn adds received bytes.
+// AddIn 累加接收的字节数。
 func (t *Tracker) AddIn(n uint64) { t.in.Add(n) }
 
-// AddOut adds sent bytes.
+// AddOut 累加发送的字节数。
 func (t *Tracker) AddOut(n uint64) { t.out.Add(n) }
 
-// AddUpPacket increments the upstream packet count.
+// AddUpPacket 递增上行数据包计数。
 func (t *Tracker) AddUpPacket() { t.upPackets.Add(1) }
 
-// SetUpStats updates upstream loss/reorder/jitter.
+// SetUpStats 更新上行的丢包/乱序/抖动。
 func (t *Tracker) SetUpStats(lost, reordered uint64, jitter float64) {
 	t.mu.Lock()
 	t.upLost, t.upReordered, t.upJitter = lost, reordered, jitter
 	t.mu.Unlock()
 }
 
-// AddDownPacket records a downstream datagram and its send timestamp.
+// AddDownPacket 记录一个下行数据报及其发送时间戳。
 func (t *Tracker) AddDownPacket(seq uint32, sendMS int64) {
 	t.downPackets.Add(1)
 	now := t.now().UnixMilli()
@@ -200,7 +200,7 @@ func (t *Tracker) flush() {
 	t.sink.Write(batch)
 }
 
-// Stop flushes the final bucket and the session summary.
+// Stop 刷新最终的桶和会话摘要。
 func (t *Tracker) Stop(reason string) {
 	close(t.done)
 	t.wg.Wait()
@@ -209,7 +209,7 @@ func (t *Tracker) Stop(reason string) {
 		return
 	}
 	t.stats.End = t.now().UTC()
-	// NTP can jump; duration must come from the monotonic start reading.
+	// NTP 可能跳变；时长必须来自单调时钟的起始读数。
 	t.stats.DurationMS = time.Since(t.startMono).Milliseconds()
 	t.stats.BytesIn = t.in.Load()
 	t.stats.BytesOut = t.out.Load()

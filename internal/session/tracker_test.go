@@ -92,7 +92,7 @@ func TestTrackerDurationUsesMonotonicClock(t *testing.T) {
 	sink := NewMemorySink()
 	tr := NewTrackerWithClock(Stats{Session: 1, NodeID: 1}, sink, func() time.Time { return wall })
 	time.Sleep(5 * time.Millisecond)
-	wall = wall.Add(time.Hour) // simulate an NTP correction
+	wall = wall.Add(time.Hour) // 模拟一次 NTP 校正
 	tr.Stop("eof")
 	select {
 	case batch := <-sink.Batches:

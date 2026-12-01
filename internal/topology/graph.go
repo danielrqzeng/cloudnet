@@ -8,66 +8,66 @@ import (
 )
 
 var (
-	// ErrNoPath means no route exists between the two nodes.
+	// ErrNoPath 表示两个节点之间不存在路由。
 	ErrNoPath = errors.New("no path")
-	// ErrTooManyHops means the route exceeded MaxHops.
+	// ErrTooManyHops 表示路由超过了 MaxHops。
 	ErrTooManyHops = errors.New("too many hops")
 )
 
-// MaxHops bounds the source-route length and frame TTL.
+// MaxHops 限定源路由长度和帧 TTL。
 const MaxHops = 8
 
-// Metrics is the cost input for one directed edge.
+// Metrics 是一条有向边的代价输入。
 type Metrics struct {
-	// RTTms is the measured round-trip time in milliseconds.
+	// RTTms 是以毫秒计的实测往返时延。
 	RTTms float64
-	// Loss is the measured packet loss ratio.
+	// Loss 是实测丢包率。
 	Loss float64
-	// Jitter is the measured jitter in milliseconds.
+	// Jitter 是以毫秒计的实测抖动。
 	Jitter float64
-	// Cost is a policy weight preserved across probe updates.
+	// Cost 是在探测更新间保留的策略权重。
 	Cost float64
 }
 
-// Weight combines latency, loss, jitter, and policy cost.
+// Weight 综合时延、丢包、抖动和策略代价。
 func (m Metrics) Weight() float64 {
 	return m.RTTms + m.Loss*1000 + m.Jitter*0.5 + m.Cost
 }
 
-// Edge is a directed graph edge.
+// Edge 是一条有向图边。
 type Edge struct {
-	// From is the source node id.
+	// From 是源节点 ID。
 	From uint32
-	// To is the destination node id.
+	// To 是目的节点 ID。
 	To uint32
 }
 
-// Graph stores directed edge metrics.
+// Graph 存储有向边度量。
 type Graph struct {
 	mu    sync.RWMutex
 	links map[Edge]Metrics
 }
 
-// New creates an empty graph.
+// New 创建一个空图。
 func New() *Graph {
 	return &Graph{links: make(map[Edge]Metrics)}
 }
 
-// SetLink inserts or updates a directed edge.
+// SetLink 插入或更新一条有向边。
 func (g *Graph) SetLink(from, to uint32, m Metrics) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.links[Edge{from, to}] = m
 }
 
-// RemoveLink deletes a directed edge.
+// RemoveLink 删除一条有向边。
 func (g *Graph) RemoveLink(from, to uint32) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.links, Edge{from, to})
 }
 
-// Metrics returns the metrics for a directed edge.
+// Metrics 返回一条有向边的度量。
 func (g *Graph) Metrics(from, to uint32) (Metrics, bool) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
@@ -75,7 +75,7 @@ func (g *Graph) Metrics(from, to uint32) (Metrics, bool) {
 	return m, ok
 }
 
-// Nodes returns all node ids that appear in the current edges.
+// Nodes 返回当前边中出现的所有节点 ID。
 func (g *Graph) Nodes() []uint32 {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
@@ -110,7 +110,7 @@ func (g *Graph) adjacency() map[uint32][]struct {
 	return adj
 }
 
-// ShortestPath returns the node sequence including src and dst.
+// ShortestPath 返回包含 src 和 dst 的节点序列。
 func (g *Graph) ShortestPath(src, dst uint32) ([]uint32, float64, error) {
 	if src == dst {
 		return []uint32{src}, 0, nil
@@ -178,19 +178,19 @@ type item struct {
 
 type priorityQueue []item
 
-// Len implements heap.Interface.
+// Len 实现 heap.Interface。
 func (pq priorityQueue) Len() int { return len(pq) }
 
-// Less implements heap.Interface.
+// Less 实现 heap.Interface。
 func (pq priorityQueue) Less(i, j int) bool { return pq[i].dist < pq[j].dist }
 
-// Swap implements heap.Interface.
+// Swap 实现 heap.Interface。
 func (pq priorityQueue) Swap(i, j int) { pq[i], pq[j] = pq[j], pq[i] }
 
-// Push implements heap.Interface.
+// Push 实现 heap.Interface。
 func (pq *priorityQueue) Push(x any) { *pq = append(*pq, x.(item)) }
 
-// Pop implements heap.Interface.
+// Pop 实现 heap.Interface。
 func (pq *priorityQueue) Pop() any {
 	old := *pq
 	n := len(old)
@@ -199,7 +199,7 @@ func (pq *priorityQueue) Pop() any {
 	return it
 }
 
-// ShortestPathAvoiding computes a path that does not traverse blocked nodes.
+// ShortestPathAvoiding 计算一条不经过阻塞节点的路径。
 func (g *Graph) ShortestPathAvoiding(src, dst uint32, blocked map[uint32]bool) ([]uint32, float64, error) {
 	if len(blocked) == 0 {
 		return g.ShortestPath(src, dst)

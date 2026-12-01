@@ -27,7 +27,7 @@ func TestNTPClockAppliesOffset(t *testing.T) {
 }
 
 func TestNTPTime(t *testing.T) {
-	// 2020-01-01T00:00:00Z in NTP seconds.
+	// 2020-01-01T00:00:00Z 对应的 NTP 秒数。
 	sec := uint32(2208988800 + 1577836800)
 	got := ntpTime(sec, 0)
 	if got.UTC().Unix() != 1577836800 {

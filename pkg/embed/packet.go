@@ -16,18 +16,18 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
-// DialPacket opens a UDP-like connection through the overlay.
+// DialPacket 通过 overlay 打开一个类 UDP 连接。
 func (n *Node) DialPacket(ctx context.Context, nodeID uint32, port uint16) (net.PacketConn, error) {
 	return n.DialPacketMulti(ctx, nodeID, port, n.ingresses())
 }
 
-// DialPacketMulti opens the first reachable ingress as primary with the rest
-// as standby.
+// DialPacketMulti 以第一个可达入口为主用、其余入口为
+// 备用，打开连接。
 func (n *Node) DialPacketMulti(ctx context.Context, nodeID uint32, port uint16, ingresses []string) (net.PacketConn, error) {
 	return newPacketConn(ctx, nodeID, port, ingresses, false, n.cfg)
 }
 
-// DialPacketDual opens every reachable ingress and duplicates datagrams.
+// DialPacketDual 打开所有可达入口并复制数据报。
 func (n *Node) DialPacketDual(ctx context.Context, nodeID uint32, port uint16, ingresses []string) (net.PacketConn, error) {
 	return newPacketConn(ctx, nodeID, port, ingresses, true, n.cfg)
 }
@@ -77,10 +77,10 @@ func (n *Node) ingresses() []string {
 
 type packetAddr string
 
-// Network implements net.Addr.
+// Network 实现 net.Addr。
 func (a packetAddr) Network() string { return "udp" }
 
-// String implements net.Addr.
+// String 实现 net.Addr。
 func (a packetAddr) String() string { return string(a) }
 
 type packetPath struct {
@@ -354,7 +354,7 @@ func (p *packetConn) heartbeat() {
 	}
 }
 
-// WriteTo sends one datagram over all active paths.
+// WriteTo 在所有活动路径上发送一个数据报。
 func (p *packetConn) WriteTo(b []byte, _ net.Addr) (int, error) {
 	p.wmu.Lock()
 	defer p.wmu.Unlock()
@@ -410,7 +410,7 @@ func (p *packetConn) WriteTo(b []byte, _ net.Addr) (int, error) {
 	return len(b), nil
 }
 
-// ReadFrom receives one datagram with its synthetic source address.
+// ReadFrom 接收一个数据报及其合成源地址。
 func (p *packetConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	for {
 		select {
@@ -443,16 +443,16 @@ func (p *packetConn) deadlineTimer() <-chan time.Time {
 
 type timeoutError struct{}
 
-// Error implements net.Error.
+// Error 实现 net.Error。
 func (timeoutError) Error() string { return "i/o timeout" }
 
-// Timeout implements net.Error.
+// Timeout 实现 net.Error。
 func (timeoutError) Timeout() bool { return true }
 
-// Temporary implements net.Error.
+// Temporary 实现 net.Error。
 func (timeoutError) Temporary() bool { return true }
 
-// Close closes the packet connection.
+// Close 关闭报文连接。
 func (p *packetConn) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -474,10 +474,10 @@ func (p *packetConn) Close() error {
 	return err
 }
 
-// LocalAddr returns the remote destination address.
+// LocalAddr 返回远端目的地址。
 func (p *packetConn) LocalAddr() net.Addr { return p.remote }
 
-// SetDeadline sets the read/write deadline.
+// SetDeadline 设置读/写截止时间。
 func (p *packetConn) SetDeadline(t time.Time) error {
 	p.mu.Lock()
 	p.readDL = t
@@ -492,13 +492,13 @@ func (p *packetConn) SetDeadline(t time.Time) error {
 	return nil
 }
 
-// SetReadDeadline sets the read deadline.
+// SetReadDeadline 设置读截止时间。
 func (p *packetConn) SetReadDeadline(t time.Time) error { return p.SetDeadline(t) }
 
-// SetWriteDeadline is a no-op.
+// SetWriteDeadline 是空操作。
 func (p *packetConn) SetWriteDeadline(time.Time) error { return nil }
 
-// PathCount returns the number of active paths.
+// PathCount 返回活动路径的数量。
 func (p *packetConn) PathCount() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()

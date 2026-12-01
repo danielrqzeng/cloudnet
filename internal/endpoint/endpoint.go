@@ -23,62 +23,62 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-// Config contains all endpoint startup options.
+// Config 包含端点的全部启动选项。
 type Config struct {
-	// ListenAddr is the local TCP ingress address.
+	// ListenAddr 是本地 TCP 入站地址。
 	ListenAddr string
-	// UDPListenAddr is the local UDP ingress address.
+	// UDPListenAddr 是本地 UDP 入站地址。
 	UDPListenAddr string
-	// ForwardNode is the destination node id for accepted connections.
+	// ForwardNode 是被接受连接的目的节点 ID。
 	ForwardNode uint32
-	// ForwardPort is the destination service port.
+	// ForwardPort 是目的服务端口。
 	ForwardPort uint16
-	// ProxyIngress is the primary local proxy ingress.
+	// ProxyIngress 是主本地代理入口地址。
 	ProxyIngress string
-	// ProxyIngresses are additional first-hop candidates.
+	// ProxyIngresses 是额外的首跳候选地址。
 	ProxyIngresses []string
-	// Socket is the UDS used for overlay delivery.
+	// Socket 是用于 overlay 投递的 UDS。
 	Socket string
-	// ControlSocket is the local HTTP control socket.
+	// ControlSocket 是本地 HTTP 控制套接字。
 	ControlSocket string
-	// PortRanges restricts dynamic listen ports.
+	// PortRanges 限制动态监听端口的范围。
 	PortRanges []model.PortRange
-	// SessionKey is an optional end-to-end PSK.
+	// SessionKey 是可选的端到端 PSK。
 	SessionKey []byte
-	// SessionPrivateKey is the X25519 private key for ECDH sessions.
+	// SessionPrivateKey 是 ECDH 会话使用的 X25519 私钥。
 	SessionPrivateKey []byte
-	// SessionSigningKey is the Ed25519 signing key.
+	// SessionSigningKey 是 Ed25519 签名密钥。
 	SessionSigningKey []byte
-	// EmbedPublicKey is one trusted embed public key.
+	// EmbedPublicKey 是一个受信任的 embed 公钥。
 	EmbedPublicKey []byte
-	// EmbedPublicKeys are additional trusted embed public keys.
+	// EmbedPublicKeys 是额外的受信任 embed 公钥。
 	EmbedPublicKeys [][]byte
-	// KeyBundleURL fetches trusted embed keys from mgr.
+	// KeyBundleURL 从 mgr 获取受信任的 embed 密钥。
 	KeyBundleURL string
-	// KeyWatchURL streams key revocations from mgr.
+	// KeyWatchURL 从 mgr 流式接收密钥吊销信息。
 	KeyWatchURL string
-	// Clock supplies synchronized wall-clock timestamps.
+	// Clock 提供同步的墙钟时间戳。
 	Clock clock.Clock
 }
 
-// lease is one dynamic listener handed to an embed client.
+// lease 是交给 embed 客户端的一个动态监听器。
 type lease struct {
-	// id is the opaque lease id returned to the client.
+	// id 是返回给客户端的不透明租约 ID。
 	id string
-	// ln is the TCP listener; nil for a UDP lease.
+	// ln 是 TCP 监听器；UDP 租约时为 nil。
 	ln net.Listener
-	// udp is the public UDP socket; nil for a TCP lease.
+	// udp 是公网 UDP 套接字；TCP 租约时为 nil。
 	udp *net.UDPConn
-	// relay is the internal UDP relay socket.
+	// relay 是内部 UDP 中继套接字。
 	relay *net.UDPConn
-	// dataAddr is the optional packet delivery address.
+	// dataAddr 是可选的报文投递地址。
 	dataAddr *net.UDPAddr
-	// port is the leased port.
+	// port 是租用的端口。
 	port uint16
 }
 
-// Endpoint is the local access agent. It delivers overlay streams to local
-// backends and turns local TCP connections into overlay streams.
+// Endpoint 是本地接入代理。它把 overlay 流投递到本地
+// 后端，并把本地 TCP 连接转换为 overlay 流。
 type Endpoint struct {
 	cfg   Config
 	clock clock.Clock
@@ -103,7 +103,7 @@ type Endpoint struct {
 	keyMu      sync.Mutex
 }
 
-// New creates an endpoint from config, deriving session keys when present.
+// New 根据配置创建 Endpoint，并在存在密钥时派生会话密钥。
 func New(cfg Config) *Endpoint {
 	var ecdhPriv *ecdh.PrivateKey
 	if len(cfg.SessionPrivateKey) == 32 {
@@ -192,14 +192,14 @@ func (e *Endpoint) dialProxy() (net.Conn, error) {
 	return best.conn, nil
 }
 
-// SetClock replaces the endpoint wall-clock source.
+// SetClock 替换端点的墙钟时间源。
 func (e *Endpoint) SetClock(clk clock.Clock) {
 	if clk != nil {
 		e.clock = clk
 	}
 }
 
-// UDPAddr returns the local UDP ingress address.
+// UDPAddr 返回本地 UDP 入站地址。
 func (e *Endpoint) UDPAddr() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -209,7 +209,7 @@ func (e *Endpoint) UDPAddr() string {
 	return e.udp.LocalAddr().String()
 }
 
-// Addr returns the local TCP ingress address.
+// Addr 返回本地 TCP 入站地址。
 func (e *Endpoint) Addr() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -219,7 +219,7 @@ func (e *Endpoint) Addr() string {
 	return e.ingress.Addr().String()
 }
 
-// Run starts the endpoint ingress and control loops.
+// Run 启动端点入站与控制循环。
 func (e *Endpoint) Run(ctx context.Context) error {
 	if e.cfg.ControlSocket != "" {
 		go e.serveControl(ctx)
@@ -268,25 +268,25 @@ func (e *Endpoint) Run(ctx context.Context) error {
 }
 
 type listenRequest struct {
-	// Scheme is tcp or udp.
+	// Scheme 为 tcp 或 udp。
 	Scheme string `json:"scheme"`
-	// Addr is the requested listen address.
+	// Addr 是请求的监听地址。
 	Addr string `json:"addr"`
-	// DataSocket is the optional UDS for packet delivery.
+	// DataSocket 是用于报文投递的可选 UDS。
 	DataSocket string `json:"data_socket"`
-	// DataAddr is the optional UDP data address.
+	// DataAddr 是可选的 UDP 数据地址。
 	DataAddr string `json:"data_addr"`
 }
 
 type listenResponse struct {
-	// Addr is the actual bound address.
+	// Addr 是实际绑定的地址。
 	Addr string `json:"addr"`
-	// LeaseID identifies the lease for release.
+	// LeaseID 标识用于释放的租约。
 	LeaseID string `json:"lease_id"`
 }
 
 type releaseRequest struct {
-	// LeaseID identifies the lease to release.
+	// LeaseID 标识要释放的租约。
 	LeaseID string `json:"lease_id"`
 }
 
@@ -467,7 +467,7 @@ func (e *Endpoint) release(id string) {
 	}
 }
 
-// ActivePorts returns the currently leased local ports.
+// ActivePorts 返回当前已租用的本地端口。
 func (e *Endpoint) ActivePorts() []uint16 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -552,21 +552,21 @@ func (e *Endpoint) deliver(conn net.Conn) {
 }
 
 type udpSession struct {
-	// mu serializes sequence allocation and frame writes.
+	// mu 串行化序列号分配和帧写入。
 	mu sync.Mutex
-	// client is the public UDP socket.
+	// client 是公网 UDP 套接字。
 	client *net.UDPConn
-	// addr is the client UDP address.
+	// addr 是客户端 UDP 地址。
 	addr *net.UDPAddr
-	// proxy is the ingress-proxy stream.
+	// proxy 是入站代理流。
 	proxy net.Conn
-	// id is the overlay session id.
+	// id 是 overlay 会话 ID。
 	id uint64
-	// seq is the next datagram sequence.
+	// seq 是下一个数据报序列号。
 	seq uint32
-	// last is the last activity time.
+	// last 是最后活动时间。
 	last time.Time
-	// clock supplies the packet timestamp.
+	// clock 提供报文时间戳。
 	clock clock.Clock
 }
 
@@ -724,39 +724,39 @@ func (e *Endpoint) acceptUDPLease(pc, relay *net.UDPConn, data *net.UDPAddr, lea
 }
 
 type udpDelivery struct {
-	// mu protects mutable delivery state and sequence stats.
+	// mu 保护可变的投递状态和序列统计。
 	mu sync.Mutex
-	// done closes when the delivery stops.
+	// done 在投递停止时关闭。
 	done chan struct{}
-	// lastSeen is the last activity time.
+	// lastSeen 是最后活动时间。
 	lastSeen time.Time
-	// session is the overlay session id.
+	// session 是 overlay 会话 ID。
 	session uint64
-	// port is the destination service port.
+	// port 是目的服务端口。
 	port uint16
-	// backend is the local UDP backend socket.
+	// backend 是本地 UDP 后端套接字。
 	backend *net.UDPConn
-	// active is the current ingress-proxy stream.
+	// active 是当前的入站代理流。
 	active net.Conn
-	// seen tracks recently received sequence numbers for dedup/reorder stats.
+	// seen 跟踪最近收到的序列号，用于去重/重排统计。
 	seen map[uint32]time.Time
-	// outSeq is the next downstream sequence.
+	// outSeq 是下一个下行序列号。
 	outSeq uint32
-	// clock supplies packet timestamps and jitter arrival times.
+	// clock 提供报文时间戳和抖动到达时间。
 	clock clock.Clock
-	// aead decrypts upstream datagrams when encryption is enabled.
+	// aead 在启用加密时解密上行数据报。
 	aead cipher.AEAD
-	// ecdhPriv and signKey authenticate this endpoint.
+	// ecdhPriv 和 signKey 用于认证本端点。
 	ecdhPriv *ecdh.PrivateKey
 	signKey  ed25519.PrivateKey
-	// embedKeys are trusted embed signing keys.
+	// embedKeys 是受信任的 embed 签名密钥。
 	embedKeys []ed25519.PublicKey
-	// endpointPub is the endpoint public key sent to clients.
+	// endpointPub 是发送给客户端的端点公钥。
 	endpointPub []byte
-	// requireClient requires a client signature.
+	// requireClient 表示要求客户端签名。
 	requireClient bool
 
-	// Upstream sequence tracking and jitter stats.
+	// 上行序列跟踪与抖动统计。
 	upInit       bool
 	upBase       uint32
 	upHighest    uint32

@@ -9,21 +9,21 @@ import (
 	"go.etcd.io/etcd/client/v3/concurrency"
 )
 
-// EtcdKV adapts an etcd client to the matrix KV interface.
+// EtcdKV 将 etcd 客户端适配为矩阵 KV 接口。
 type EtcdKV struct {
 	cli *clientv3.Client
 }
 
-// NewEtcdKV wraps an etcd client as a matrix KV.
+// NewEtcdKV 将 etcd 客户端包装为矩阵 KV。
 func NewEtcdKV(cli *clientv3.Client) *EtcdKV { return &EtcdKV{cli: cli} }
 
-// Put stores a value in etcd.
+// Put 在 etcd 中存储一个值。
 func (e *EtcdKV) Put(ctx context.Context, key, value string) error {
 	_, err := e.cli.Put(ctx, key, value)
 	return err
 }
 
-// Get returns a value from etcd.
+// Get 从 etcd 返回一个值。
 func (e *EtcdKV) Get(ctx context.Context, key string) (string, bool, error) {
 	resp, err := e.cli.Get(ctx, key)
 	if err != nil {
@@ -35,7 +35,7 @@ func (e *EtcdKV) Get(ctx context.Context, key string) (string, bool, error) {
 	return string(resp.Kvs[0].Value), true, nil
 }
 
-// List returns keys under a prefix.
+// List 返回某个前缀下的键。
 func (e *EtcdKV) List(ctx context.Context, prefix string) (map[string]string, error) {
 	resp, err := e.cli.Get(ctx, prefix, clientv3.WithPrefix())
 	if err != nil {
@@ -48,7 +48,7 @@ func (e *EtcdKV) List(ctx context.Context, prefix string) (map[string]string, er
 	return out, nil
 }
 
-// WatchPrefix signals changes under a prefix.
+// WatchPrefix 通知某个前缀下的变化。
 func (e *EtcdKV) WatchPrefix(ctx context.Context, prefix string) (<-chan struct{}, error) {
 	ch := make(chan struct{}, 1)
 	wch := e.cli.Watch(ctx, prefix, clientv3.WithPrefix())
@@ -68,7 +68,7 @@ func (e *EtcdKV) WatchPrefix(ctx context.Context, prefix string) (<-chan struct{
 	return ch, nil
 }
 
-// Watch streams value changes for a key.
+// Watch 以流的方式返回某个键的值变化。
 func (e *EtcdKV) Watch(ctx context.Context, key string) (<-chan string, error) {
 	ch := make(chan string, 8)
 	resp, err := e.cli.Get(ctx, key)
@@ -97,8 +97,7 @@ func (e *EtcdKV) Watch(ctx context.Context, key string) (<-chan string, error) {
 	return ch, nil
 }
 
-// EtcdCollector is elected through etcd and publishes topology/matrix while
-// it holds leadership.
+// EtcdCollector 通过 etcd 选举产生，并在持有领导权期间发布 topology/matrix。
 type EtcdCollector struct {
 	cli      *clientv3.Client
 	prefix   string
@@ -106,7 +105,7 @@ type EtcdCollector struct {
 	paths    *PathStore
 }
 
-// NewEtcdCollector creates a leader-elected matrix collector.
+// NewEtcdCollector 创建一个基于领导选举的矩阵采集器。
 func NewEtcdCollector(cli *clientv3.Client, prefix string, interval time.Duration, paths *PathStore) *EtcdCollector {
 	if interval <= 0 {
 		interval = 10 * time.Second
@@ -114,7 +113,7 @@ func NewEtcdCollector(cli *clientv3.Client, prefix string, interval time.Duratio
 	return &EtcdCollector{cli: cli, prefix: prefix, interval: interval, paths: paths}
 }
 
-// Run collects matrix data until ctx is canceled.
+// Run 采集矩阵数据，直到 ctx 被取消。
 func (c *EtcdCollector) Run(ctx context.Context) {
 	kv := NewEtcdKV(c.cli)
 	for {

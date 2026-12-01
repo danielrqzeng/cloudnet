@@ -15,15 +15,15 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
-// Key is one trusted session signing key.
+// Key 是一个受信任的会话签名密钥。
 type Key struct {
-	// ID is the truncated key identifier.
+	// ID 是截断后的密钥标识符。
 	ID [8]byte
-	// Public is the Ed25519 public key.
+	// Public 是 Ed25519 公钥。
 	Public ed25519.PublicKey
 }
 
-// Fetch loads active Ed25519 public keys from a mgr key-bundle URL.
+// Fetch 从 mgr 密钥包 URL 加载活跃的 Ed25519 公钥。
 func Fetch(ctx context.Context, url string) ([]ed25519.PublicKey, error) {
 	keys, err := FetchWithIDs(ctx, url)
 	if err != nil {
@@ -36,7 +36,7 @@ func Fetch(ctx context.Context, url string) ([]ed25519.PublicKey, error) {
 	return out, nil
 }
 
-// FetchWithIDs downloads keys together with their identifiers.
+// FetchWithIDs 下载密钥及其标识符。
 func FetchWithIDs(ctx context.Context, url string) ([]Key, error) {
 	if url == "" {
 		return nil, nil
@@ -87,7 +87,7 @@ func parseKeys(raw []byte) []Key {
 	return out
 }
 
-// Watch consumes the mgr SSE key bundle and invokes fn on every change.
+// Watch 消费 mgr SSE 密钥包，并在每次变化时调用 fn。
 func Watch(ctx context.Context, url string, fn func([]Key)) error {
 	if url == "" {
 		return nil

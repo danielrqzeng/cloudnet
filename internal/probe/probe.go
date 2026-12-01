@@ -9,8 +9,8 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
-// Probe measures RTT to one peer by opening a short-lived QUIC stream and
-// exchanging PING/PONG frames.
+// Probe 通过打开短生命周期的 QUIC 流并交换 PING/PONG 帧，
+// 测量到某个对等节点的 RTT。
 type Probe struct {
 	link     tunnel.Linker
 	self     uint32
@@ -19,17 +19,17 @@ type Probe struct {
 	interval *Interval
 }
 
-// New creates a fixed-interval link probe.
+// New 创建一个固定间隔的链路探测器。
 func New(link tunnel.Linker, self, peer uint32, store *matrix.Store, interval time.Duration) *Probe {
 	return NewDynamic(link, self, peer, store, NewInterval(interval))
 }
 
-// NewDynamic creates a probe with a hot-reloadable interval.
+// NewDynamic 创建一个带可热更新间隔的探测器。
 func NewDynamic(link tunnel.Linker, self, peer uint32, store *matrix.Store, interval *Interval) *Probe {
 	return &Probe{link: link, self: self, peer: peer, store: store, interval: interval}
 }
 
-// Run probes the peer until ctx is canceled.
+// Run 探测对等节点，直到 ctx 被取消。
 func (p *Probe) Run(ctx context.Context) {
 	for {
 		timer := time.NewTimer(p.interval.Duration())
@@ -69,8 +69,8 @@ func (p *Probe) once(parent context.Context) {
 		return
 	}
 	rtt := float64(time.Since(start).Microseconds()) / 1000.0
-	// Links are bidirectional; record both directions so a passive node can
-	// be routed to by the peer it dialed.
+	// 链路是双向的；记录两个方向，以便被动节点
+	// 能被其拨入的对等节点路由到。
 	p.store.Observe(p.self, p.peer, rtt, 0)
 	p.store.Observe(p.peer, p.self, rtt, 0)
 }

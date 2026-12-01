@@ -19,8 +19,8 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
-// DialSession opens a reliable sequenced byte stream over all reachable proxy
-// ingresses. Chunks are sent on every path; any ACK releases the chunk.
+// DialSession 在所有可达的代理入口上打开可靠有序的字节流。
+// 每个数据块会在每条路径上发送；任一 ACK 即可释放该块。
 func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingresses []string) (net.Conn, error) {
 	if len(ingresses) == 0 {
 		return nil, fmt.Errorf("no proxy ingress")
@@ -118,7 +118,7 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 	return s, nil
 }
 
-// PathStat is one per-path transport sample for an embed session.
+// PathStat 是 embed 会话的一条单路径传输采样。
 type PathStat struct {
 	Addr        string
 	RTT         time.Duration
@@ -699,7 +699,7 @@ func (s *sessionConn) onSack(ack uint32, payload []byte) {
 			}
 		}
 	}
-	// Fast retransmit holes between cumulative ACK and highest SACKed seq.
+	// 对累积 ACK 与最高 SACK 序列号之间的空洞进行快速重传。
 	for seq := ack + 1; seq <= maxEnd && seq > ack; seq++ {
 		if _, ok := s.sendBuf[seq]; !ok {
 			continue
@@ -844,7 +844,7 @@ func (s *sessionConn) retransmitOnce() {
 	}
 }
 
-// Write sends bytes over the reliable overlay session.
+// Write 在可靠 overlay 会话上发送字节。
 func (s *sessionConn) Write(b []byte) (int, error) {
 	done := 0
 	for done < len(b) {
@@ -930,7 +930,7 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// Read receives bytes from the reliable overlay session.
+// Read 从可靠 overlay 会话接收字节。
 func (s *sessionConn) Read(b []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -946,7 +946,7 @@ func (s *sessionConn) Read(b []byte) (int, error) {
 	return s.readBuf.Read(b)
 }
 
-// CloseWrite half-closes the sending side and waits for FIN-ACK.
+// CloseWrite 半关闭发送侧并等待 FIN-ACK。
 func (s *sessionConn) CloseWrite() error {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -983,7 +983,7 @@ func (s *sessionConn) CloseWrite() error {
 	return nil
 }
 
-// Close closes the session and its proxy connection.
+// Close 关闭会话及其代理连接。
 func (s *sessionConn) Close() error {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -1040,7 +1040,7 @@ func (s *sessionConn) Close() error {
 	return nil
 }
 
-// PathStats returns current per-path transport samples.
+// PathStats 返回当前各路径的传输采样。
 func (s *sessionConn) PathStats() []PathStat {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1056,19 +1056,19 @@ func (s *sessionConn) PathStats() []PathStat {
 	return out
 }
 
-// LocalAddr reports a synthetic session address.
+// LocalAddr 报告一个合成的会话地址。
 func (s *sessionConn) LocalAddr() net.Addr { return packetAddr(fmt.Sprintf("session-%d", s.id)) }
 
-// RemoteAddr reports the destination node and port.
+// RemoteAddr 报告目的节点和端口。
 func (s *sessionConn) RemoteAddr() net.Addr {
 	return packetAddr(fmt.Sprintf("node-%d:%d", s.nodeID, s.port))
 }
 
-// SetDeadline is a no-op; deadlines are handled internally.
+// SetDeadline 是空操作；截止时间由内部处理。
 func (s *sessionConn) SetDeadline(time.Time) error { return nil }
 
-// SetReadDeadline is a no-op.
+// SetReadDeadline 是空操作。
 func (s *sessionConn) SetReadDeadline(time.Time) error { return nil }
 
-// SetWriteDeadline is a no-op.
+// SetWriteDeadline 是空操作。
 func (s *sessionConn) SetWriteDeadline(time.Time) error { return nil }

@@ -8,22 +8,21 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-// PortRange is an inclusive [Start, End] range.
+// PortRange 是一个闭区间 [Start, End]。
 type PortRange struct {
 	Start uint16 `json:"start"`
 	End   uint16 `json:"end"`
 }
 
-// ServiceCapability advertises what an endpoint can proxy.
-// Ports are the listening range for inbound traffic and the source-port
-// range for outbound traffic.
+// ServiceCapability 声明端点上可代理的服务。
+// Ports 是入站流量的监听端口范围，也是出站流量的源端口范围。
 type ServiceCapability struct {
 	Scheme      string      `json:"scheme"` // tcp / udp
 	Ports       []PortRange `json:"ports"`
 	ActivePorts []uint16    `json:"active_ports,omitempty"`
 }
 
-// Inner is the node's underlay connectivity for overlay links.
+// Inner 是节点用于覆盖网络链路的底层连通信息。
 type Inner struct {
 	Scheme         string `json:"scheme"` // quic / tcp / ws
 	ExternalAddr   string `json:"external_addr"`
@@ -32,7 +31,7 @@ type Inner struct {
 	WSInternalAddr string `json:"ws_internal_addr,omitempty"`
 }
 
-// NodeRegistration is the record a node writes to etcd.
+// NodeRegistration 是节点写入 etcd 的记录。
 type NodeRegistration struct {
 	ID      string              `json:"id"`
 	Index   uint32              `json:"index"`
@@ -41,7 +40,7 @@ type NodeRegistration struct {
 	Service []ServiceCapability `json:"service,omitempty"`
 }
 
-// Validate checks required fields and supported transports.
+// Validate 检查必填字段和受支持的传输方式。
 func (r NodeRegistration) Validate() error {
 	if r.ID == "" {
 		return fmt.Errorf("id is required")
@@ -78,7 +77,7 @@ func (r NodeRegistration) Validate() error {
 	return nil
 }
 
-// MatchLabels reports whether every filter key/value is present.
+// MatchLabels 报告过滤器中的每个键/值是否都存在。
 func (r NodeRegistration) MatchLabels(filter map[string]string) bool {
 	for k, v := range filter {
 		if r.Labels[k] != v {
@@ -88,5 +87,5 @@ func (r NodeRegistration) MatchLabels(filter map[string]string) bool {
 	return true
 }
 
-// NormalizeScheme canonicalizes a transport name.
+// NormalizeScheme 规范化传输方式名称。
 func NormalizeScheme(s string) string { return strings.ToLower(strings.TrimSpace(s)) }

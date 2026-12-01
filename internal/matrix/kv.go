@@ -5,14 +5,14 @@ import (
 	"sync"
 )
 
-// KV is the minimal etcd-like surface used by the matrix distribution path.
-// The etcd adapter lives in the registry/etcd package; tests use MemoryKV.
-// PrefixWatcher is implemented by KV backends that can push prefix changes.
+// KV 是矩阵分发路径使用的最小类 etcd 接口。
+// etcd 适配器位于 registry/etcd 包中；测试使用 MemoryKV。
+// PrefixWatcher 由能够推送前缀变化的 KV 后端实现。
 type PrefixWatcher interface {
 	WatchPrefix(ctx context.Context, prefix string) (<-chan struct{}, error)
 }
 
-// KV is the minimal key-value store used by matrix distribution.
+// KV 是矩阵分发使用的最小键值存储。
 type KV interface {
 	Put(ctx context.Context, key, value string) error
 	Get(ctx context.Context, key string) (string, bool, error)
@@ -20,7 +20,7 @@ type KV interface {
 	Watch(ctx context.Context, key string) (<-chan string, error)
 }
 
-// MemoryKV is an in-process KV with latest-value watch semantics.
+// MemoryKV 是一个进程内 KV，具有最新值监听语义。
 type MemoryKV struct {
 	mu             sync.RWMutex
 	values         map[string]string
@@ -28,7 +28,7 @@ type MemoryKV struct {
 	prefixWatchers map[string][]chan struct{}
 }
 
-// NewMemoryKV creates an in-memory KV.
+// NewMemoryKV 创建一个内存 KV。
 func NewMemoryKV() *MemoryKV {
 	return &MemoryKV{
 		values: make(map[string]string), watchers: make(map[string][]chan string),
@@ -36,7 +36,7 @@ func NewMemoryKV() *MemoryKV {
 	}
 }
 
-// Put stores a value and notifies watchers.
+// Put 存储一个值并通知监听者。
 func (m *MemoryKV) Put(_ context.Context, key, value string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -45,7 +45,7 @@ func (m *MemoryKV) Put(_ context.Context, key, value string) error {
 		select {
 		case ch <- value:
 		default:
-			// Drop stale update; the next one carries the full snapshot.
+			// 丢弃过期更新；下一次更新会携带完整快照。
 		}
 	}
 	for prefix, ws := range m.prefixWatchers {
@@ -61,7 +61,7 @@ func (m *MemoryKV) Put(_ context.Context, key, value string) error {
 	return nil
 }
 
-// WatchPrefix signals changes under a prefix.
+// WatchPrefix 通知某个前缀下的变化。
 func (m *MemoryKV) WatchPrefix(ctx context.Context, prefix string) (<-chan struct{}, error) {
 	ch := make(chan struct{}, 1)
 	m.mu.Lock()
@@ -83,7 +83,7 @@ func (m *MemoryKV) WatchPrefix(ctx context.Context, prefix string) (<-chan struc
 	return ch, nil
 }
 
-// Get returns a value.
+// Get 返回一个值。
 func (m *MemoryKV) Get(_ context.Context, key string) (string, bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -91,7 +91,7 @@ func (m *MemoryKV) Get(_ context.Context, key string) (string, bool, error) {
 	return v, ok, nil
 }
 
-// List returns all keys under a prefix.
+// List 返回某个前缀下的所有键。
 func (m *MemoryKV) List(_ context.Context, prefix string) (map[string]string, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -104,7 +104,7 @@ func (m *MemoryKV) List(_ context.Context, prefix string) (map[string]string, er
 	return out, nil
 }
 
-// Watch streams value changes for a key.
+// Watch 以流的方式返回某个键的值变化。
 func (m *MemoryKV) Watch(ctx context.Context, key string) (<-chan string, error) {
 	ch := make(chan string, 1)
 	m.mu.Lock()

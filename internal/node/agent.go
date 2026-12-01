@@ -10,7 +10,7 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/model"
 )
 
-// Agent registers a node with an etcd lease and keeps it alive.
+// Agent 使用 etcd 租约注册节点并保持其存活。
 type Agent struct {
 	cli    *clientv3.Client
 	prefix string
@@ -18,14 +18,14 @@ type Agent struct {
 	ttl    time.Duration
 }
 
-// NewAgent creates a node registration/keepalive agent.
+// NewAgent 创建一个节点注册/保活代理。
 func NewAgent(cli *clientv3.Client, prefix string, reg model.NodeRegistration, ttl time.Duration) *Agent {
 	return &Agent{cli: cli, prefix: prefix, reg: reg, ttl: ttl}
 }
 
 func (a *Agent) key() string { return a.prefix + "/nodes/" + a.reg.ID }
 
-// Run registers the node and keeps its lease alive.
+// Run 注册节点并保持其租约存活。
 func (a *Agent) Run(ctx context.Context) error {
 	b, err := json.Marshal(a.reg)
 	if err != nil {
@@ -55,7 +55,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 }
 
-// WriteStats publishes a node stats blob.
+// WriteStats 发布节点的统计信息数据块。
 func (a *Agent) WriteStats(ctx context.Context, stats []byte) error {
 	_, err := a.cli.Put(ctx, a.prefix+"/stats/"+a.reg.ID, string(stats))
 	return err

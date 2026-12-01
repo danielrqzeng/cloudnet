@@ -20,17 +20,17 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-// SessionKey is one trusted session signing key.
+// SessionKey 是一个受信任的会话签名密钥。
 type SessionKey struct {
-	// ID is the key identifier.
+	// ID 是密钥标识符。
 	ID string `json:"id"`
-	// Role is endpoint or embed.
+	// Role 为 endpoint 或 embed。
 	Role string `json:"role"`
-	// PublicKey is the base64 Ed25519 public key.
+	// PublicKey 是 base64 编码的 Ed25519 公钥。
 	PublicKey string `json:"public_key"`
-	// Created is the registration time.
+	// Created 是注册时间。
 	Created time.Time `json:"created"`
-	// Revoked marks the key unusable.
+	// Revoked 标记密钥不可用。
 	Revoked bool `json:"revoked,omitempty"`
 }
 

@@ -14,7 +14,7 @@ const (
 	matrixSuffix = "/topology/matrix"
 )
 
-// Reporter writes this node's local link measurements to stats/{node_id}.
+// Reporter 将本节点的本地链路测量写入 stats/{node_id}。
 type Reporter struct {
 	kv       KV
 	prefix   string
@@ -24,7 +24,7 @@ type Reporter struct {
 	interval time.Duration
 }
 
-// NewReporter creates a periodic matrix reporter.
+// NewReporter 创建一个周期性矩阵上报器。
 func NewReporter(kv KV, prefix string, nodeID uint32, store *Store, interval time.Duration, paths ...*PathStore) *Reporter {
 	if interval <= 0 {
 		interval = 10 * time.Second
@@ -36,7 +36,7 @@ func NewReporter(kv KV, prefix string, nodeID uint32, store *Store, interval tim
 	return r
 }
 
-// Run publishes local matrix snapshots periodically.
+// Run 定期发布本地矩阵快照。
 func (r *Reporter) Run(ctx context.Context) {
 	r.publish(ctx)
 	ticker := time.NewTicker(r.interval)
@@ -64,7 +64,7 @@ func (r *Reporter) publish(ctx context.Context) {
 	_ = r.kv.Put(ctx, fmt.Sprintf("%s%s%d", r.prefix, statsSuffix, r.nodeID), string(b))
 }
 
-// KVCollector reads all stats/* and publishes topology/matrix.
+// KVCollector 读取所有 stats/* 并发布 topology/matrix。
 type KVCollector struct {
 	kv       KV
 	prefix   string
@@ -72,7 +72,7 @@ type KVCollector struct {
 	paths    *PathStore
 }
 
-// NewCollectorKV creates an etcd matrix collector.
+// NewCollectorKV 创建一个 etcd 矩阵采集器。
 func NewCollectorKV(kv KV, prefix string, interval time.Duration, paths *PathStore) *KVCollector {
 	if interval <= 0 {
 		interval = 10 * time.Second
@@ -80,7 +80,7 @@ func NewCollectorKV(kv KV, prefix string, interval time.Duration, paths *PathSto
 	return &KVCollector{kv: kv, prefix: prefix, interval: interval, paths: paths}
 }
 
-// Run collects distributed matrix snapshots.
+// Run 采集分布式矩阵快照。
 func (c *KVCollector) Run(ctx context.Context) {
 	c.refresh(ctx)
 	ticker := time.NewTicker(c.interval)
@@ -131,7 +131,7 @@ func (c *KVCollector) refresh(ctx context.Context) {
 	_ = c.kv.Put(ctx, c.prefix+matrixSuffix, string(b))
 }
 
-// Watcher applies topology/matrix snapshots to local stores.
+// Watcher 将 topology/matrix 快照应用到本地存储。
 type Watcher struct {
 	kv     KV
 	prefix string
@@ -139,12 +139,12 @@ type Watcher struct {
 	paths  *PathStore
 }
 
-// NewWatcher creates a remote matrix watcher.
+// NewWatcher 创建一个远程矩阵监听器。
 func NewWatcher(kv KV, prefix string, store *Store, paths *PathStore) *Watcher {
 	return &Watcher{kv: kv, prefix: prefix, store: store, paths: paths}
 }
 
-// Run watches remote matrix updates.
+// Run 监听远程矩阵更新。
 func (w *Watcher) Run(ctx context.Context) {
 	ch, err := w.kv.Watch(ctx, w.prefix+matrixSuffix)
 	if err != nil {

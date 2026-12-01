@@ -78,7 +78,7 @@ func TestMatrixDistributionRouting(t *testing.T) {
 	go func() { _ = pA.Run(ctx) }()
 	waitFor(t, "proxy A ingress", func() bool { return pA.IngressAddr() != "" })
 
-	// A learns R->B from the collector, not from a local probe.
+	// A 从 collector 学到 R->B，而不是来自本地探测。
 	waitFor(t, "distributed matrix", func() bool {
 		return gA.Has(1, 3) && gA.Has(3, 2)
 	})

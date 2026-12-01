@@ -112,7 +112,7 @@ func TestEtcdMTLS(t *testing.T) {
 		t.Fatalf("get %q ok=%v err=%v", got, ok, err)
 	}
 
-	// A client without a certificate must be rejected by etcd.
+	// 没有客户端证书必须被 etcd 拒绝。
 	noCert, err := etcdutil.New([]string{endpoint}, caFile, "", "")
 	if err != nil {
 		t.Fatal(err)

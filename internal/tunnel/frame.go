@@ -32,19 +32,19 @@ const (
 
 const (
 	tlvHopList uint8 = 1
-	// FlagUDP marks an OPEN frame whose payload is framed datagrams.
+	// FlagUDP 标记载荷为成帧数据报的 OPEN 帧。
 	FlagUDP uint16 = 1
-	// FlagSession marks a reliable sequenced session.
+	// FlagSession 标记可靠有序会话。
 	FlagSession uint16 = 4
-	// FlagEncrypted marks an OPEN frame whose DATA payloads use end-to-end AEAD.
+	// FlagEncrypted 标记其 DATA 载荷使用端到端 AEAD 的 OPEN 帧。
 	FlagEncrypted uint16 = 8
-	// FlagECDH marks an OPEN frame that negotiates a per-session X25519 key.
+	// FlagECDH 标记协商每会话 X25519 密钥的 OPEN 帧。
 	FlagECDH uint16 = 16
-	// FlagAuth requires the endpoint to sign the key exchange.
+	// FlagAuth 要求端点对密钥交换签名。
 	FlagAuth uint16 = 32
-	// FlagClientAuth requires the embed to sign the key exchange.
+	// FlagClientAuth 要求 embed 对密钥交换签名。
 	FlagClientAuth uint16 = 64
-	// FlagHopByHop lets every proxy recompute the next hop from its own view.
+	// FlagHopByHop 允许每个代理根据自己的视图重新计算下一跳。
 	FlagHopByHop uint16 = 128
 )
 
@@ -56,34 +56,34 @@ var (
 	ErrBadTLV        = errors.New("bad tlv")
 )
 
-// Frame is the overlay wire format. The fixed header is 40 bytes; the TLV
-// block carries the source route (hop list).
+// Frame 是 overlay 线路格式。固定头部为 40 字节；TLV
+// 块承载源路由（跳列表）。
 type Frame struct {
-	// Version is the wire version.
+	// Version 是线路版本。
 	Version uint8
-	// Type is Open, Data, Fin, Ping, Pong, Rst, Datagram or DatagramStats.
+	// Type 为 Open、Data、Fin、Ping、Pong、Rst、Datagram 或 DatagramStats。
 	Type uint8
-	// Flags carries hop-by-hop, UDP, encryption and authentication bits.
+	// Flags 携带逐跳、UDP、加密和认证标志位。
 	Flags uint16
-	// Session is the overlay session id.
+	// Session 是 overlay 会话 ID。
 	Session uint64
-	// Stream is the UDP packet timestamp or stream id.
+	// Stream 是 UDP 报文时间戳或流 ID。
 	Stream uint32
-	// Seq is the datagram/reliable sequence number.
+	// Seq 是数据报/可靠序列号。
 	Seq uint32
-	// DstNode and SrcNode identify the destination and source.
+	// DstNode 和 SrcNode 标识目的节点和源节点。
 	DstNode uint32
 	SrcNode uint32
-	// TTL and Hops bound and count source-route hops.
+	// TTL 和 Hops 限定并统计源路由跳数。
 	TTL  uint8
 	Hops uint8
-	// HopList is the remaining source route.
+	// HopList 是剩余的源路由。
 	HopList []uint32
-	// Payload is the frame body.
+	// Payload 是帧体。
 	Payload []byte
 }
 
-// Encode serializes a frame with its fixed header and TLV block.
+// Encode 将帧序列化为固定头部加 TLV 块。
 func Encode(f Frame) ([]byte, error) {
 	if f.Version == 0 {
 		f.Version = Version
@@ -114,7 +114,7 @@ func Encode(f Frame) ([]byte, error) {
 	return buf, nil
 }
 
-// Decode parses and validates a wire frame.
+// Decode 解析并校验线上帧。
 func Decode(b []byte) (Frame, error) {
 	if len(b) < HeaderSize {
 		return Frame{}, ErrShortFrame
@@ -192,16 +192,14 @@ func decodeTLV(b []byte) ([]uint32, error) {
 	return hops, nil
 }
 
-// PortPayload encodes the target service port in an OPEN frame payload.
-// PortPayload encodes a port as a 2-byte payload.
+// PortPayload 在 OPEN 帧载荷中编码目标服务端口。
 func PortPayload(port uint16) []byte {
 	b := make([]byte, 2)
 	binary.BigEndian.PutUint16(b, port)
 	return b
 }
 
-// ParsePort decodes the target service port from an OPEN frame payload.
-// ParsePort decodes a 2-byte port payload.
+// ParsePort 从 OPEN 帧载荷中解码目标服务端口。
 func ParsePort(b []byte) (uint16, error) {
 	if len(b) < 2 {
 		return 0, ErrShortFrame

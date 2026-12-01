@@ -2,16 +2,16 @@ package tunnel
 
 import "encoding/binary"
 
-// SACKRange is an inclusive range of received sequence numbers above the
-// cumulative ACK.
+// SACKRange 是累计 ACK 之上已接收序列号的
+// 闭区间。
 type SACKRange struct {
-	// Start is the first received sequence in the range.
+	// Start 是区间内第一个已接收的序列号。
 	Start uint32
-	// End is the last received sequence in the range.
+	// End 是区间内最后一个已接收的序列号。
 	End uint32
 }
 
-// EncodeSACK encodes up to 128 inclusive sequence ranges.
+// EncodeSACK 编码最多 128 个闭序列区间。
 func EncodeSACK(ranges []SACKRange) []byte {
 	if len(ranges) > 128 {
 		ranges = ranges[:128]
@@ -24,7 +24,7 @@ func EncodeSACK(ranges []SACKRange) []byte {
 	return buf
 }
 
-// DecodeSACK decodes inclusive sequence ranges.
+// DecodeSACK 解码闭序列区间。
 func DecodeSACK(b []byte) []SACKRange {
 	if len(b)%8 != 0 {
 		return nil

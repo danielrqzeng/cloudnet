@@ -11,13 +11,13 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/model"
 )
 
-// Etcd is the production Store. Keys live under <prefix>/nodes/<id>.
+// Etcd 是生产环境使用的 Store。键位于 <prefix>/nodes/<id> 下。
 type Etcd struct {
 	cli    *clientv3.Client
 	prefix string
 }
 
-// NewEtcd creates an etcd-backed registry.
+// NewEtcd 创建一个基于 etcd 的注册表。
 func NewEtcd(endpoints []string, prefix string) (*Etcd, error) {
 	cli, err := clientv3.New(clientv3.Config{
 		Endpoints:   endpoints,
@@ -29,17 +29,17 @@ func NewEtcd(endpoints []string, prefix string) (*Etcd, error) {
 	return &Etcd{cli: cli, prefix: prefix}, nil
 }
 
-// NewEtcdClient wraps an existing client. The caller owns the client.
+// NewEtcdClient 包装一个已有的客户端。客户端由调用方负责管理。
 func NewEtcdClient(cli *clientv3.Client, prefix string) *Etcd {
 	return &Etcd{cli: cli, prefix: prefix}
 }
 
-// Close closes the etcd client.
+// Close 关闭 etcd 客户端。
 func (e *Etcd) Close() error { return e.cli.Close() }
 
 func (e *Etcd) key(id string) string { return e.prefix + "/nodes/" + id }
 
-// PutNode upserts a node registration.
+// PutNode 插入或更新节点注册信息。
 func (e *Etcd) PutNode(ctx context.Context, n model.NodeRegistration) error {
 	b, err := json.Marshal(n)
 	if err != nil {
@@ -49,7 +49,7 @@ func (e *Etcd) PutNode(ctx context.Context, n model.NodeRegistration) error {
 	return err
 }
 
-// GetNode returns a node by id.
+// GetNode 按 id 返回节点。
 func (e *Etcd) GetNode(ctx context.Context, id string) (model.NodeRegistration, error) {
 	resp, err := e.cli.Get(ctx, e.key(id))
 	if err != nil {
@@ -65,7 +65,7 @@ func (e *Etcd) GetNode(ctx context.Context, id string) (model.NodeRegistration, 
 	return n, nil
 }
 
-// ListNodes returns nodes matching all labels.
+// ListNodes 返回匹配所有标签的节点。
 func (e *Etcd) ListNodes(ctx context.Context, labels map[string]string) ([]model.NodeRegistration, error) {
 	resp, err := e.cli.Get(ctx, e.prefix+"/nodes/", clientv3.WithPrefix())
 	if err != nil {
@@ -84,7 +84,7 @@ func (e *Etcd) ListNodes(ctx context.Context, labels map[string]string) ([]model
 	return out, nil
 }
 
-// DeleteNode removes a node registration.
+// DeleteNode 删除节点注册信息。
 func (e *Etcd) DeleteNode(ctx context.Context, id string) error {
 	resp, err := e.cli.Delete(ctx, e.key(id))
 	if err != nil {

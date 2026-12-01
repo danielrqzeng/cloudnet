@@ -76,7 +76,7 @@ func TestUDSDelivery(t *testing.T) {
 }
 
 func TestTCPIngressSendsOpen(t *testing.T) {
-	// Fake proxy ingress.
+	// 伪造的代理入站。
 	proxyLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

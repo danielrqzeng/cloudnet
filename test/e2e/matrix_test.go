@@ -34,7 +34,7 @@ func TestProbeMatrixRouting(t *testing.T) {
 	p3Client, _ := tunnel.ClientTLS(p3Cert, p3Key, ca.CertPEM)
 
 	store := matrix.New()
-	// A->B direct is policy-penalized; relay is cheaper.
+	// A->B 直连被策略惩罚，经中转更便宜。
 	store.Seed(1, 2, topology.Metrics{Cost: 100})
 	store.Seed(1, 3, topology.Metrics{})
 	store.Seed(3, 2, topology.Metrics{})

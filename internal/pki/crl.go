@@ -13,24 +13,24 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/matrix"
 )
 
-// Revocations stores revoked certificate serials (hex).
+// Revocations 存储已吊销的证书序列号（十六进制）。
 type Revocations interface {
 	Revoke(ctx context.Context, serialHex string) error
 	List(ctx context.Context) ([]string, error)
 }
 
-// MemoryRevocations keeps revoked serials in memory.
+// MemoryRevocations 在内存中保存已吊销的序列号。
 type MemoryRevocations struct {
 	mu sync.RWMutex
 	m  map[string]time.Time
 }
 
-// NewMemoryRevocations creates an in-memory revocation list.
+// NewMemoryRevocations 创建一个内存吊销列表。
 func NewMemoryRevocations() *MemoryRevocations {
 	return &MemoryRevocations{m: make(map[string]time.Time)}
 }
 
-// Revoke records a revoked serial.
+// Revoke 记录一个已吊销的序列号。
 func (s *MemoryRevocations) Revoke(_ context.Context, serialHex string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -38,7 +38,7 @@ func (s *MemoryRevocations) Revoke(_ context.Context, serialHex string) error {
 	return nil
 }
 
-// List returns revoked serials.
+// List 返回已吊销的序列号。
 func (s *MemoryRevocations) List(_ context.Context) ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -49,23 +49,23 @@ func (s *MemoryRevocations) List(_ context.Context) ([]string, error) {
 	return out, nil
 }
 
-// KVRevocations shares the revocation list between mgr replicas.
+// KVRevocations 在 mgr 副本之间共享吊销列表。
 type KVRevocations struct {
 	kv     matrix.KV
 	prefix string
 }
 
-// NewKVRevocations creates a KV-backed revocation list.
+// NewKVRevocations 创建一个基于 KV 的吊销列表。
 func NewKVRevocations(kv matrix.KV, prefix string) *KVRevocations {
 	return &KVRevocations{kv: kv, prefix: prefix}
 }
 
-// Revoke records a revoked serial in KV.
+// Revoke 在 KV 中记录一个已吊销的序列号。
 func (s *KVRevocations) Revoke(ctx context.Context, serialHex string) error {
 	return s.kv.Put(ctx, s.prefix+"/revoked/"+serialHex, time.Now().UTC().Format(time.RFC3339))
 }
 
-// List returns revoked serials from KV.
+// List 从 KV 返回已吊销的序列号。
 func (s *KVRevocations) List(ctx context.Context) ([]string, error) {
 	all, err := s.kv.List(ctx, s.prefix+"/revoked/")
 	if err != nil {
@@ -78,7 +78,7 @@ func (s *KVRevocations) List(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// CRL builds a signed X.509 CRL for the given serials.
+// CRL 为给定的序列号构建已签名的 X.509 CRL。
 func (ca *CA) CRL(serials []string, ttl time.Duration) ([]byte, error) {
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
@@ -108,7 +108,7 @@ func (ca *CA) CRL(serials []string, ttl time.Duration) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der}), nil
 }
 
-// ParseCRL parses a PEM CRL.
+// ParseCRL 解析 PEM CRL。
 func ParseCRL(crlPEM []byte) (*x509.RevocationList, error) {
 	block, _ := pem.Decode(crlPEM)
 	if block == nil {
@@ -117,16 +117,16 @@ func ParseCRL(crlPEM []byte) (*x509.RevocationList, error) {
 	return x509.ParseRevocationList(block.Bytes)
 }
 
-// CRLSet is a hot-swappable CRL used by long-lived TLS configs.
+// CRLSet 是供长期存活的 TLS 配置使用的可热替换 CRL。
 type CRLSet struct {
 	mu   sync.RWMutex
 	list *x509.RevocationList
 }
 
-// NewCRLSet creates a reloadable CRL verifier.
+// NewCRLSet 创建一个可重新加载的 CRL 校验器。
 func NewCRLSet() *CRLSet { return &CRLSet{} }
 
-// Update replaces the active CRL.
+// Update 替换当前生效的 CRL。
 func (s *CRLSet) Update(crlPEM []byte) error {
 	list, err := ParseCRL(crlPEM)
 	if err != nil {
@@ -138,7 +138,7 @@ func (s *CRLSet) Update(crlPEM []byte) error {
 	return nil
 }
 
-// Verifier returns a TLS peer-certificate verifier.
+// Verifier 返回 TLS 对端证书校验函数。
 func (s *CRLSet) Verifier() func(rawCerts [][]byte, chains [][]*x509.Certificate) error {
 	return func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 		if len(rawCerts) == 0 {
@@ -163,8 +163,8 @@ func (s *CRLSet) Verifier() func(rawCerts [][]byte, chains [][]*x509.Certificate
 	}
 }
 
-// CRLVerifier returns a tls.Config.VerifyPeerCertificate callback that rejects
-// certificates whose serial appears in the CRL.
+// CRLVerifier 返回 tls.Config.VerifyPeerCertificate 回调，用于拒绝
+// 序列号出现在 CRL 中的证书。
 func CRLVerifier(crlPEM []byte) (func(rawCerts [][]byte, chains [][]*x509.Certificate) error, error) {
 	list, err := ParseCRL(crlPEM)
 	if err != nil {

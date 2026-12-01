@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// ListenPacket asks the local endpoint to bind a public UDP port and delivers
-// datagrams, including the original client address, to the app.
+// ListenPacket 请求本地端点绑定一个公网 UDP 端口，并把包含
+// 原始客户端地址的数据报投递给应用。
 func (n *Node) ListenPacket(ctx context.Context, port uint16) (net.PacketConn, error) {
 	if n.httpClient == nil {
 		return nil, fmt.Errorf("control socket is not configured")
@@ -51,7 +51,7 @@ type leasePacketConn struct {
 	closeOnce sync.Once
 }
 
-// ReadFrom receives one datagram from the lease socket.
+// ReadFrom 从租约套接字接收一个数据报。
 func (p *leasePacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	buf := make([]byte, 65535)
 	n, relay, err := p.data.ReadFromUDP(buf)
@@ -68,7 +68,7 @@ func (p *leasePacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	return copy(b, payload), client, nil
 }
 
-// WriteTo sends one datagram through the lease socket.
+// WriteTo 通过租约套接字发送一个数据报。
 func (p *leasePacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 	client, ok := addr.(*net.UDPAddr)
 	if !ok {
@@ -90,7 +90,7 @@ func (p *leasePacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 	return len(b), nil
 }
 
-// Close releases the packet lease.
+// Close 释放报文租约。
 func (p *leasePacketConn) Close() error {
 	var err error
 	p.closeOnce.Do(func() {
@@ -102,16 +102,16 @@ func (p *leasePacketConn) Close() error {
 	return err
 }
 
-// LocalAddr returns the bound address.
+// LocalAddr 返回已绑定的地址。
 func (p *leasePacketConn) LocalAddr() net.Addr { return p.addr }
 
-// SetDeadline sets the socket deadline.
+// SetDeadline 设置套接字截止时间。
 func (p *leasePacketConn) SetDeadline(t time.Time) error { return p.data.SetDeadline(t) }
 
-// SetReadDeadline sets the read deadline.
+// SetReadDeadline 设置读截止时间。
 func (p *leasePacketConn) SetReadDeadline(t time.Time) error { return p.data.SetReadDeadline(t) }
 
-// SetWriteDeadline sets the write deadline.
+// SetWriteDeadline 设置写截止时间。
 func (p *leasePacketConn) SetWriteDeadline(t time.Time) error { return p.data.SetWriteDeadline(t) }
 
 func encodeLeasePacket(client *net.UDPAddr, payload []byte) []byte {

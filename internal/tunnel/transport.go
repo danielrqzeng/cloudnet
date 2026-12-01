@@ -7,30 +7,30 @@ import (
 	"net"
 )
 
-// Stream is one bidirectional byte stream (QUIC stream or TLS/TCP conn).
+// Stream 是一条双向字节流（QUIC 流或 TLS/TCP 连接）。
 type Stream interface {
 	io.ReadWriteCloser
 }
 
-// Linker opens streams to one peer. QUIC links are multiplexed; TCP links
-// create one TLS connection per stream.
+// Linker 向一个对端打开流。QUIC 链路是多路复用的；TCP 链路
+// 为每条流创建一个 TLS 连接。
 type Linker interface {
 	Open(ctx context.Context) (Stream, error)
 	Close() error
 }
 
-// TCPLink dials a peer over TLS/TCP, one connection per stream.
+// TCPLink 通过 TLS/TCP 拨号对端，每条流一个连接。
 type TCPLink struct {
 	addr string
 	tls  *tls.Config
 }
 
-// DialTCP creates a TLS/TCP linker for a peer.
+// DialTCP 为对端创建一个 TLS/TCP 链路器。
 func DialTCP(addr string, tlsConf *tls.Config) (*TCPLink, error) {
 	return &TCPLink{addr: addr, tls: tlsConf}, nil
 }
 
-// Open dials one TLS connection for a stream.
+// Open 为一条流拨号一个 TLS 连接。
 func (l *TCPLink) Open(ctx context.Context) (Stream, error) {
 	d := &tls.Dialer{Config: l.tls}
 	conn, err := d.DialContext(ctx, "tcp", l.addr)
@@ -40,16 +40,16 @@ func (l *TCPLink) Open(ctx context.Context) (Stream, error) {
 	return conn, nil
 }
 
-// Close is a no-op for the dialer; each stream owns its connection.
+// Close 对拨号器是空操作；每条流拥有自己的连接。
 func (l *TCPLink) Close() error { return nil }
 
-// TCPListener accepts TLS/TCP connections; each connection is one stream.
-// TCPListener accepts TLS/TCP streams.
+// TCPListener 接受 TLS/TCP 连接；每个连接就是一条流。
+// TCPListener 接受 TLS/TCP 流。
 type TCPListener struct {
 	ln net.Listener
 }
 
-// ListenTCP starts a TLS/TCP listener.
+// ListenTCP 启动 TLS/TCP 监听器。
 func ListenTCP(addr string, tlsConf *tls.Config) (*TCPListener, error) {
 	ln, err := tls.Listen("tcp", addr, tlsConf)
 	if err != nil {
@@ -58,16 +58,16 @@ func ListenTCP(addr string, tlsConf *tls.Config) (*TCPListener, error) {
 	return &TCPListener{ln: ln}, nil
 }
 
-// WrapTCPListener adapts an existing listener.
+// WrapTCPListener 适配已有的监听器。
 func WrapTCPListener(ln net.Listener) *TCPListener { return &TCPListener{ln: ln} }
 
-// Addr returns the listener address.
+// Addr 返回监听器地址。
 func (l *TCPListener) Addr() net.Addr { return l.ln.Addr() }
 
-// Close stops the listener.
+// Close 停止监听器。
 func (l *TCPListener) Close() error { return l.ln.Close() }
 
-// Accept accepts one TLS/TCP stream.
+// Accept 接受一条 TLS/TCP 流。
 func (l *TCPListener) Accept(ctx context.Context) (Stream, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

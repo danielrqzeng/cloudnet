@@ -5,19 +5,19 @@ import (
 	"math"
 )
 
-// DatagramStats is sent by the receiving endpoint back to the ingress proxy.
+// DatagramStats 由接收端发回给入站代理。
 type DatagramStats struct {
-	// Received is the total datagrams received.
+	// Received 是收到的数据报总数。
 	Received uint64
-	// Lost is the estimated sequence gap count.
+	// Lost 是估算的序列号空洞数。
 	Lost uint64
-	// Reordered is the out-of-order count.
+	// Reordered 是乱序计数。
 	Reordered uint64
-	// JitterMS is the measured jitter in milliseconds.
+	// JitterMS 是以毫秒计的实测抖动。
 	JitterMS float64
 }
 
-// EncodeDatagramStats encodes stats into the fixed 32-byte wire form.
+// EncodeDatagramStats 把统计信息编码为固定的 32 字节线路格式。
 func EncodeDatagramStats(s DatagramStats) []byte {
 	b := make([]byte, 32)
 	binary.BigEndian.PutUint64(b[0:8], s.Received)
@@ -27,7 +27,7 @@ func EncodeDatagramStats(s DatagramStats) []byte {
 	return b
 }
 
-// DecodeDatagramStats decodes a fixed 32-byte stats payload.
+// DecodeDatagramStats 解码固定的 32 字节统计载荷。
 func DecodeDatagramStats(b []byte) (DatagramStats, bool) {
 	if len(b) < 32 {
 		return DatagramStats{}, false

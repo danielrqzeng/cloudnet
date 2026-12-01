@@ -18,58 +18,58 @@ import (
 )
 
 type fileConfig struct {
-	// Listen is the local TCP ingress. Empty disables TCP access.
+	// Listen 是本地 TCP 入口地址。为空时禁用 TCP 访问。
 	Listen string `yaml:"listen"`
-	// UDPListen is the optional local UDP ingress.
+	// UDPListen 是可选的本地 UDP 入口地址。
 	UDPListen string `yaml:"udpListen"`
-	// ForwardNode is the destination node id for accepted connections.
+	// ForwardNode 是被接受连接的目标节点 ID。
 	ForwardNode uint32 `yaml:"forwardNode"`
-	// ForwardPort is the destination service port.
+	// ForwardPort 是目标服务端口。
 	ForwardPort uint16 `yaml:"forwardPort"`
-	// ProxyIngress is the primary local proxy ingress address.
+	// ProxyIngress 是主要的本地代理入口地址。
 	ProxyIngress string `yaml:"proxyIngress"`
-	// ProxyIngresses are additional first-hop candidates.
+	// ProxyIngresses 是额外的一跳候选地址。
 	ProxyIngresses []string `yaml:"proxyIngresses"`
-	// Socket is the optional local UDS for overlay delivery.
+	// Socket 是用于 overlay 投递的可选本地 UDS。
 	Socket string `yaml:"socket"`
 
-	// HTTPListen is the optional HTTP L7 ingress address.
+	// HTTPListen 是可选的 HTTP L7 入口地址。
 	HTTPListen string `yaml:"httpListen"`
-	// HTTPRoutes are host/path=node:port L7 routes.
+	// HTTPRoutes 是 host/path=node:port 形式的 L7 路由。
 	HTTPRoutes []string `yaml:"httpRoute"`
-	// HTTPTLSCert is the HTTP ingress certificate path.
+	// HTTPTLSCert 是 HTTP 入口的证书路径。
 	HTTPTLSCert string `yaml:"httpTLSCert"`
-	// HTTPTLSKey is the HTTP ingress private-key path.
+	// HTTPTLSKey 是 HTTP 入口的私钥路径。
 	HTTPTLSKey string `yaml:"httpTLSKey"`
-	// HTTPMaxBody is the maximum request body in bytes; zero means unlimited.
+	// HTTPMaxBody 是最大请求体字节数；零表示不限制。
 	HTTPMaxBody int64 `yaml:"httpMaxBody"`
-	// HTTPTimeoutSecond is the upstream timeout in integer seconds.
+	// HTTPTimeoutSecond 是上游超时时间，单位为整数秒。
 	HTTPTimeoutSecond int64 `yaml:"httpTimeoutSecond"`
-	// HTTPRPS is the per-second request limit; zero disables limiting.
+	// HTTPRPS 是每秒请求数上限；零表示不启用限流。
 	HTTPRPS float64 `yaml:"httpRPS"`
-	// HTTPBurst is the rate-limit burst size.
+	// HTTPBurst 是限流的突发大小。
 	HTTPBurst int `yaml:"httpBurst"`
 
-	// SessionKey is a base64 end-to-end PSK (16/24/32 bytes).
+	// SessionKey 是 base64 编码的端到端 PSK（16/24/32 字节）。
 	SessionKey string `yaml:"sessionKey"`
-	// SessionPrivateKey is a base64 X25519 private key (32 bytes).
+	// SessionPrivateKey 是 base64 编码的 X25519 私钥（32 字节）。
 	SessionPrivateKey string `yaml:"sessionPrivateKey"`
-	// SessionSigningKey is a base64 Ed25519 signing key (32 or 64 bytes).
+	// SessionSigningKey 是 base64 编码的 Ed25519 签名密钥（32 或 64 字节）。
 	SessionSigningKey string `yaml:"sessionSigningKey"`
-	// EmbedPublicKeys are trusted embed Ed25519 public keys (base64, 32 bytes).
+	// EmbedPublicKeys 是受信任的 embed Ed25519 公钥（base64，32 字节）。
 	EmbedPublicKeys []string `yaml:"embedPublicKey"`
-	// KeyBundleURL is the mgr URL for trusted embed public keys.
+	// KeyBundleURL 是用于获取受信任 embed 公钥的 mgr URL。
 	KeyBundleURL string `yaml:"keyBundleURL"`
-	// KeyWatchURL is the mgr SSE URL for live key revocation.
+	// KeyWatchURL 是用于实时密钥吊销的 mgr SSE URL。
 	KeyWatchURL string `yaml:"keyWatchURL"`
 
-	// NTPServer is the NTP server. Empty uses the host clock in development.
+	// NTPServer 是 NTP 服务器。为空时在开发环境使用主机时钟。
 	NTPServer string `yaml:"ntpServer"`
-	// NTPIntervalSecond is the NTP resync interval in integer seconds.
+	// NTPIntervalSecond 是 NTP 重新同步间隔，单位为整数秒。
 	NTPIntervalSecond int64 `yaml:"ntpIntervalSecond"`
 }
 
-// NewCommand builds the cloudnet-endpoint command. Startup is configured only by YAML.
+// NewCommand 构建 cloudnet-endpoint 命令。启动仅通过 YAML 配置。
 func NewCommand() *cobra.Command {
 	var configFile string
 	cmd := &cobra.Command{
@@ -151,7 +151,7 @@ func NewCommand() *cobra.Command {
 	return cmd
 }
 
-// decodeOptional decodes an optional base64 value and checks its allowed lengths.
+// decodeOptional 解码可选的 base64 值并检查其允许的长度。
 func decodeOptional(raw string, sizes ...int) ([]byte, error) {
 	if raw == "" {
 		return nil, nil
@@ -168,7 +168,7 @@ func decodeOptional(raw string, sizes ...int) ([]byte, error) {
 	return nil, fmt.Errorf("decoded length %d is not one of %v", len(b), sizes)
 }
 
-// secondsOr converts integer seconds to a duration, using fallback for zero or negative values.
+// secondsOr 将整数秒转换为时长，零或负值使用 fallback。
 func secondsOr(seconds int64, fallback time.Duration) time.Duration {
 	if seconds <= 0 {
 		return fallback

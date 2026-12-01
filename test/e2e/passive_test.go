@@ -39,7 +39,7 @@ func TestPassiveNodeDialedOut(t *testing.T) {
 	go func() { _ = epP.Run(ctx) }()
 	waitFor(t, "endpoint P socket", func() bool { _, err := os.Stat(sockP); return err == nil })
 
-	// R is reachable; P is passive and only dials out to R.
+	// R 可达；P 是被动节点，只向 R 拨号。
 	pR := proxy.New(proxy.Config{
 		NodeID: 3, ListenAddr: "127.0.0.1:0", IngressAddr: "127.0.0.1:0",
 		EndpointSocket: filepath.Join(t.TempDir(), "unused.sock"),

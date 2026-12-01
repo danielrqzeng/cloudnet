@@ -17,42 +17,42 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
-// Route maps an HTTP host/path to an overlay node and port.
+// Route 将 HTTP 主机/路径映射到覆盖网络节点和端口。
 type Route struct {
-	// Host is the optional request host.
+	// Host 是可选的请求主机名。
 	Host string
-	// PathPrefix is the optional path prefix.
+	// PathPrefix 是可选的路径前缀。
 	PathPrefix string
-	// Node is the destination node id.
+	// Node 是目标节点 id。
 	Node uint32
-	// Port is the destination service port.
+	// Port 是目标服务端口。
 	Port uint16
 }
 
-// Config contains HTTP gateway options.
+// Config 包含 HTTP 网关选项。
 type Config struct {
-	// ListenAddr is the HTTP ingress address.
+	// ListenAddr 是 HTTP 入口地址。
 	ListenAddr string
-	// ProxyIngress is the local proxy ingress.
+	// ProxyIngress 是本地代理入口。
 	ProxyIngress string
-	// Routes are explicit host/path mappings.
+	// Routes 是显式的主机/路径映射。
 	Routes []Route
-	// DefaultNode and DefaultPort are used when no route matches.
+	// DefaultNode 和 DefaultPort 在无路由匹配时使用。
 	DefaultNode uint32
 	DefaultPort uint16
-	// TLSCertFile and TLSKeyFile enable HTTPS.
+	// TLSCertFile 和 TLSKeyFile 启用 HTTPS。
 	TLSCertFile string
 	TLSKeyFile  string
-	// MaxBodyBytes limits request bodies; zero means unlimited.
+	// MaxBodyBytes 限制请求体大小；零表示不限制。
 	MaxBodyBytes int64
-	// UpstreamTimeout bounds the overlay request.
+	// UpstreamTimeout 限制覆盖网络请求的时长。
 	UpstreamTimeout time.Duration
-	// RequestsPerSec and Burst configure rate limiting.
+	// RequestsPerSec 和 Burst 配置限流。
 	RequestsPerSec float64
 	Burst          int
 }
 
-// Gateway is the HTTP L7 ingress.
+// Gateway 是 HTTP L7 入口。
 type Gateway struct {
 	cfg     Config
 	mu      sync.Mutex
@@ -60,7 +60,7 @@ type Gateway struct {
 	limiter *rate.Limiter
 }
 
-// New creates an HTTP gateway.
+// New 创建一个 HTTP 网关。
 func New(cfg Config) *Gateway {
 	g := &Gateway{cfg: cfg}
 	if cfg.RequestsPerSec > 0 {
@@ -73,7 +73,7 @@ func New(cfg Config) *Gateway {
 	return g
 }
 
-// Addr returns the bound listen address.
+// Addr 返回已绑定的监听地址。
 func (g *Gateway) Addr() string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -83,7 +83,7 @@ func (g *Gateway) Addr() string {
 	return g.ln.Addr().String()
 }
 
-// Run starts the HTTP gateway and blocks until it stops.
+// Run 启动 HTTP 网关并阻塞直到停止。
 func (g *Gateway) Run(ctx context.Context) error {
 	ln, err := net.Listen("tcp", g.cfg.ListenAddr)
 	if err != nil {
@@ -108,7 +108,7 @@ func (g *Gateway) Run(ctx context.Context) error {
 	return err
 }
 
-// ParseRoute parses host/path=node:port, e.g. app.example.com/=2:8080.
+// ParseRoute 解析 host/path=node:port，例如 app.example.com/=2:8080。
 func ParseRoute(s string) (Route, error) {
 	left, right, ok := strings.Cut(s, "=")
 	if !ok {
@@ -155,7 +155,7 @@ func hostMatch(pattern, host string) bool {
 	return pattern == host
 }
 
-// Handler returns the gateway HTTP handler.
+// Handler 返回网关的 HTTP 处理器。
 func (g *Gateway) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
@@ -207,7 +207,7 @@ type overlayTransport struct {
 	port    uint16
 }
 
-// RoundTrip forwards one request through the overlay.
+// RoundTrip 通过覆盖网络转发一个请求。
 func (t *overlayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	conn, err := net.DialTimeout("tcp", t.ingress, 5*time.Second)
 	if err != nil {
@@ -243,7 +243,7 @@ type connBody struct {
 	once sync.Once
 }
 
-// Close closes the underlying overlay connection.
+// Close 关闭底层覆盖网络连接。
 func (b *connBody) Close() error {
 	var err error
 	b.once.Do(func() { err = b.conn.Close() })

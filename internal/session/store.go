@@ -6,76 +6,76 @@ import (
 	"time"
 )
 
-// Bucket is one 1-second session sample.
+// Bucket 是一条 1 秒的会话采样。
 type Bucket struct {
-	// NodeID and Session identify the session.
+	// NodeID 和 Session 标识该会话。
 	NodeID  uint32 `json:"node_id"`
 	Session uint64 `json:"session"`
-	// Start is the bucket start time.
+	// Start 是桶的起始时间。
 	Start time.Time `json:"start"`
-	// Direction is up or down.
+	// Direction 表示上行或下行。
 	Direction string `json:"direction"`
-	// Bytes and Packets are the bucket totals.
+	// Bytes 和 Packets 是桶内的总计。
 	Bytes   uint64 `json:"bytes"`
 	Packets uint64 `json:"packets"`
-	// Loss, RTTms and JitterMs are the bucket quality metrics.
+	// Loss、RTTms 和 JitterMs 是桶的质量指标。
 	Loss     float64 `json:"loss"`
 	RTTms    float64 `json:"rtt_ms"`
 	JitterMs float64 `json:"jitter_ms"`
-	// Retransmits and SeqGap are transport counters.
+	// Retransmits 和 SeqGap 是传输计数器。
 	Retransmits uint64 `json:"retransmits"`
 	SeqGap      uint64 `json:"seq_gap"`
 }
 
-// PathStat is one per-path transport sample.
+// PathStat 是一条按路径的传输采样。
 type PathStat struct {
-	// NodeID and Session identify the session.
+	// NodeID 和 Session 标识该会话。
 	NodeID  uint32 `json:"node_id"`
 	Session uint64 `json:"session"`
-	// Addr and Scope identify the path and its network scope.
+	// Addr 和 Scope 标识路径及其网络作用域。
 	Addr  string `json:"addr"`
 	Scope string `json:"scope,omitempty"`
-	// RTTms is the smoothed path RTT.
+	// RTTms 是平滑后的路径 RTT。
 	RTTms float64 `json:"rtt_ms"`
-	// Primary marks the active path.
+	// Primary 标记活动路径。
 	Primary bool `json:"primary"`
-	// Switches counts primary-path switches.
+	// Switches 统计主路径切换次数。
 	Switches uint64 `json:"switches"`
-	// Sent, Retransmits, Failures and InFlight are transport counters.
+	// Sent、Retransmits、Failures 和 InFlight 是传输计数器。
 	Sent        uint64 `json:"sent"`
 	Retransmits uint64 `json:"retransmits"`
 	Failures    uint64 `json:"failures"`
 	InFlight    uint64 `json:"in_flight"`
-	// BWKBps, CWND, CoupledCWND and RTOms are congestion-control state.
+	// BWKBps、CWND、CoupledCWND 和 RTOms 是拥塞控制状态。
 	BWKBps      float64 `json:"bw_kbps"`
 	CWND        uint64  `json:"cwnd"`
 	CoupledCWND uint64  `json:"coupled_cwnd"`
 	RTOms       float64 `json:"rto_ms"`
-	// Updated is the last sample time.
+	// Updated 是最近一次采样时间。
 	Updated time.Time `json:"updated"`
 }
 
-// Batch is one session telemetry upload.
+// Batch 是一次会话遥测上传。
 type Batch struct {
-	// Stats are session summaries.
+	// Stats 是会话摘要。
 	Stats []Stats `json:"stats,omitempty"`
-	// Buckets are one-second session samples.
+	// Buckets 是 1 秒粒度的会话采样。
 	Buckets []Bucket `json:"buckets,omitempty"`
-	// Paths are per-path transport samples.
+	// Paths 是按路径的传输采样。
 	Paths []PathStat `json:"paths,omitempty"`
 }
 
-// Filter selects session records.
+// Filter 用于筛选会话记录。
 type Filter struct {
-	// NodeID optionally filters by node.
+	// NodeID 可选地按节点筛选。
 	NodeID uint32
-	// Since optionally filters by start time.
+	// Since 可选地按起始时间筛选。
 	Since time.Time
-	// Limit bounds the number of results.
+	// Limit 限制结果数量。
 	Limit int
 }
 
-// Store persists session telemetry.
+// Store 持久化会话遥测数据。
 type Store interface {
 	Ingest(ctx context.Context, batch Batch) error
 	List(ctx context.Context, filter Filter) ([]Stats, error)
@@ -85,12 +85,12 @@ type Store interface {
 	Close() error
 }
 
-// ID is stable across API and storage.
+// ID 在 API 和存储之间保持稳定。
 func (s Stats) ID() string {
 	return fmt.Sprintf("%d-%d", s.NodeID, s.Session)
 }
 
-// ID is the stable bucket join key.
+// ID 是稳定的桶关联键。
 func (b Bucket) ID() string {
 	return fmt.Sprintf("%d-%d", b.NodeID, b.Session)
 }

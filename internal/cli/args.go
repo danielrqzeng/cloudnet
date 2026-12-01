@@ -2,8 +2,8 @@ package cli
 
 import "strings"
 
-// Normalize allows the documented single-dash long form `-config app.yaml`
-// in addition to pflag's `--config`.
+// Normalize 除了支持 pflag 的 `--config`，还允许文档中记载的
+// 单横线长格式 `-config app.yaml`。
 func Normalize(args []string) []string {
 	out := make([]string, len(args))
 	copy(out, args)

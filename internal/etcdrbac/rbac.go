@@ -10,8 +10,8 @@ import (
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
-// Bootstrap creates the root user and enables etcd auth. It must be called
-// while auth is still disabled.
+// Bootstrap 创建 root 用户并启用 etcd 认证。它必须在
+// 认证仍处于禁用状态时调用。
 func Bootstrap(ctx context.Context, cli *clientv3.Client, rootUser, rootPass string) error {
 	if rootUser == "" || rootPass == "" {
 		return fmt.Errorf("root user and password are required")
@@ -35,26 +35,26 @@ func already(err error) bool {
 	return strings.Contains(err.Error(), "already exists")
 }
 
-// Credentials are per-node etcd credentials.
+// Credentials 是按节点的 etcd 凭据。
 type Credentials struct {
-	// User is the etcd username.
+	// User 是 etcd 用户名。
 	User string `json:"user"`
-	// Password is the etcd password.
+	// Password 是 etcd 密码。
 	Password string `json:"password"`
 }
 
-// Manager provisions etcd RBAC users and roles.
+// Manager 负责创建 etcd RBAC 用户和角色。
 type Manager struct {
 	cli    *clientv3.Client
 	prefix string
 }
 
-// New creates an etcd RBAC manager.
+// New 创建一个 etcd RBAC 管理器。
 func New(cli *clientv3.Client, prefix string) *Manager {
 	return &Manager{cli: cli, prefix: prefix}
 }
 
-// ProvisionNode creates a role/user limited to this node's keys.
+// ProvisionNode 创建仅限访问该节点键的角色/用户。
 func (m *Manager) ProvisionNode(ctx context.Context, nodeID string, index uint32) (Credentials, error) {
 	role := "node-" + sanitize(nodeID)
 	pass, err := randomPassword()

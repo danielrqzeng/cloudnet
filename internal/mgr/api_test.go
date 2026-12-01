@@ -143,7 +143,7 @@ func TestJoinIssuesCertAndBurnsToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Replay must fail.
+	// 重放必须失败。
 	resp = doJSON(t, http.MethodPost, ts.URL+"/api/v1/join", "", req)
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("replay status %d, want 401", resp.StatusCode)

@@ -17,20 +17,20 @@ var (
 	ErrTokenUsed    = errors.New("join token already used")
 )
 
-// JoinTokens issues and consumes one-time join tokens.
+// JoinTokens 签发并消费一次性加入令牌。
 type JoinTokens interface {
 	Issue(nodeID string, labels map[string]string, ttl time.Duration) (string, error)
 	Consume(raw, nodeID string) error
 }
 
-// TokenStore keeps join tokens in memory.
+// TokenStore 在内存中保存加入令牌。
 type TokenStore struct {
 	mu     sync.Mutex
 	secret []byte
-	used   map[string]time.Time // jti hash -> expiry
+	used   map[string]time.Time // jti 哈希 -> 过期时间
 }
 
-// NewTokenStore creates an in-memory join-token store.
+// NewTokenStore 创建一个内存加入令牌存储。
 func NewTokenStore(secret []byte) *TokenStore {
 	return &TokenStore{secret: secret, used: make(map[string]time.Time)}
 }
@@ -40,7 +40,7 @@ type joinClaims struct {
 	jwt.RegisteredClaims
 }
 
-// Issue creates a one-time JWT bound to nodeID.
+// Issue 创建一个绑定到 nodeID 的一次性 JWT。
 func (s *TokenStore) Issue(nodeID string, labels map[string]string, ttl time.Duration) (string, error) {
 	jti, err := randomID()
 	if err != nil {
@@ -69,7 +69,7 @@ func (s *TokenStore) Issue(nodeID string, labels map[string]string, ttl time.Dur
 	return raw, nil
 }
 
-// Consume verifies the JWT and atomically burns its jti.
+// Consume 校验 JWT 并以原子方式销毁其 jti。
 func (s *TokenStore) Consume(raw, nodeID string) error {
 	claims := &joinClaims{}
 	tok, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (any, error) {

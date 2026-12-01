@@ -6,7 +6,7 @@ import (
 	"io"
 )
 
-// WriteFrame writes a length-prefixed frame to a stream.
+// WriteFrame 向流写入带长度前缀的帧。
 func WriteFrame(w io.Writer, f Frame) error {
 	b, err := Encode(f)
 	if err != nil {
@@ -21,7 +21,7 @@ func WriteFrame(w io.Writer, f Frame) error {
 	return err
 }
 
-// ReadFrame reads a length-prefixed frame from a stream.
+// ReadFrame 从流中读取带长度前缀的帧。
 func ReadFrame(r io.Reader) (Frame, error) {
 	var lenBuf [4]byte
 	if _, err := io.ReadFull(r, lenBuf[:]); err != nil {

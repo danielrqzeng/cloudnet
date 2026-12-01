@@ -14,15 +14,15 @@ import (
 	"time"
 )
 
-// CA is a self-signed certificate authority. In M0 the key lives in the mgr
-// process; production deployments should use KMS/Vault or step-ca.
+// CA 是一个自签名证书颁发机构。在 M0 中密钥位于 mgr 进程中；
+// 生产部署应使用 KMS/Vault 或 step-ca。
 type CA struct {
 	Cert    *x509.Certificate
 	Key     *ecdsa.PrivateKey
 	CertPEM []byte
 }
 
-// NewCA creates a new self-signed CA.
+// NewCA 创建一个新的自签名 CA。
 func NewCA(commonName string) (*CA, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -57,7 +57,7 @@ func NewCA(commonName string) (*CA, error) {
 	}, nil
 }
 
-// NewCSR generates a node key and a PKCS#10 CSR.
+// NewCSR 生成节点密钥和 PKCS#10 CSR。
 func NewCSR(nodeID string) (*ecdsa.PrivateKey, []byte, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -78,12 +78,12 @@ func NewCSR(nodeID string) (*ecdsa.PrivateKey, []byte, error) {
 	return key, der, nil
 }
 
-// Issue signs a node certificate for the CSR.
+// Issue 为 CSR 签发节点证书。
 func (ca *CA) Issue(csrDER []byte, nodeID string, ttl time.Duration) ([]byte, error) {
 	return ca.IssueWithSANs(csrDER, nodeID, ttl, nil, nil)
 }
 
-// IssueWithSANs adds DNS/IP SANs, used for etcd server certificates.
+// IssueWithSANs 添加 DNS/IP SAN，用于 etcd 服务端证书。
 func (ca *CA) IssueWithSANs(csrDER []byte, nodeID string, ttl time.Duration, dns []string, ips []net.IP) ([]byte, error) {
 	csr, err := x509.ParseCertificateRequest(csrDER)
 	if err != nil {
@@ -120,7 +120,7 @@ func (ca *CA) IssueWithSANs(csrDER []byte, nodeID string, ttl time.Duration, dns
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
 }
 
-// CertPool returns a pool containing the CA certificate.
+// CertPool 返回包含 CA 证书的证书池。
 func (ca *CA) CertPool() *x509.CertPool {
 	pool := x509.NewCertPool()
 	pool.AddCert(ca.Cert)

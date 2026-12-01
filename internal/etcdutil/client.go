@@ -10,8 +10,8 @@ import (
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
-// TLSConfig builds a client TLS config. With only caFile it verifies the
-// server; with cert/key it also presents a client certificate (mTLS).
+// TLSConfig 构建客户端 TLS 配置。仅提供 caFile 时，它校验
+// 服务端；同时提供 cert/key 时，它还会出示客户端证书（mTLS）。
 func TLSConfig(caFile, certFile, keyFile string) (*tls.Config, error) {
 	if caFile == "" && certFile == "" && keyFile == "" {
 		return nil, nil
@@ -41,12 +41,12 @@ func TLSConfig(caFile, certFile, keyFile string) (*tls.Config, error) {
 	return cfg, nil
 }
 
-// New creates an etcd client with optional mTLS.
+// New 创建一个带可选 mTLS 的 etcd 客户端。
 func New(endpoints []string, caFile, certFile, keyFile string) (*clientv3.Client, error) {
 	return NewWithAuth(endpoints, caFile, certFile, keyFile, "", "")
 }
 
-// NewWithAuth creates an etcd client with optional mTLS and username/password.
+// NewWithAuth 创建一个带可选 mTLS 和用户名/密码的 etcd 客户端。
 func NewWithAuth(endpoints []string, caFile, certFile, keyFile, username, password string) (*clientv3.Client, error) {
 	tlsCfg, err := TLSConfig(caFile, certFile, keyFile)
 	if err != nil {

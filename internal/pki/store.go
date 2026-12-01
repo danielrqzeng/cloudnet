@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// LoadOrCreateCA loads ca.pem/ca-key.pem from dir, creating them on first
-// start. Reusing the CA across mgr restarts keeps existing node certs valid.
+// LoadOrCreateCA 从 dir 加载 ca.pem/ca-key.pem，若首次启动则创建它们。
+// 在 mgr 重启之间复用 CA 可使现有节点证书保持有效。
 func LoadOrCreateCA(dir string) (*CA, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -28,7 +28,7 @@ func LoadOrCreateCA(dir string) (*CA, error) {
 		if !os.IsExist(err) {
 			return nil, err
 		}
-		// Another mgr is creating the CA; wait for it.
+		// 另一个 mgr 正在创建 CA；等待它完成。
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
 			if ca, err := loadCAFiles(certPath, keyPath); err == nil {

@@ -10,13 +10,13 @@ import (
 	"time"
 )
 
-const ntpEpochOffset = 2208988800 // seconds between 1900 and 1970
+const ntpEpochOffset = 2208988800 // 1900 年到 1970 年之间的秒数
 
-// ErrNoNTPServer is returned when NTP is required but no server is configured.
+// ErrNoNTPServer 在需要 NTP 但未配置服务器时返回。
 var ErrNoNTPServer = errors.New("clock: no ntp server")
 
-// NTPClock applies an NTP-measured offset to the host clock. It keeps the
-// previous offset if a later sync fails.
+// NTPClock 将 NTP 测得的偏移量应用到主机时钟。如果后续同步失败，
+// 它会保留上一次的偏移量。
 type NTPClock struct {
 	server   string
 	interval time.Duration
@@ -28,7 +28,7 @@ type NTPClock struct {
 	lastErr  error
 }
 
-// NewNTP creates an NTP clock; interval defaults to one minute.
+// NewNTP 创建一个 NTP 时钟；interval 默认为一分钟。
 func NewNTP(server string, interval time.Duration) *NTPClock {
 	if interval <= 0 {
 		interval = time.Minute
@@ -36,7 +36,7 @@ func NewNTP(server string, interval time.Duration) *NTPClock {
 	return &NTPClock{server: server, interval: interval, timeout: 3 * time.Second}
 }
 
-// Now returns the host time plus the latest NTP offset.
+// Now 返回主机时间加上最新的 NTP 偏移量。
 func (c *NTPClock) Now() time.Time {
 	c.mu.RLock()
 	offset := c.offset
@@ -44,30 +44,29 @@ func (c *NTPClock) Now() time.Time {
 	return time.Now().UTC().Add(offset)
 }
 
-// Offset returns the latest applied NTP offset.
+// Offset 返回最近应用的 NTP 偏移量。
 func (c *NTPClock) Offset() time.Duration {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.offset
 }
 
-// LastSync returns the time of the last successful sync.
+// LastSync 返回最近一次成功同步的时间。
 func (c *NTPClock) LastSync() time.Time {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.lastSync
 }
 
-// LastError returns the last sync error.
+// LastError 返回最近一次同步错误。
 func (c *NTPClock) LastError() error {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.lastErr
 }
 
-// Run performs the mandatory startup synchronization. If it fails, the
-// caller must abort startup. Later periodic failures are ignored.
-// Run performs the mandatory startup sync and then resyncs periodically.
+// Run 执行必需的启动同步。如果失败，
+// 调用方必须中止启动。后续的周期性失败会被忽略。
 func (c *NTPClock) Run(ctx context.Context) error {
 	if err := c.Sync(ctx); err != nil {
 		return err
@@ -76,8 +75,7 @@ func (c *NTPClock) Run(ctx context.Context) error {
 	return nil
 }
 
-// Start is kept for callers that explicitly want best-effort startup.
-// Start performs a best-effort startup sync in the background.
+// Start 保留给显式希望尽力而为启动的调用方。
 func (c *NTPClock) Start(ctx context.Context) {
 	_ = c.Run(ctx)
 }
@@ -95,7 +93,7 @@ func (c *NTPClock) loop(ctx context.Context) {
 	}
 }
 
-// Sync queries the configured NTP server and updates the offset.
+// Sync 查询配置的 NTP 服务器并更新偏移量。
 func (c *NTPClock) Sync(ctx context.Context) error {
 	if c.server == "" {
 		return ErrNoNTPServer
@@ -123,7 +121,7 @@ func query(ctx context.Context, server string, timeout time.Duration) (time.Dura
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
 	req := make([]byte, 48)
-	req[0] = 0x1b // LI=0, version=3, mode=client
+	req[0] = 0x1b // LI=0，version=3，mode=client（客户端）
 	t1 := time.Now()
 	if _, err := conn.Write(req); err != nil {
 		return 0, err
@@ -143,12 +141,12 @@ func query(ctx context.Context, server string, timeout time.Duration) (time.Dura
 	if t2.IsZero() || t3.IsZero() {
 		return 0, fmt.Errorf("clock: empty ntp timestamps")
 	}
-	// t1/t4 are local send/receive instants, t2/t3 are server receive/send.
-	// The offset estimate cancels the path delay.
+	// t1/t4 是本地发送/接收时刻，t2/t3 是服务器接收/发送时刻。
+	// 偏移量估计会抵消路径延迟。
 	return computeOffset(t1, t2, t3, t4), nil
 }
 
-// computeOffset returns ((t2-t1)+(t3-t4))/2 for an SNTP exchange.
+// computeOffset 返回一次 SNTP 交换的 ((t2-t1)+(t3-t4))/2。
 func computeOffset(t1, t2, t3, t4 time.Time) time.Duration {
 	return ((t2.Sub(t1)) + (t3.Sub(t4))) / 2
 }

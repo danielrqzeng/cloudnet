@@ -8,13 +8,13 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/topology"
 )
 
-// Path is one all-pairs shortest-path entry.
+// Path 是一个全对最短路径条目。
 type Path struct {
 	Nodes []uint32
 	Cost  float64
 }
 
-// PathMatrix computes all-pairs shortest paths from the current link matrix.
+// PathMatrix 根据当前链路矩阵计算全对最短路径。
 func (s *Store) PathMatrix() map[topology.Edge]Path {
 	snap := s.Snapshot()
 	nodes := make(map[uint32]struct{})
@@ -39,8 +39,8 @@ func (s *Store) PathMatrix() map[topology.Edge]Path {
 	return out
 }
 
-// Collector periodically snapshots the path matrix. M1 keeps it in memory;
-// M2 will publish it to etcd for all nodes to watch.
+// Collector 定期对路径矩阵进行快照。M1 将其保存在内存中；
+// M2 会将其发布到 etcd，供所有节点监听。
 type Collector struct {
 	store    *Store
 	interval time.Duration
@@ -49,7 +49,7 @@ type Collector struct {
 	latest map[topology.Edge]Path
 }
 
-// NewCollector creates a local path collector.
+// NewCollector 创建一个本地路径采集器。
 func NewCollector(store *Store, interval time.Duration) *Collector {
 	if interval <= 0 {
 		interval = 10 * time.Second
@@ -57,7 +57,7 @@ func NewCollector(store *Store, interval time.Duration) *Collector {
 	return &Collector{store: store, interval: interval}
 }
 
-// Run samples path metrics until ctx is canceled.
+// Run 采样路径指标，直到 ctx 被取消。
 func (c *Collector) Run(ctx context.Context) {
 	c.refresh()
 	ticker := time.NewTicker(c.interval)
@@ -79,7 +79,7 @@ func (c *Collector) refresh() {
 	c.mu.Unlock()
 }
 
-// Latest returns the newest path samples.
+// Latest 返回最新的路径采样结果。
 func (c *Collector) Latest() map[topology.Edge]Path {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

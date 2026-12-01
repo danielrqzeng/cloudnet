@@ -24,73 +24,73 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-// errNoRoute means no usable next hop was found.
+// errNoRoute 表示未找到可用的下一跳。
 var errNoRoute = errors.New("no route")
 
-// Candidate is one address option for a peer.
+// Candidate 是某个对端的一个地址选项。
 type Candidate struct {
-	// Addr is the dialable address.
+	// Addr 是可拨号地址。
 	Addr string
-	// Scope is private or public and drives candidate preference.
+	// Scope 为 private 或 public，决定候选地址的优先顺序。
 	Scope string
-	// Transport is quic, tcp, or ws; empty uses the proxy default.
+	// Transport 为 quic、tcp 或 ws；为空时使用代理默认值。
 	Transport string
-	// Cost is the local preference cost; lower is preferred.
+	// Cost 是本地偏好代价，值越小越优先。
 	Cost float64
 }
 
-// Config contains all proxy startup options.
+// Config 包含代理的全部启动选项。
 type Config struct {
-	// NodeID is the numeric id used in routing and etcd.
+	// NodeID 是用于路由和 etcd 的数字 ID。
 	NodeID uint32
-	// ListenAddr is the QUIC/TCP listen address.
+	// ListenAddr 是 QUIC/TCP 监听地址。
 	ListenAddr string
-	// PeerAddr is the simple two-node static peer.
+	// PeerAddr 是简单的两节点静态对端地址。
 	PeerAddr string
-	// Peers maps node ids to addresses for static multi-link mode.
+	// Peers 在静态多链路模式下把节点 ID 映射到地址。
 	Peers map[uint32]string
-	// Graph and Matrix provide topology and measured link costs.
+	// Graph 和 Matrix 提供拓扑与实测链路代价。
 	Graph  *topology.Graph
 	Matrix *matrix.Store
-	// Local records locally measured link stats.
+	// Local 记录本地测得的链路统计。
 	Local *matrix.Store
-	// KV stores matrix and path data.
+	// KV 存储矩阵与路径数据。
 	KV matrix.KV
-	// Prefix is the etcd key prefix.
+	// Prefix 是 etcd 键前缀。
 	Prefix string
-	// ConfigStore provides hot-reloaded interval settings.
+	// ConfigStore 提供可热加载的间隔配置。
 	ConfigStore *config.Store
-	// SessionSink receives session summaries and buckets.
+	// SessionSink 接收会话摘要与分桶数据。
 	SessionSink session.Sink
-	// Clock supplies synchronized wall-clock timestamps.
+	// Clock 提供同步的墙钟时间戳。
 	Clock clock.Clock
-	// Paths stores per-path measurements.
+	// Paths 存储各路径的测量数据。
 	Paths *matrix.PathStore
-	// ProbeInterval is the link probe interval.
+	// ProbeInterval 是链路探测间隔。
 	ProbeInterval time.Duration
-	// PathProbeInterval is the end-to-end path probe interval.
+	// PathProbeInterval 是端到端路径探测间隔。
 	PathProbeInterval time.Duration
-	// WSListenAddr is the optional WebSocket listener.
+	// WSListenAddr 是可选的 WebSocket 监听地址。
 	WSListenAddr string
-	// IngressAddr is the local endpoint ingress.
+	// IngressAddr 是本地端点入站地址。
 	IngressAddr string
-	// EndpointSocket is the local endpoint UDS.
+	// EndpointSocket 是本地端点的 UDS。
 	EndpointSocket string
-	// ServerTLS and ClientTLS configure mesh certificates.
+	// ServerTLS 和 ClientTLS 配置 mesh 证书。
 	ServerTLS *tls.Config
 	ClientTLS *tls.Config
-	// Passive disables listening and only dials peers.
+	// Passive 禁用监听，仅主动拨号对端。
 	Passive bool
-	// Transport selects quic, tcp, both, ws, or all.
+	// Transport 选择 quic、tcp、both、ws 或 all。
 	Transport string
-	// PreferTransport selects quic or tcp when Transport is both.
+	// 当 Transport 为 both 时，PreferTransport 选择 quic 或 tcp。
 	PreferTransport string
-	// RouteTTL is the destination route-cache lifetime.
+	// RouteTTL 是目的路由的缓存有效期。
 	RouteTTL time.Duration
 }
 
-// Proxy is the data plane. It accepts local ingress streams, computes a
-// source route, and forwards frames hop by hop.
+// Proxy 是数据平面。它接受本地入站流，计算源路由，
+// 并逐跳转发帧。
 type Proxy struct {
 	cfg Config
 
@@ -113,13 +113,13 @@ type Proxy struct {
 	routes  map[uint32]routeEntry
 }
 
-// routeEntry is a cached source route and its expiry.
+// routeEntry 是缓存的源路由及其过期时间。
 type routeEntry struct {
 	path    []uint32
 	expires time.Time
 }
 
-// New creates a proxy and fills safe defaults for optional settings.
+// New 创建 Proxy 并填充可选配置的安全默认值。
 func New(cfg Config) *Proxy {
 	if cfg.Transport == "" {
 		cfg.Transport = types.TransportQUIC
@@ -141,7 +141,7 @@ func New(cfg Config) *Proxy {
 	}
 }
 
-// Addr returns the primary listener address.
+// Addr 返回主监听地址。
 func (p *Proxy) Addr() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -157,7 +157,7 @@ func (p *Proxy) Addr() string {
 	return ""
 }
 
-// WSAddr returns the WebSocket listener address.
+// WSAddr 返回 WebSocket 监听地址。
 func (p *Proxy) WSAddr() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -167,7 +167,7 @@ func (p *Proxy) WSAddr() string {
 	return p.wsLn.Addr().String()
 }
 
-// IngressAddr returns the local endpoint ingress address.
+// IngressAddr 返回本地端点入站地址。
 func (p *Proxy) IngressAddr() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -177,26 +177,26 @@ func (p *Proxy) IngressAddr() string {
 	return p.ingress.Addr().String()
 }
 
-// Relayed reports the number of relayed frames.
+// Relayed 返回已转发的帧数量。
 func (p *Proxy) Relayed() uint64 { return p.relayed.Load() }
 
-// ProbeInterval returns the current link probe interval.
+// ProbeInterval 返回当前的链路探测间隔。
 func (p *Proxy) ProbeInterval() time.Duration { return p.probeInt.Duration() }
 
-// SetContext stores the lifecycle context used by background loops.
+// SetContext 保存后台循环使用的生命周期上下文。
 func (p *Proxy) SetContext(ctx context.Context) {
 	p.mu.Lock()
 	p.ctx = ctx
 	p.mu.Unlock()
 }
 
-// AddPeer starts dialing a discovered peer. It is idempotent.
+// AddPeer 开始拨号已发现的对端。该方法是幂等的。
 func (p *Proxy) AddPeer(id uint32, addr string) {
 	p.AddPeerCandidates(id, []Candidate{{Addr: addr, Scope: "public", Cost: 1}})
 }
 
-// AddPeerCandidates tries private candidates before public ones and picks the
-// best transport and cost for a peer.
+// AddPeerCandidates 先尝试私有候选地址再尝试公有地址，
+// 并为对端挑选最佳传输方式和代价。
 func (p *Proxy) AddPeerCandidates(id uint32, cands []Candidate) {
 	p.routeMu.Lock()
 	p.routes = make(map[uint32]routeEntry)
@@ -296,14 +296,14 @@ func (p *Proxy) seedCost(id uint32, c Candidate) {
 	}
 }
 
-// PeerScope returns the scope of the selected candidate.
+// PeerScope 返回所选候选地址的 scope。
 func (p *Proxy) PeerScope(id uint32) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.linkMeta[id].Scope
 }
 
-// PeerTransport returns the transport of the selected candidate.
+// PeerTransport 返回所选候选地址的传输方式。
 func (p *Proxy) PeerTransport(id uint32) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -321,7 +321,7 @@ func (p *Proxy) transportOf(c Candidate) string {
 	return types.TransportQUIC
 }
 
-// Run starts listeners, peer links, probes, and ingress handling.
+// Run 启动监听器、对端链路、探测和入站处理。
 func (p *Proxy) Run(ctx context.Context) error {
 	p.SetContext(ctx)
 	if p.cfg.Passive && p.cfg.Transport != types.TransportQUIC {
@@ -370,7 +370,7 @@ func (p *Proxy) Run(ctx context.Context) error {
 		defer tl.Close()
 		go p.acceptTCP(ctx, tl)
 	} else if p.cfg.Transport == types.TransportWS {
-		// handled below
+		// 稍后处理
 	} else if !p.cfg.Passive {
 		ln, err := tunnel.Listen(p.cfg.ListenAddr, p.cfg.ServerTLS)
 		if err != nil {
@@ -530,10 +530,10 @@ func (p *Proxy) connectPeer(ctx context.Context) {
 	}
 }
 
-// PeerReady reports whether any peer link is available.
+// PeerReady 报告是否有任一对端链路可用。
 func (p *Proxy) PeerReady() bool { return p.peerLink() != nil }
 
-// PeerReadyFor reports whether the link to id is ready.
+// PeerReadyFor 报告到 id 的链路是否就绪。
 func (p *Proxy) PeerReadyFor(id uint32) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -553,8 +553,8 @@ func (p *Proxy) linkFor(id uint32) tunnel.Linker {
 	return p.links[id]
 }
 
-// acceptLink consumes the Hello stream, learns the peer node id, then serves
-// streams on the link.
+// acceptLink 消费 Hello 流，获知对端节点 ID，然后在该链路上
+// 提供服务流。
 func (p *Proxy) acceptLink(ctx context.Context, link *tunnel.Link) {
 	stream, err := link.AcceptStream(ctx)
 	if err != nil {
@@ -584,8 +584,8 @@ func (p *Proxy) sendHello(ctx context.Context, link *tunnel.Link) {
 	if err := tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeHello, SrcNode: p.cfg.NodeID}); err != nil {
 		return
 	}
-	// Wait for the ack: this guarantees the peer has registered the link
-	// mapping before probes or data streams start.
+	// 等待 ack：这保证对端在探测或数据流开始前已完成链路
+	// 映射注册。
 	_, _ = tunnel.ReadFrame(stream)
 }
 
@@ -732,14 +732,13 @@ func (p *Proxy) currentGraph() *topology.Graph {
 	return nil
 }
 
-// routeTo applies the matrix graph (or M0 peer fallback) and fills the hop list.
-// routeTo returns the next link and source route for a destination.
-// It uses a short TTL cache for healthy traffic, but bypasses the cache while
-// retrying around a failed next hop.
+// routeTo 应用矩阵图（或 M0 对端回退），返回通往目的地的下一条链路和
+// 源路由。它对健康流量使用短 TTL 缓存，但在绕过失败的下一跳进行重试时
+// 绕过该缓存。
 func (p *Proxy) routeTo(open *tunnel.Frame, blocked map[uint32]bool) (tunnel.Linker, []uint32, error) {
 	graph := p.currentGraph()
 	if graph != nil {
-		// Only a healthy, unblocked request may reuse the cached route.
+		// 只有健康且未被阻塞的请求才能复用缓存路由。
 		if len(blocked) == 0 {
 			p.routeMu.Lock()
 			entry, ok := p.routes[open.DstNode]
@@ -756,7 +755,7 @@ func (p *Proxy) routeTo(open *tunnel.Frame, blocked map[uint32]bool) (tunnel.Lin
 		if err != nil || len(path) < 2 {
 			return nil, nil, errNoRoute
 		}
-		// Cache only routes chosen without a blocked-hop retry.
+		// 仅缓存未经过阻塞跳重试而选出的路由。
 		if len(blocked) == 0 {
 			p.routeMu.Lock()
 			p.routes[open.DstNode] = routeEntry{
@@ -915,7 +914,7 @@ func (p *Proxy) runPathProbes(ctx context.Context) {
 	for {
 		raw := p.pathInt.Raw()
 		if raw <= 0 {
-			// Wait for an explicit config before starting path probes.
+			// 等待显式配置后再开始路径探测。
 			select {
 			case <-ctx.Done():
 				return
@@ -996,8 +995,8 @@ func bridge(a, b io.ReadWriteCloser) {
 	_, _, _ = bridgeStats(a, b, nil, nil)
 }
 
-// bridgeUDP parses datagram frames so the ingress proxy can measure loss and
-// jitter in the downstream direction.
+// bridgeUDP 解析数据报帧，使入站代理能够测量下行方向的
+// 丢包和抖动。
 func bridgeUDP(a, b io.ReadWriteCloser, tracker *session.Tracker) (uint64, uint64, string) {
 	var out, in atomic.Uint64
 	reason := "eof"
@@ -1077,7 +1076,7 @@ type countingWriter struct {
 	onWrite func(int)
 }
 
-// Write counts and forwards bytes.
+// Write 统计并转发字节。
 func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n.Add(uint64(n))
@@ -1087,10 +1086,10 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// Load returns the counted bytes.
+// Load 返回已统计的字节数。
 func (c *countingWriter) Load() uint64 { return c.n.Load() }
 
-// RemovePeer closes a peer link and drops cached routes.
+// RemovePeer 关闭对端链路并丢弃缓存路由。
 func (p *Proxy) RemovePeer(id uint32) {
 	p.routeMu.Lock()
 	p.routes = make(map[uint32]routeEntry)

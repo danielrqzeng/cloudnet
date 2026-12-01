@@ -12,8 +12,8 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-// Discovery watches nodes/* and calls add for every other node with a public
-// address. The callback is expected to be idempotent.
+// Discovery 监听 nodes/*，并对每个具有公网地址的其他节点调用 add。
+// 该回调应当是幂等的。
 type Discovery struct {
 	cli           *clientv3.Client
 	prefix        string
@@ -25,17 +25,17 @@ type Discovery struct {
 	known         map[string]uint32
 }
 
-// NewDiscovery creates a simple peer discovery watcher.
+// NewDiscovery 创建一个简单的对等节点发现监听器。
 func NewDiscovery(cli *clientv3.Client, prefix string, self uint32, add func(uint32, string)) *Discovery {
 	return &Discovery{cli: cli, prefix: prefix, self: self, add: add}
 }
 
-// NewDiscoveryCandidates enables private-first candidate selection.
+// NewDiscoveryCandidates 启用私网优先的候选地址选择。
 func NewDiscoveryCandidates(cli *clientv3.Client, prefix string, self uint32, selfLabels map[string]string, add func(uint32, []proxy.Candidate)) *Discovery {
 	return NewDiscoveryCandidatesWithRemove(cli, prefix, self, selfLabels, add, nil)
 }
 
-// NewDiscoveryCandidatesWithRemove creates a candidate watcher with removal callbacks.
+// NewDiscoveryCandidatesWithRemove 创建一个带删除回调的候选地址监听器。
 func NewDiscoveryCandidatesWithRemove(cli *clientv3.Client, prefix string, self uint32, selfLabels map[string]string, add func(uint32, []proxy.Candidate), remove func(uint32)) *Discovery {
 	return &Discovery{
 		cli: cli, prefix: prefix, self: self, selfLabels: selfLabels,
@@ -43,7 +43,7 @@ func NewDiscoveryCandidatesWithRemove(cli *clientv3.Client, prefix string, self 
 	}
 }
 
-// Run watches registrations until ctx is canceled.
+// Run 监听注册信息，直到 ctx 被取消。
 func (d *Discovery) Run(ctx context.Context) {
 	d.list(ctx)
 	wch := d.cli.Watch(ctx, d.prefix+"/nodes/", clientv3.WithPrefix())
@@ -120,7 +120,7 @@ func (d *Discovery) apply(regs []model.NodeRegistration) {
 }
 
 func (d *Discovery) allow(peerLabels map[string]string) bool {
-	// No region configured: preserve the old connect-all behavior.
+	// 未配置 region：保留旧的全连接行为。
 	if d.selfLabels["region"] == "" {
 		return true
 	}

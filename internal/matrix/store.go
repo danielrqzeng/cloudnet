@@ -6,26 +6,25 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/topology"
 )
 
-// Store holds the current link metrics. M1 keeps it in memory; M2 will
-// back it with etcd stats + a collector.
+// Store 保存当前的链路指标。M1 将其保存在内存中；M2 将使用 etcd 统计信息 + 采集器作为后端。
 type Store struct {
 	mu    sync.RWMutex
 	edges map[topology.Edge]topology.Metrics
 }
 
-// New creates an empty matrix store.
+// New 创建一个空的矩阵存储。
 func New() *Store {
 	return &Store{edges: make(map[topology.Edge]topology.Metrics)}
 }
 
-// Seed installs an edge (typically for policy cost or tests).
+// Seed 安装一条边（通常用于策略代价或测试）。
 func (s *Store) Seed(from, to uint32, m topology.Metrics) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.edges[topology.Edge{From: from, To: to}] = m
 }
 
-// Observe updates RTT/loss for an edge and preserves its policy cost.
+// Observe 更新一条边的 RTT/丢包率，并保留其策略代价。
 func (s *Store) Observe(from, to uint32, rttMs, loss float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -36,7 +35,7 @@ func (s *Store) Observe(from, to uint32, rttMs, loss float64) {
 	s.edges[e] = m
 }
 
-// Has reports whether a link measurement exists.
+// Has 报告是否存在链路测量数据。
 func (s *Store) Has(from, to uint32) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -44,7 +43,7 @@ func (s *Store) Has(from, to uint32) bool {
 	return ok
 }
 
-// Get returns link metrics.
+// Get 返回链路指标。
 func (s *Store) Get(from, to uint32) (topology.Metrics, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -52,7 +51,7 @@ func (s *Store) Get(from, to uint32) (topology.Metrics, bool) {
 	return m, ok
 }
 
-// Snapshot returns a copy of all link metrics.
+// Snapshot 返回所有链路指标的副本。
 func (s *Store) Snapshot() map[topology.Edge]topology.Metrics {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -63,7 +62,7 @@ func (s *Store) Snapshot() map[topology.Edge]topology.Metrics {
 	return out
 }
 
-// Graph returns a snapshot graph suitable for ShortestPath.
+// Graph 返回适合 ShortestPath 使用的快照图。
 func (s *Store) Graph() *topology.Graph {
 	g := topology.New()
 	for e, m := range s.Snapshot() {

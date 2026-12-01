@@ -33,7 +33,7 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-// fetchCRL downloads a CRL with a bounded response body.
+// fetchCRL 下载 CRL，并限制响应体大小。
 func fetchCRL(ctx context.Context, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -50,7 +50,7 @@ func fetchCRL(ctx context.Context, url string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 }
 
-// mgrHTTPClient builds an HTTP client that trusts the configured mgr CA.
+// mgrHTTPClient 构建信任所配置 mgr CA 的 HTTP 客户端。
 func mgrHTTPClient(caFile string) (*http.Client, error) {
 	tr := &http.Transport{}
 	if caFile != "" {
@@ -68,68 +68,68 @@ func mgrHTTPClient(caFile string) (*http.Client, error) {
 }
 
 type fileConfig struct {
-	// NodeID is the numeric proxy id used in etcd and frame routing.
+	// NodeID 是用于 etcd 和帧路由的数值代理 ID。
 	NodeID uint32 `yaml:"nodeID"`
-	// Listen is the QUIC/TCP listen address.
+	// Listen 是 QUIC/TCP 监听地址。
 	Listen string `yaml:"listen"`
-	// Peer is a single static peer address for the simple two-node mode.
+	// Peer 是简单双节点模式下单个静态对等节点地址。
 	Peer string `yaml:"peer"`
-	// Ingress is the local endpoint ingress address.
+	// Ingress 是本地 endpoint 入口地址。
 	Ingress string `yaml:"ingress"`
-	// EndpointSocket is the local endpoint UDS used for overlay delivery.
+	// EndpointSocket 是用于 overlay 投递的本地 endpoint UDS。
 	EndpointSocket string `yaml:"endpointSocket"`
-	// Cert, Key and CA are the node certificate material paths.
+	// Cert、Key 和 CA 是节点证书材料的路径。
 	Cert string `yaml:"cert"`
 	Key  string `yaml:"key"`
 	CA   string `yaml:"ca"`
-	// Etcd is the comma-separated etcd endpoint list.
+	// Etcd 是逗号分隔的 etcd 端点列表。
 	Etcd string `yaml:"etcd"`
-	// NodeName is the human-readable node id written to etcd.
+	// NodeName 是写入 etcd 的人类可读节点 ID。
 	NodeName string `yaml:"nodeName"`
-	// Internal is the private/VPC address advertised to peers.
+	// Internal 是向对等节点通告的私有/VPC 地址。
 	Internal string `yaml:"internal"`
-	// WSListen is the optional WebSocket listen address.
+	// WSListen 是可选的 WebSocket 监听地址。
 	WSListen string `yaml:"wsListen"`
-	// WSExternal and WSInternal are WebSocket addresses advertised to peers.
+	// WSExternal 和 WSInternal 是向对等节点通告的 WebSocket 地址。
 	WSExternal string `yaml:"wsExternal"`
 	WSInternal string `yaml:"wsInternal"`
-	// Label are additional node labels written to etcd.
+	// Label 是写入 etcd 的额外节点标签。
 	Label []string `yaml:"label"`
-	// Transit marks this proxy as a cross-region transit anchor.
+	// Transit 将此代理标记为跨区域的中转锚点。
 	Transit bool `yaml:"transit"`
-	// Transport selects quic, tcp, both, ws, or all.
+	// Transport 选择 quic、tcp、both、ws 或 all。
 	Transport string `yaml:"transport"`
-	// PreferTransport selects the preferred transport when Transport is both.
+	// PreferTransport 在 Transport 为 both 时选择首选传输方式。
 	PreferTransport string `yaml:"preferTransport"`
-	// Passive disables listening and only dials configured peers.
+	// Passive 禁用监听，仅主动拨号已配置的对等节点。
 	Passive bool `yaml:"passive"`
-	// EtcdCA, EtcdCert, EtcdKey, EtcdUser and EtcdPassword authenticate to etcd.
+	// EtcdCA、EtcdCert、EtcdKey、EtcdUser 和 EtcdPassword 用于认证到 etcd。
 	EtcdCA       string `yaml:"etcdCA"`
 	EtcdCert     string `yaml:"etcdCert"`
 	EtcdKey      string `yaml:"etcdKey"`
 	EtcdUser     string `yaml:"etcdUser"`
 	EtcdPassword string `yaml:"etcdPassword"`
-	// CRL is a local CRL PEM used to verify peer certificates.
+	// CRL 是用于验证对等节点证书的本地 CRL PEM。
 	CRL string `yaml:"crl"`
-	// Mgr is the mgr base URL used for certificate renewal.
+	// Mgr 是用于证书续期的 mgr 基础 URL。
 	Mgr string `yaml:"mgr"`
-	// AutoRenew reloads certificates per handshake when enabled.
+	// AutoRenew 在启用后于每次握手时重新加载证书。
 	AutoRenew bool `yaml:"autoRenew"`
-	// CRLURL is the mgr CRL URL fetched periodically.
+	// CRLURL 是定期获取的 mgr CRL URL。
 	CRLURL string `yaml:"crlURL"`
-	// MgrCA is the CA used to verify the mgr HTTPS endpoint.
+	// MgrCA 是用于验证 mgr HTTPS 端点的 CA。
 	MgrCA string `yaml:"mgrCA"`
-	// CRLRefreshSecond is the CRL refresh interval in integer seconds.
+	// CRLRefreshSecond 是 CRL 刷新间隔，单位为整数秒。
 	CRLRefreshSecond int64 `yaml:"crlRefreshSecond"`
-	// NTPServer is the NTP server. Empty uses the host clock in development.
+	// NTPServer 是 NTP 服务器。为空时在开发环境使用主机时钟。
 	NTPServer string `yaml:"ntpServer"`
-	// NTPIntervalSecond is the NTP resync interval in integer seconds.
+	// NTPIntervalSecond 是 NTP 重新同步间隔，单位为整数秒。
 	NTPIntervalSecond int64 `yaml:"ntpIntervalSecond"`
-	// RouteTTLSecond is the route-cache TTL in integer seconds.
+	// RouteTTLSecond 是路由缓存的 TTL，单位为整数秒。
 	RouteTTLSecond int64 `yaml:"routeTTLSecond"`
 }
 
-// NewCommand builds the cloudnet-proxy command. Startup is configured only by YAML.
+// NewCommand 构建 cloudnet-proxy 命令。启动仅通过 YAML 配置。
 func NewCommand() *cobra.Command {
 	var (
 		configFile      string
@@ -373,7 +373,7 @@ func NewCommand() *cobra.Command {
 	return cmd
 }
 
-// secondsOr converts integer seconds to a duration, using fallback for zero or negative values.
+// secondsOr 将整数秒转换为时长，零或负值使用 fallback。
 func secondsOr(seconds int64, fallback time.Duration) time.Duration {
 	if seconds <= 0 {
 		return fallback

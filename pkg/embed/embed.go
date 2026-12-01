@@ -16,46 +16,46 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
-// Config points the SDK at a local proxy ingress and endpoint control socket.
+// Config 将 SDK 指向本地代理入口和端点控制套接字。
 type Config struct {
-	// NodeID is the destination node id for Dial/Listen calls.
+	// NodeID 是 Dial/Listen 调用的目的节点 ID。
 	NodeID uint32
-	// ProxyIngress is the local proxy ingress address.
+	// ProxyIngress 是本地代理入口地址。
 	ProxyIngress string
-	// ProxyIngresses are additional first-hop candidates.
+	// ProxyIngresses 是额外的首跳候选地址。
 	ProxyIngresses []string
-	// ControlSocket is the endpoint HTTP/JSON control UDS.
+	// ControlSocket 是端点的 HTTP/JSON 控制 UDS。
 	ControlSocket string
-	// SessionSink optionally receives session telemetry.
+	// SessionSink 可选地接收会话遥测数据。
 	SessionSink session.Sink
-	// SessionKey is an optional end-to-end PSK.
+	// SessionKey 是可选的端到端 PSK。
 	SessionKey []byte
-	// EndpointPublicKey is the endpoint X25519 public key.
+	// EndpointPublicKey 是端点的 X25519 公钥。
 	EndpointPublicKey []byte
-	// EndpointSigningKey is one endpoint Ed25519 key.
+	// EndpointSigningKey 是一个端点 Ed25519 密钥。
 	EndpointSigningKey []byte
-	// EndpointSigningKeys are additional endpoint Ed25519 keys.
+	// EndpointSigningKeys 是额外的端点 Ed25519 密钥。
 	EndpointSigningKeys [][]byte
-	// EmbedSigningKey is this client's Ed25519 key.
+	// EmbedSigningKey 是本客户端的 Ed25519 密钥。
 	EmbedSigningKey []byte
-	// KeyBundleURL fetches trusted keys from mgr.
+	// KeyBundleURL 从 mgr 获取受信任的密钥。
 	KeyBundleURL string
-	// KeyWatchURL streams key revocations from mgr.
+	// KeyWatchURL 从 mgr 流式接收密钥吊销信息。
 	KeyWatchURL string
-	// Now is the wall-clock source for packet timestamps. Nil uses time.Now.
+	// Now 是报文时间戳的墙钟时间源。为 nil 时使用 time.Now。
 	Now func() time.Time
 }
 
-// Node is the embed SDK client. The data plane is raw sockets; the control
-// plane is HTTP/JSON over a Unix socket so SDKs in any language can talk to
-// the same agent.
+// Node 是 embed SDK 客户端。数据平面使用原始套接字；控制
+// 平面是通过 Unix 套接字的 HTTP/JSON，因此任何语言的 SDK 都能
+// 与同一套端点代理通信。
 type Node struct {
 	cfg        Config
 	httpClient *http.Client
 	baseURL    string
 }
 
-// New creates an embed SDK client.
+// New 创建 embed SDK 客户端。
 func New(cfg Config) (*Node, error) {
 	if cfg.ProxyIngress == "" && cfg.ControlSocket == "" {
 		return nil, fmt.Errorf("proxy ingress or control socket is required")
@@ -103,8 +103,8 @@ func (n *Node) post(ctx context.Context, path string, in, out any) error {
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// Listen asks the local endpoint to bind an external TCP port and deliver
-// accepted connections over a Unix socket.
+// Listen 请求本地端点绑定一个外部 TCP 端口，并通过 Unix
+// 套接字投递已接受的连接。
 func (n *Node) Listen(ctx context.Context, scheme, addr string) (net.Listener, error) {
 	dir, err := os.MkdirTemp("", "cloudnet-embed-*")
 	if err != nil {
@@ -147,7 +147,7 @@ type leaseListener struct {
 	closeOnce sync.Once
 }
 
-// Accept waits for the next leased connection.
+// Accept 等待下一个租约连接。
 func (l *leaseListener) Accept() (net.Conn, error) {
 	c, err := l.ln.Accept()
 	if err != nil {
@@ -161,7 +161,7 @@ func (l *leaseListener) Accept() (net.Conn, error) {
 	return c, nil
 }
 
-// Close closes the lease listener.
+// Close 关闭租约监听器。
 func (l *leaseListener) Close() error {
 	var err error
 	l.closeOnce.Do(func() {
@@ -174,10 +174,10 @@ func (l *leaseListener) Close() error {
 	return err
 }
 
-// Addr returns the advertised listen address.
+// Addr 返回对外公布的监听地址。
 func (l *leaseListener) Addr() net.Addr { return l.addr }
 
-// Dial opens a reliable overlay connection to nodeID:port.
+// Dial 打开到 nodeID:port 的可靠 overlay 连接。
 func (n *Node) Dial(ctx context.Context, nodeID uint32, port uint16) (net.Conn, error) {
 	if n.cfg.ProxyIngress == "" {
 		return nil, fmt.Errorf("proxy ingress is not configured")
@@ -200,7 +200,7 @@ func (n *Node) Dial(ctx context.Context, nodeID uint32, port uint16) (net.Conn, 
 	return conn, nil
 }
 
-// Close releases SDK resources.
+// Close 释放 SDK 资源。
 func (n *Node) Close() error {
 	if n.httpClient != nil {
 		n.httpClient.CloseIdleConnections()

@@ -1,4 +1,4 @@
-// Package configfile loads YAML configuration and renders ${ENV} references.
+// Package configfile 加载 YAML 配置并渲染 ${ENV} 引用。
 package configfile
 
 import (
@@ -8,7 +8,7 @@ import (
 	"gopkg.in/yaml.v2"
 )
 
-// Load reads a YAML file and renders ${ENV} using the process environment.
+// Load 读取 YAML 文件并使用进程环境渲染 ${ENV}。
 func Load(path string) (map[string]any, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -21,7 +21,7 @@ func Load(path string) (map[string]any, error) {
 	return out, nil
 }
 
-// LoadInto strictly decodes YAML into out and rejects unknown fields.
+// LoadInto 将 YAML 严格解码到 out，并拒绝未知字段。
 func LoadInto(path string, out any) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {

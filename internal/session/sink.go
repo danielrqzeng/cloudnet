@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// HTTPSink batches session data to mgr asynchronously.
+// HTTPSink 异步地将会话数据分批发送到 mgr。
 type HTTPSink struct {
 	url    string
 	client *http.Client
@@ -17,7 +17,7 @@ type HTTPSink struct {
 	done   chan struct{}
 }
 
-// NewHTTPSink creates a batched HTTP telemetry sink.
+// NewHTTPSink 创建一个批量 HTTP 遥测接收端。
 func NewHTTPSink(url string, client *http.Client) *HTTPSink {
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
@@ -28,12 +28,12 @@ func NewHTTPSink(url string, client *http.Client) *HTTPSink {
 	return s
 }
 
-// Write posts one telemetry batch.
+// Write 提交一个遥测批次。
 func (s *HTTPSink) Write(batch Batch) {
 	select {
 	case s.ch <- batch:
 	default:
-		// Metrics are lossy by design; drop instead of blocking the data path.
+		// 指标有意设计为可丢失；丢弃而不是阻塞数据路径。
 	}
 }
 
@@ -65,23 +65,23 @@ func (s *HTTPSink) post(ctx context.Context, batch Batch) {
 	}
 }
 
-// Close flushes and stops the sink.
+// Close 刷新并停止接收端。
 func (s *HTTPSink) Close() {
 	s.cancel()
 	<-s.done
 }
 
-// MemorySink is for tests.
+// MemorySink 用于测试。
 type MemorySink struct {
 	Batches chan Batch
 }
 
-// NewMemorySink creates an in-memory telemetry sink for tests.
+// NewMemorySink 创建一个用于测试的内存遥测接收端。
 func NewMemorySink() *MemorySink {
 	return &MemorySink{Batches: make(chan Batch, 128)}
 }
 
-// Write stores a batch in memory.
+// Write 将批次存储在内存中。
 func (s *MemorySink) Write(batch Batch) {
 	select {
 	case s.Batches <- batch:

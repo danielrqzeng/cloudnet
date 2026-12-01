@@ -19,23 +19,23 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-// Config controls the join flow.
+// Config 控制加入流程。
 type Config struct {
-	// MgrURL is the management API base URL.
+	// MgrURL 是管理 API 的基础 URL。
 	MgrURL string
-	// Token is the one-time join JWT.
+	// Token 是一次性加入 JWT。
 	Token string
-	// NodeID is the registered node name.
+	// NodeID 是注册的节点名称。
 	NodeID string
-	// Index is the numeric node id.
+	// Index 是数字节点 id。
 	Index uint32
-	// Inner is the advertised transport address.
+	// Inner 是通告的传输地址。
 	Inner model.Inner
-	// StateDir receives the issued certificate and key.
+	// StateDir 接收签发的证书和密钥。
 	StateDir string
-	// MgrCA verifies the management API certificate.
+	// MgrCA 校验管理 API 证书。
 	MgrCA string
-	// HTTPClient optionally overrides the default HTTP client.
+	// HTTPClient 可选地覆盖默认 HTTP 客户端。
 	HTTPClient *http.Client
 }
 
@@ -53,7 +53,7 @@ type response struct {
 	EtcdPassword  string   `json:"etcd_password,omitempty"`
 }
 
-// Run performs the one-time join and writes ca.pem/node.pem/node-key.pem.
+// Run 执行一次性加入，并写入 ca.pem/node.pem/node-key.pem。
 func mgrClient(caFile string) (*http.Client, error) {
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if caFile != "" {
@@ -73,7 +73,7 @@ func mgrClient(caFile string) (*http.Client, error) {
 	}, nil
 }
 
-// Run joins the network and writes the issued node certificate.
+// Run 加入网络并写入签发的节点证书。
 func Run(ctx context.Context, cfg Config) error {
 	if cfg.Inner.Scheme == "" {
 		cfg.Inner.Scheme = types.TransportQUIC

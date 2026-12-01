@@ -9,19 +9,19 @@ import (
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
-// EtcdTokenStore shares one-time join tokens between mgr replicas.
+// EtcdTokenStore 在 mgr 副本之间共享一次性加入令牌。
 type EtcdTokenStore struct {
 	cli    *clientv3.Client
 	prefix string
 	secret []byte
 }
 
-// NewEtcdTokenStore creates an etcd-backed join-token store.
+// NewEtcdTokenStore 创建一个基于 etcd 的加入令牌存储。
 func NewEtcdTokenStore(cli *clientv3.Client, prefix string, secret []byte) *EtcdTokenStore {
 	return &EtcdTokenStore{cli: cli, prefix: prefix, secret: secret}
 }
 
-// Issue creates a one-time join token.
+// Issue 创建一个一次性加入令牌。
 func (s *EtcdTokenStore) Issue(nodeID string, labels map[string]string, ttl time.Duration) (string, error) {
 	jti, err := randomID()
 	if err != nil {
@@ -55,7 +55,7 @@ func (s *EtcdTokenStore) Issue(nodeID string, labels map[string]string, ttl time
 	return raw, nil
 }
 
-// Consume validates and deletes a join token.
+// Consume 校验并删除加入令牌。
 func (s *EtcdTokenStore) Consume(raw, nodeID string) error {
 	claims := &joinClaims{}
 	tok, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (any, error) {

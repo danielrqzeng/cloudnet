@@ -9,8 +9,8 @@ import (
 
 var ErrNotFound = errors.New("node not found")
 
-// Store is the node registry. The M0 implementation is in-memory; the
-// production implementation is etcd.
+// Store 是节点注册表。M0 实现基于内存；
+// 生产实现基于 etcd。
 type Store interface {
 	PutNode(ctx context.Context, n model.NodeRegistration) error
 	GetNode(ctx context.Context, id string) (model.NodeRegistration, error)

@@ -1,23 +1,23 @@
-// Package types holds application-wide constants shared by the binaries.
+// Package types 保存各二进制程序共享的应用级常量。
 package types
 
 import "time"
 
 const (
-	// AppName is the product name used in logs, CA names and CLI help.
+	// AppName 是用于日志、CA 名称和 CLI 帮助中的产品名称。
 	AppName = "cloudnet"
-	// Version is the current build series.
+	// Version 是当前构建系列。
 	Version = "m0"
 )
 
-// Binary and command names. The binaries are intentionally separate.
+// 二进制程序与命令名称。各二进制程序有意保持独立。
 const (
 	BinaryMgr      = "cloudnet-mgr"
 	BinaryProxy    = "cloudnet-proxy"
 	BinaryEndpoint = "cloudnet-endpoint"
 )
 
-// Command names used below the binary root.
+// 二进制根命令下使用的命令名称。
 const (
 	CommandCtl           = "ctl"
 	CommandEcho          = "echo"
@@ -42,7 +42,7 @@ const (
 	CommandCRL        = "crl"
 )
 
-// Network and transport names used in configuration and frames.
+// 配置和帧中使用的网络与传输名称。
 const (
 	NetworkTCP  = "tcp"
 	NetworkUDP  = "udp"
@@ -55,15 +55,15 @@ const (
 	TransportAll  = "all"
 )
 
-// Node roles and key-bundle roles.
+// 节点角色与密钥包角色。
 const (
 	RoleProxy    = "proxy"
 	RoleEndpoint = "endpoint"
 	RoleEmbed    = "embed"
 )
 
-// Default listen and dial addresses. These are development defaults; production
-// deployments should set explicit values.
+// 默认监听和拨号地址。这些是开发默认值；生产
+// 部署应设置明确的值。
 const (
 	DefaultMgrListen      = "127.0.0.1:8443"
 	DefaultMgrURL         = "http://127.0.0.1:8443"
@@ -79,7 +79,7 @@ const (
 	DefaultHTTPTimeout    = 30 * time.Second
 )
 
-// Defaults for development-only flags and paths.
+// 仅用于开发的标志和路径默认值。
 const (
 	DefaultAdminToken     = "admin"
 	DefaultIssuedNode     = "proxy-1"
@@ -91,7 +91,7 @@ const (
 	DefaultDemoCAName     = "cloudnet-demo"
 )
 
-// WebSocket transport values.
+// WebSocket 传输相关取值。
 const (
 	WSPath        = "/cloudnet"
 	WSSubprotocol = "cloudnet"
@@ -100,7 +100,7 @@ const (
 	ConfigPathProbeIntervalSecond = "path_probe_interval_second"
 )
 
-// Default service target for endpoint demos.
+// endpoint 演示使用的默认服务目标。
 const (
 	DefaultForwardNode uint32 = 2
 	DefaultForwardPort uint16 = 9000
