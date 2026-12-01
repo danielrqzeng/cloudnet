@@ -65,6 +65,42 @@ func mgrHTTPClient(caFile string) (*http.Client, error) {
 	return &http.Client{Transport: tr, Timeout: 10 * time.Second}, nil
 }
 
+type fileConfig struct {
+	NodeID          uint32   `yaml:"nodeID"`
+	Listen          string   `yaml:"listen"`
+	Peer            string   `yaml:"peer"`
+	Ingress         string   `yaml:"ingress"`
+	EndpointSocket  string   `yaml:"endpointSocket"`
+	Cert            string   `yaml:"cert"`
+	Key             string   `yaml:"key"`
+	CA              string   `yaml:"ca"`
+	Etcd            string   `yaml:"etcd"`
+	NodeName        string   `yaml:"nodeName"`
+	Internal        string   `yaml:"internal"`
+	WSListen        string   `yaml:"wsListen"`
+	WSExternal      string   `yaml:"wsExternal"`
+	WSInternal      string   `yaml:"wsInternal"`
+	Label           []string `yaml:"label"`
+	Transit         bool     `yaml:"transit"`
+	Transport       string   `yaml:"transport"`
+	PreferTransport string   `yaml:"preferTransport"`
+	Passive         bool     `yaml:"passive"`
+	EtcdCA          string   `yaml:"etcdCA"`
+	EtcdCert        string   `yaml:"etcdCert"`
+	EtcdKey         string   `yaml:"etcdKey"`
+	EtcdUser        string   `yaml:"etcdUser"`
+	EtcdPassword    string   `yaml:"etcdPassword"`
+	CRL             string   `yaml:"crl"`
+	Mgr             string   `yaml:"mgr"`
+	AutoRenew       bool     `yaml:"autoRenew"`
+	CRLURL          string   `yaml:"crlURL"`
+	MgrCA           string   `yaml:"mgrCA"`
+	CRLRefresh      string   `yaml:"crlRefresh"`
+	NTPServer       string   `yaml:"ntpServer"`
+	NTPInterval     string   `yaml:"ntpInterval"`
+	RouteTTL        string   `yaml:"routeTTL"`
+}
+
 func NewCommand() *cobra.Command {
 	var (
 		configFile      string
@@ -106,8 +142,36 @@ func NewCommand() *cobra.Command {
 		Use:   types.BinaryProxy,
 		Short: "Run a data-plane proxy",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := configfile.Apply(cmd, configFile); err != nil {
+			if configFile == "" {
+				return fmt.Errorf("--config is required")
+			}
+			var fc fileConfig
+			if err := configfile.LoadInto(configFile, &fc); err != nil {
 				return err
+			}
+			nodeID, listen, peer, ingress = fc.NodeID, fc.Listen, fc.Peer, fc.Ingress
+			endpointSocket, certFile, keyFile, caFile = fc.EndpointSocket, fc.Cert, fc.Key, fc.CA
+			etcdEndpoints, nodeName, internalAddr = fc.Etcd, fc.NodeName, fc.Internal
+			wsListen, wsExternal, wsInternal = fc.WSListen, fc.WSExternal, fc.WSInternal
+			labelFlags, transit, transport, preferTransport, passive = fc.Label, fc.Transit, fc.Transport, fc.PreferTransport, fc.Passive
+			etcdCA, etcdCert, etcdKey, etcdUser, etcdPass = fc.EtcdCA, fc.EtcdCert, fc.EtcdKey, fc.EtcdUser, fc.EtcdPassword
+			crlFile, mgrURL, autoRenew, crlURL, mgrCA = fc.CRL, fc.Mgr, fc.AutoRenew, fc.CRLURL, fc.MgrCA
+			ntpServer = fc.NTPServer
+			if transport == "" {
+				transport = types.TransportQUIC
+			}
+			var err error
+			crlRefresh, err = durationOr(fc.CRLRefresh, types.DefaultCRLRefresh)
+			if err != nil {
+				return fmt.Errorf("crlRefresh: %w", err)
+			}
+			ntpInterval, err = durationOr(fc.NTPInterval, types.DefaultNTPInterval)
+			if err != nil {
+				return fmt.Errorf("ntpInterval: %w", err)
+			}
+			routeTTL, err = durationOr(fc.RouteTTL, types.DefaultRouteTTL)
+			if err != nil {
+				return fmt.Errorf("routeTTL: %w", err)
 			}
 			certPEM, err := os.ReadFile(certFile)
 			if err != nil {
@@ -218,7 +282,7 @@ func NewCommand() *cobra.Command {
 				IngressAddr: ingress, EndpointSocket: endpointSocket,
 				ServerTLS: serverTLS, ClientTLS: clientTLS,
 				Transport: transport, PreferTransport: preferTransport, Passive: passive,
-				WSListenAddr: wsListen,
+				WSListenAddr: wsListen, RouteTTL: routeTTL,
 			}
 			if mgrURL != "" {
 				client, err := mgrHTTPClient(mgrCA)
@@ -287,39 +351,12 @@ func NewCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&configFile, "config", "c", "", "YAML config file")
-	cmd.Flags().Uint32Var(&nodeID, "node-id", 1, "numeric node id")
-	cmd.Flags().StringVar(&listen, "listen", types.DefaultProxyListen, "QUIC listen address")
-	cmd.Flags().StringVar(&peer, "peer", "", "peer QUIC address")
-	cmd.Flags().StringVar(&ingress, "ingress", types.DefaultProxyIngress, "local endpoint ingress address")
-	cmd.Flags().StringVar(&endpointSocket, "endpoint-socket", types.DefaultEndpointSocket, "local endpoint UDS")
-	cmd.Flags().StringVar(&certFile, "cert", "", "node certificate PEM")
-	cmd.Flags().StringVar(&keyFile, "key", "", "node key PEM")
-	cmd.Flags().StringVar(&caFile, "ca", "", "CA certificate PEM")
-	cmd.Flags().StringVar(&etcdEndpoints, "etcd", "", "comma-separated etcd endpoints (optional)")
-	cmd.Flags().StringVar(&nodeName, "node-name", types.DefaultProxyNodeName, "node id written to etcd")
-	cmd.Flags().StringVar(&internalAddr, "internal", "", "private/VPC address advertised to peers")
-	cmd.Flags().StringVar(&wsListen, "ws-listen", "", "WebSocket listen address, e.g. 0.0.0.0:8443")
-	cmd.Flags().StringVar(&wsExternal, "ws-external", "", "WebSocket public address advertised to peers")
-	cmd.Flags().StringVar(&wsInternal, "ws-internal", "", "WebSocket private address advertised to peers")
-	cmd.Flags().StringArrayVar(&labelFlags, "label", nil, "node label key=value (repeatable)")
-	cmd.Flags().BoolVar(&transit, "transit", false, "act as a cross-region transit anchor")
-	cmd.Flags().StringVar(&transport, "transport", types.TransportQUIC, "transport: quic, tcp, both, ws, or all")
-	cmd.Flags().StringVar(&preferTransport, "prefer-transport", "", "preferred transport when --transport=both: quic or tcp")
-	cmd.Flags().BoolVar(&passive, "passive", false, "do not listen; only dial peers (QUIC)")
-	cmd.Flags().StringVar(&etcdCA, "etcd-ca", "", "etcd CA certificate PEM")
-	cmd.Flags().StringVar(&etcdCert, "etcd-cert", "", "etcd client certificate PEM")
-	cmd.Flags().StringVar(&etcdKey, "etcd-key", "", "etcd client key PEM")
-	cmd.Flags().StringVar(&crlFile, "crl", "", "CRL PEM for peer certificate checks")
-	cmd.Flags().StringVar(&mgrURL, "mgr", "", "mgr base URL for certificate renewal")
-	cmd.Flags().BoolVar(&autoRenew, "auto-renew", false, "renew the certificate and reload it per handshake")
-	cmd.Flags().StringVar(&crlURL, "crl-url", "", "mgr CRL URL to fetch periodically")
-	cmd.Flags().StringVar(&mgrCA, "mgr-ca", "", "mgr HTTPS CA certificate")
-	cmd.Flags().DurationVar(&crlRefresh, "crl-refresh", types.DefaultCRLRefresh, "CRL refresh interval")
-	cmd.Flags().StringVar(&etcdUser, "etcd-user", "", "etcd username")
-	cmd.Flags().StringVar(&etcdPass, "etcd-password", "", "etcd password")
-	cmd.Flags().StringVar(&ntpServer, "ntp-server", "", "NTP server (empty uses host clock)")
-	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", types.DefaultNTPInterval, "NTP resync interval")
-	cmd.Flags().DurationVar(&routeTTL, "route-ttl", types.DefaultRouteTTL, "flow route cache TTL")
-	configfile.HideFlagsExcept(cmd, "config")
 	return cmd
+}
+
+func durationOr(raw string, fallback time.Duration) (time.Duration, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	return time.ParseDuration(raw)
 }

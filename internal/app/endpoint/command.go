@@ -17,93 +17,101 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
+type fileConfig struct {
+	Listen         string   `yaml:"listen"`
+	UDPListen      string   `yaml:"udpListen"`
+	ForwardNode    uint32   `yaml:"forwardNode"`
+	ForwardPort    uint16   `yaml:"forwardPort"`
+	ProxyIngress   string   `yaml:"proxyIngress"`
+	ProxyIngresses []string `yaml:"proxyIngresses"`
+	Socket         string   `yaml:"socket"`
+
+	HTTPListen  string   `yaml:"httpListen"`
+	HTTPRoutes  []string `yaml:"httpRoute"`
+	HTTPTLSCert string   `yaml:"httpTLSCert"`
+	HTTPTLSKey  string   `yaml:"httpTLSKey"`
+	HTTPMaxBody int64    `yaml:"httpMaxBody"`
+	HTTPTimeout string   `yaml:"httpTimeout"`
+	HTTPRPS     float64  `yaml:"httpRPS"`
+	HTTPBurst   int      `yaml:"httpBurst"`
+
+	SessionKey        string   `yaml:"sessionKey"`
+	SessionPrivateKey string   `yaml:"sessionPrivateKey"`
+	SessionSigningKey string   `yaml:"sessionSigningKey"`
+	EmbedPublicKeys   []string `yaml:"embedPublicKey"`
+	KeyBundleURL      string   `yaml:"keyBundleURL"`
+	KeyWatchURL       string   `yaml:"keyWatchURL"`
+
+	NTPServer   string `yaml:"ntpServer"`
+	NTPInterval string `yaml:"ntpInterval"`
+}
+
 func NewCommand() *cobra.Command {
-	var (
-		configFile     string
-		listen         string
-		udpListen      string
-		forwardNode    uint32
-		forwardPort    uint16
-		proxyIngress   string
-		proxyIngresses []string
-		socket         string
-		httpListen     string
-		httpRoutes     []string
-		httpTLSCert    string
-		httpTLSKey     string
-		httpMaxBody    int64
-		httpTimeout    time.Duration
-		httpRPS        float64
-		httpBurst      int
-		sessionKey     string
-		sessionPriv    string
-		sessionSign    string
-		embedPubKeys   []string
-		keyBundleURL   string
-		keyWatchURL    string
-		ntpServer      string
-		ntpInterval    time.Duration
-	)
+	var configFile string
 	cmd := &cobra.Command{
 		Use:   types.BinaryEndpoint,
 		Short: "Run a local endpoint agent",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := configfile.Apply(cmd, configFile); err != nil {
+			if configFile == "" {
+				return fmt.Errorf("--config is required")
+			}
+			var fc fileConfig
+			if err := configfile.LoadInto(configFile, &fc); err != nil {
 				return err
 			}
-			var key []byte
-			if sessionKey != "" {
-				k, err := base64.StdEncoding.DecodeString(sessionKey)
-				if err != nil || (len(k) != 16 && len(k) != 24 && len(k) != 32) {
-					return fmt.Errorf("session-key must be base64 16/24/32 bytes")
-				}
-				key = k
+			key, err := decodeOptional(fc.SessionKey, 16, 24, 32)
+			if err != nil {
+				return fmt.Errorf("sessionKey: %w", err)
 			}
-			var priv []byte
-			if sessionPriv != "" {
-				k, err := base64.StdEncoding.DecodeString(sessionPriv)
-				if err != nil || len(k) != 32 {
-					return fmt.Errorf("session-private-key must be base64 32 bytes")
-				}
-				priv = k
+			priv, err := decodeOptional(fc.SessionPrivateKey, 32)
+			if err != nil {
+				return fmt.Errorf("sessionPrivateKey: %w", err)
 			}
-			var sign []byte
-			if sessionSign != "" {
-				k, err := base64.StdEncoding.DecodeString(sessionSign)
-				if err != nil || (len(k) != 32 && len(k) != 64) {
-					return fmt.Errorf("session-signing-key must be base64 32/64 bytes")
-				}
-				sign = k
+			sign, err := decodeOptional(fc.SessionSigningKey, 32, 64)
+			if err != nil {
+				return fmt.Errorf("sessionSigningKey: %w", err)
 			}
 			var embedPubs [][]byte
-			for _, raw := range embedPubKeys {
-				k, err := base64.StdEncoding.DecodeString(raw)
-				if err != nil || len(k) != 32 {
-					return fmt.Errorf("embed-public-key must be base64 32 bytes")
+			for _, raw := range fc.EmbedPublicKeys {
+				k, err := decodeOptional(raw, 32)
+				if err != nil {
+					return fmt.Errorf("embedPublicKey: %w", err)
 				}
 				embedPubs = append(embedPubs, k)
 			}
-			var clk clock.Clock = clock.System{}
+			httpTimeout, err := durationOr(fc.HTTPTimeout, types.DefaultHTTPTimeout)
+			if err != nil {
+				return fmt.Errorf("httpTimeout: %w", err)
+			}
+			ntpInterval, err := durationOr(fc.NTPInterval, types.DefaultNTPInterval)
+			if err != nil {
+				return fmt.Errorf("ntpInterval: %w", err)
+			}
+
 			e := endpoint.New(endpoint.Config{
-				ListenAddr: listen, UDPListenAddr: udpListen, ForwardNode: forwardNode, ForwardPort: forwardPort,
-				ProxyIngress: proxyIngress, ProxyIngresses: proxyIngresses,
-				Socket: socket, SessionKey: key, SessionPrivateKey: priv,
+				ListenAddr: fc.Listen, UDPListenAddr: fc.UDPListen,
+				ForwardNode: fc.ForwardNode, ForwardPort: fc.ForwardPort,
+				ProxyIngress: fc.ProxyIngress, ProxyIngresses: fc.ProxyIngresses,
+				Socket: fc.Socket, SessionKey: key, SessionPrivateKey: priv,
 				SessionSigningKey: sign, EmbedPublicKeys: embedPubs,
-				KeyBundleURL: keyBundleURL, KeyWatchURL: keyWatchURL,
+				KeyBundleURL: fc.KeyBundleURL, KeyWatchURL: fc.KeyWatchURL,
 			})
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
-			if ntpServer != "" {
-				ntp := clock.NewNTP(ntpServer, ntpInterval)
+
+			var clk clock.Clock = clock.System{}
+			if fc.NTPServer != "" {
+				ntp := clock.NewNTP(fc.NTPServer, ntpInterval)
 				if err := ntp.Run(ctx); err != nil {
 					return fmt.Errorf("initial ntp sync: %w", err)
 				}
 				clk = ntp
 			}
 			e.SetClock(clk)
-			if httpListen != "" {
-				routes := make([]httpgw.Route, 0, len(httpRoutes))
-				for _, raw := range httpRoutes {
+
+			if fc.HTTPListen != "" {
+				routes := make([]httpgw.Route, 0, len(fc.HTTPRoutes))
+				for _, raw := range fc.HTTPRoutes {
 					r, err := httpgw.ParseRoute(raw)
 					if err != nil {
 						return err
@@ -111,10 +119,10 @@ func NewCommand() *cobra.Command {
 					routes = append(routes, r)
 				}
 				gw := httpgw.New(httpgw.Config{
-					ListenAddr: httpListen, ProxyIngress: proxyIngress, Routes: routes,
-					TLSCertFile: httpTLSCert, TLSKeyFile: httpTLSKey,
-					MaxBodyBytes: httpMaxBody, UpstreamTimeout: httpTimeout,
-					RequestsPerSec: httpRPS, Burst: httpBurst,
+					ListenAddr: fc.HTTPListen, ProxyIngress: fc.ProxyIngress, Routes: routes,
+					TLSCertFile: fc.HTTPTLSCert, TLSKeyFile: fc.HTTPTLSKey,
+					MaxBodyBytes: fc.HTTPMaxBody, UpstreamTimeout: httpTimeout,
+					RequestsPerSec: fc.HTTPRPS, Burst: fc.HTTPBurst,
 				})
 				go func() { _ = gw.Run(ctx) }()
 			}
@@ -122,29 +130,28 @@ func NewCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&configFile, "config", "c", "", "YAML config file")
-	cmd.Flags().StringVar(&listen, "listen", types.DefaultEndpointListen, "local TCP ingress")
-	cmd.Flags().StringVar(&udpListen, "udp-listen", "", "local UDP ingress (optional)")
-	cmd.Flags().Uint32Var(&forwardNode, "forward-node", types.DefaultForwardNode, "destination node id")
-	cmd.Flags().Uint16Var(&forwardPort, "forward-port", types.DefaultForwardPort, "destination service port")
-	cmd.Flags().StringVar(&proxyIngress, "proxy-ingress", types.DefaultProxyIngress, "local proxy ingress")
-	cmd.Flags().StringArrayVar(&proxyIngresses, "proxy-ingresses", nil, "additional proxy ingress candidates (repeatable)")
-	cmd.Flags().StringVar(&socket, "socket", "", "UDS for overlay delivery (optional)")
-	cmd.Flags().StringVar(&httpListen, "http-listen", "", "HTTP L7 ingress (optional)")
-	cmd.Flags().StringArrayVar(&httpRoutes, "http-route", nil, "route host/path=node:port (repeatable)")
-	cmd.Flags().StringVar(&httpTLSCert, "http-tls-cert", "", "HTTP ingress TLS certificate")
-	cmd.Flags().StringVar(&httpTLSKey, "http-tls-key", "", "HTTP ingress TLS key")
-	cmd.Flags().Int64Var(&httpMaxBody, "http-max-body", 0, "max request body bytes (0 = unlimited)")
-	cmd.Flags().DurationVar(&httpTimeout, "http-timeout", types.DefaultHTTPTimeout, "upstream timeout")
-	cmd.Flags().Float64Var(&httpRPS, "http-rps", 0, "requests per second limit (0 = unlimited)")
-	cmd.Flags().IntVar(&httpBurst, "http-burst", 1, "rate limit burst")
-	cmd.Flags().StringVar(&sessionKey, "session-key", "", "base64 end-to-end PSK (16/24/32 bytes)")
-	cmd.Flags().StringVar(&sessionPriv, "session-private-key", "", "base64 X25519 private key (32 bytes)")
-	cmd.Flags().StringVar(&sessionSign, "session-signing-key", "", "base64 Ed25519 signing key (32/64 bytes)")
-	cmd.Flags().StringArrayVar(&embedPubKeys, "embed-public-key", nil, "trusted embed Ed25519 public key (repeatable, base64 32 bytes)")
-	cmd.Flags().StringVar(&keyBundleURL, "key-bundle-url", "", "mgr key bundle URL for embed public keys")
-	cmd.Flags().StringVar(&keyWatchURL, "key-watch-url", "", "mgr key bundle SSE URL for live revocation")
-	cmd.Flags().StringVar(&ntpServer, "ntp-server", "", "NTP server (required in production)")
-	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", types.DefaultNTPInterval, "NTP resync interval")
-	configfile.HideFlagsExcept(cmd, "config")
 	return cmd
+}
+
+func decodeOptional(raw string, sizes ...int) ([]byte, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	b, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, err
+	}
+	for _, size := range sizes {
+		if len(b) == size {
+			return b, nil
+		}
+	}
+	return nil, fmt.Errorf("decoded length %d is not one of %v", len(b), sizes)
+}
+
+func durationOr(raw string, fallback time.Duration) (time.Duration, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	return time.ParseDuration(raw)
 }

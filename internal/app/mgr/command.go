@@ -29,6 +29,27 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
+type fileConfig struct {
+	Listen         string `yaml:"listen"`
+	AdminToken     string `yaml:"adminToken"`
+	Etcd           string `yaml:"etcd"`
+	IssueTokenFor  string `yaml:"issueTokenFor"`
+	Collector      bool   `yaml:"collector"`
+	StateDir       string `yaml:"stateDir"`
+	EtcdCA         string `yaml:"etcdCA"`
+	EtcdCert       string `yaml:"etcdCert"`
+	EtcdKey        string `yaml:"etcdKey"`
+	JoinSecret     string `yaml:"joinSecret"`
+	TLSCert        string `yaml:"tlsCert"`
+	TLSKey         string `yaml:"tlsKey"`
+	EtcdUser       string `yaml:"etcdUser"`
+	EtcdPassword   string `yaml:"etcdPassword"`
+	SessionDB      string `yaml:"sessionDB"`
+	SessionKeyFile string `yaml:"sessionKeyFile"`
+	NTPServer      string `yaml:"ntpServer"`
+	NTPInterval    string `yaml:"ntpInterval"`
+}
+
 func NewCommand() *cobra.Command {
 	var (
 		configFile  string
@@ -55,11 +76,26 @@ func NewCommand() *cobra.Command {
 		Use:   types.BinaryMgr,
 		Short: "Run the management API and certificate issuer",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := configfile.Apply(cmd, configFile); err != nil {
+			if configFile == "" {
+				return fmt.Errorf("--config is required")
+			}
+			var fc fileConfig
+			if err := configfile.LoadInto(configFile, &fc); err != nil {
 				return err
 			}
+			listen, adminToken, etcd = fc.Listen, fc.AdminToken, fc.Etcd
+			tokenNode, collector, stateDir = fc.IssueTokenFor, fc.Collector, fc.StateDir
+			etcdCA, etcdCert, etcdKey = fc.EtcdCA, fc.EtcdCert, fc.EtcdKey
+			joinSecret, tlsCert, tlsKey = fc.JoinSecret, fc.TLSCert, fc.TLSKey
+			etcdUser, etcdPass, sessionDB, keyFile = fc.EtcdUser, fc.EtcdPassword, fc.SessionDB, fc.SessionKeyFile
+			ntpServer = fc.NTPServer
+			var err error
+			ntpInterval, err = durationOr(fc.NTPInterval, types.DefaultNTPInterval)
+			if err != nil {
+				return fmt.Errorf("ntpInterval: %w", err)
+			}
 			if adminToken == "" {
-				return fmt.Errorf("admin-token is required (use --admin-token or set it in the config)")
+				return fmt.Errorf("adminToken is required in the config")
 			}
 			ca, err := pki.LoadOrCreateCA(stateDir)
 			if err != nil {
@@ -196,27 +232,8 @@ func NewCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&configFile, "config", "c", "", "YAML config file")
-	cmd.Flags().StringVar(&listen, "listen", types.DefaultMgrListen, "HTTP listen address")
-	cmd.Flags().StringVar(&adminToken, "admin-token", types.DefaultAdminToken, "admin bearer token")
-	cmd.Flags().StringVar(&etcd, "etcd", "", "comma-separated etcd endpoints advertised to nodes")
-	cmd.Flags().StringVar(&tokenNode, "issue-token-for", types.DefaultIssuedNode, "print a one-hour join token for this node at startup")
-	cmd.Flags().BoolVar(&collector, "collector", true, "run the leader-elected matrix collector when --etcd is set")
-	cmd.Flags().StringVar(&stateDir, "state-dir", types.DefaultStateDir, "directory for the persisted CA")
-	cmd.Flags().StringVar(&etcdCA, "etcd-ca", "", "etcd CA certificate PEM")
-	cmd.Flags().StringVar(&etcdCert, "etcd-cert", "", "etcd client certificate PEM")
-	cmd.Flags().StringVar(&etcdKey, "etcd-key", "", "etcd client key PEM")
-	cmd.Flags().StringVar(&joinSecret, "join-secret", os.Getenv("CLOUDNET_JOIN_SECRET"), "shared HMAC secret for join tokens")
-	cmd.Flags().StringVar(&tlsCert, "tls-cert", "", "mgr HTTPS certificate")
-	cmd.Flags().StringVar(&tlsKey, "tls-key", "", "mgr HTTPS key")
-	cmd.Flags().StringVar(&etcdUser, "etcd-user", "", "etcd admin username (for RBAC provisioning)")
-	cmd.Flags().StringVar(&etcdPass, "etcd-password", "", "etcd admin password")
-	cmd.Flags().StringVar(&sessionDB, "session-db", types.DefaultSessionDB, "SQLite session store (empty disables)")
-	cmd.Flags().StringVar(&keyFile, "session-key-file", types.DefaultSessionKeyFile, "trusted session key JSON path (empty disables)")
-	cmd.Flags().StringVar(&ntpServer, "ntp-server", "", "NTP server (required in production)")
-	cmd.Flags().DurationVar(&ntpInterval, "ntp-interval", types.DefaultNTPInterval, "NTP resync interval")
 	cmd.AddCommand(newCtlCmd(), newPKICmd(), newEchoCmd(), newJoinCmd(), newRenewCmd(),
 		newEtcdBootstrapCmd(), newSessionKeyCmd(), newVersionCmd())
-	configfile.HideFlagsExcept(cmd, "config")
 	return cmd
 }
 
@@ -231,4 +248,11 @@ func (p etcdProvisioner) ProvisionNode(ctx context.Context, nodeID string, index
 		return "", "", err
 	}
 	return creds.User, creds.Password, nil
+}
+
+func durationOr(raw string, fallback time.Duration) (time.Duration, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	return time.ParseDuration(raw)
 }
