@@ -15,12 +15,14 @@ import (
 
 // topologyEdge 是 mgr 读取到的一条有向链路。
 type topologyEdge struct {
-	From   uint32  `json:"from"`
-	To     uint32  `json:"to"`
-	RTTms  float64 `json:"rtt_ms"`
-	Loss   float64 `json:"loss"`
-	Jitter float64 `json:"jitter"`
-	Cost   float64 `json:"cost"`
+	From      uint32  `json:"from"`
+	To        uint32  `json:"to"`
+	FromLabel string  `json:"from_label,omitempty"`
+	ToLabel   string  `json:"to_label,omitempty"`
+	RTTms     float64 `json:"rtt_ms"`
+	Loss      float64 `json:"loss"`
+	Jitter    float64 `json:"jitter"`
+	Cost      float64 `json:"cost"`
 	// Updated 是发布方写入的 UnixNano 时间戳；租约后端只用于展示。
 	Updated int64 `json:"updated,omitempty"`
 }
@@ -86,6 +88,14 @@ func (s *Server) topologySnapshot(ctx context.Context) (topologySnapshot, error)
 		return topologySnapshot{}, err
 	}
 	nodes = withTopologySyntheticNodes(nodes, edges)
+	byIndex := make(map[uint32]model.NodeRegistration, len(nodes))
+	for _, n := range nodes {
+		byIndex[n.Index] = n
+	}
+	for i := range edges {
+		edges[i].FromLabel = topologyEdgeLabel(edges[i].From, byIndex)
+		edges[i].ToLabel = topologyEdgeLabel(edges[i].To, byIndex)
+	}
 	// 按“节点对”而不是单方向过滤：只要一个方向成功，就把反方向也
 	// 留在图里，合并成双向边。否则只剩下的失败方向会把 Mermaid
 	// 的分组顺序拉反，页面看起来像 endpoint 在 proxy 左边。
@@ -111,6 +121,17 @@ func (s *Server) topologySnapshot(ctx context.Context) (topologySnapshot, error)
 		Edges:       edges,
 		Markdown:    topologyMermaid(nodes, graphEdges, time.Now()),
 	}, nil
+}
+
+func topologyEdgeLabel(id uint32, byIndex map[uint32]model.NodeRegistration) string {
+	typ := ""
+	if n, ok := byIndex[id]; ok {
+		typ = n.Type
+	}
+	if typ == "" {
+		typ = topologyNodeType(id)
+	}
+	return fmt.Sprintf("%s-%d", typ, id)
 }
 
 // withTopologySyntheticNodes 为只有链路、没有 registry 记录的节点补最小展示记录。
