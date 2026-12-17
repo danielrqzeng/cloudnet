@@ -15,6 +15,8 @@ import (
 
 	"github.com/danielrqzeng/cloudnet/internal/session"
 
+	"github.com/danielrqzeng/cloudnet/internal/config"
+	"github.com/danielrqzeng/cloudnet/internal/drain"
 	"github.com/danielrqzeng/cloudnet/internal/model"
 	"github.com/danielrqzeng/cloudnet/internal/pki"
 )
@@ -52,7 +54,11 @@ func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"nodes": nodes})
+	var drains map[uint32]drain.State
+	if s.drainKV != nil {
+		drains, _ = drain.Load(r.Context(), s.drainKV, s.drainPrefix)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"nodes": nodes, "drains": drains})
 }
 
 func (s *Server) getNode(w http.ResponseWriter, r *http.Request) {
@@ -170,7 +176,10 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 }
 
 type configValue struct {
-	Value string `json:"value"`
+	Key     string `json:"key,omitempty"`
+	Value   string `json:"value"`
+	Source  string `json:"source,omitempty"`
+	Default *int   `json:"default,omitempty"`
 }
 
 func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
@@ -178,16 +187,31 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotImplemented, "config store not configured")
 		return
 	}
-	v, ok, err := s.config.Get(r.Context(), r.PathValue("key"))
+	key := r.PathValue("key")
+	def, known := config.Lookup(key)
+	if !known {
+		writeError(w, http.StatusBadRequest, "unknown config key")
+		return
+	}
+	v, ok, err := s.config.Get(r.Context(), key)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if !ok {
-		writeError(w, http.StatusNotFound, "config not found")
+		if def.HasDefault {
+			value := strconv.Itoa(def.Default)
+			writeJSON(w, http.StatusOK, configValue{Key: key, Value: value, Source: "default", Default: &def.Default})
+			return
+		}
+		writeJSON(w, http.StatusOK, configValue{Key: key, Value: "", Source: "unset"})
 		return
 	}
-	writeJSON(w, http.StatusOK, configValue{Value: v})
+	if _, err := config.Parse(key, v); err != nil {
+		writeJSON(w, http.StatusOK, configValue{Key: key, Value: v, Source: "invalid"})
+		return
+	}
+	writeJSON(w, http.StatusOK, configValue{Key: key, Value: v, Source: "cluster"})
 }
 
 func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
@@ -200,11 +224,33 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := s.config.Put(r.Context(), r.PathValue("key"), req.Value); err != nil {
+	key := r.PathValue("key")
+	if err := config.Validate(key, req.Value); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.config.Put(r.Context(), key, req.Value); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, req)
+	writeJSON(w, http.StatusOK, configValue{Key: key, Value: req.Value, Source: "cluster"})
+}
+
+func (s *Server) deleteConfig(w http.ResponseWriter, r *http.Request) {
+	if s.config == nil {
+		writeError(w, http.StatusNotImplemented, "config store not configured")
+		return
+	}
+	key := r.PathValue("key")
+	if _, known := config.Lookup(key); !known {
+		writeError(w, http.StatusBadRequest, "unknown config key")
+		return
+	}
+	if err := s.config.Delete(r.Context(), key); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, configValue{Key: key, Value: "", Source: "unset"})
 }
 
 type renewRequest struct {
@@ -271,7 +317,10 @@ func (s *Server) renew(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, renewResponse{Cert: newCert, CA: s.ca.CertPEM})
+	writeJSON(w, http.StatusOK, renewResponse{
+		Cert: newCert,
+		CA:   s.ca.CertPEM,
+	})
 }
 
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
@@ -317,7 +366,10 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		Sessions []session.Stats `json:"sessions"`
 	}
 	if s.sessionStore != nil {
-		filter := session.Filter{Since: time.Now().Add(-24 * time.Hour), Limit: 100}
+		filter := session.Filter{
+			Since: time.Now().Add(-24 * time.Hour),
+			Limit: 100,
+		}
 		if raw := r.URL.Query().Get("limit"); raw != "" {
 			if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 1000 {
 				filter.Limit = n
@@ -401,7 +453,10 @@ func (s *Server) ingestSessionBatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"stats": len(batch.Stats), "buckets": len(batch.Buckets)})
+	writeJSON(w, http.StatusOK, map[string]int{
+		"stats":   len(batch.Stats),
+		"buckets": len(batch.Buckets),
+	})
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
@@ -419,16 +474,11 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	paths, _ := s.sessionStore.Paths(r.Context(), st.Session)
-	writeJSON(w, http.StatusOK, map[string]any{"session": st, "buckets": buckets, "paths": paths})
-}
-
-func (s *Server) topology(w http.ResponseWriter, _ *http.Request) {
-	nodes, err := s.store.ListNodes(nil, nil)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"version": 1, "nodes": nodes})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"session": st,
+		"buckets": buckets,
+		"paths":   paths,
+	})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
