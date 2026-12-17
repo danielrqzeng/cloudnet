@@ -388,6 +388,13 @@ func (a stringAddr) String() string  { return string(a) }
 
 func requestID() string { return strconv.FormatInt(time.Now().UnixNano(), 36) }
 
+func (n *Node) nowTime() time.Time {
+	if n.cfg.Now != nil {
+		return n.cfg.Now()
+	}
+	return time.Now()
+}
+
 // DialVia 通过 endpoint 的出口能力连接 embed 指定目标（TCP/HTTP）。
 func (n *Node) DialVia(ctx context.Context, capabilityID, target string, sourcePort uint16) (net.Conn, error) {
 	return n.dialVia(ctx, capabilityID, target, sourcePort, types.TransportTCP)
@@ -424,6 +431,7 @@ func (n *Node) dialVia(ctx context.Context, capabilityID, target string, sourceP
 		Protocol:     protocol,
 		Target:       target,
 		SourcePort:   sourcePort,
+		CreatedAt:    n.nowTime().Unix(),
 	})
 	if err != nil {
 		_ = stream.Close()

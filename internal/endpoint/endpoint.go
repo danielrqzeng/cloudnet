@@ -2,194 +2,130 @@ package endpoint
 
 import (
 	"context"
-	"crypto/cipher"
-	"crypto/ecdh"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/binary"
-	"encoding/hex"
-	"encoding/json"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
-	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielrqzeng/cloudnet/internal/clock"
-	"github.com/danielrqzeng/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/drain"
+	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/sessionstats"
+	"github.com/danielrqzeng/cloudnet/internal/trafficstats"
+	"github.com/danielrqzeng/cloudnet/internal/transport"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
 // Config 包含端点的全部启动选项。
 type Config struct {
-	// ListenAddr 是本地 TCP 入站地址。
-	ListenAddr string
-	// UDPListenAddr 是本地 UDP 入站地址。
-	UDPListenAddr string
-	// ForwardNode 是被接受连接的目的节点 ID。
-	ForwardNode uint32
-	// ForwardPort 是目的服务端口。
-	ForwardPort uint16
-	// ProxyIngress 是主本地代理入口地址。
-	ProxyIngress string
-	// ProxyIngresses 是额外的首跳候选地址。
-	ProxyIngresses []string
-	// Socket 是用于 overlay 投递的 UDS。
-	Socket string
-	// ControlSocket 是本地 HTTP 控制套接字。
-	ControlSocket string
-	// PortRanges 限制动态监听端口的范围。
-	PortRanges []model.PortRange
-	// SessionKey 是可选的端到端 PSK。
-	SessionKey []byte
-	// SessionPrivateKey 是 ECDH 会话使用的 X25519 私钥。
-	SessionPrivateKey []byte
-	// SessionSigningKey 是 Ed25519 签名密钥。
-	SessionSigningKey []byte
-	// EmbedPublicKey 是一个受信任的 embed 公钥。
-	EmbedPublicKey []byte
-	// EmbedPublicKeys 是额外的受信任 embed 公钥。
-	EmbedPublicKeys [][]byte
-	// KeyBundleURL 从 mgr 获取受信任的 embed 密钥。
-	KeyBundleURL string
-	// KeyWatchURL 从 mgr 流式接收密钥吊销信息。
-	KeyWatchURL string
+	// InternalTCP 是 internalTraffic 中 tcp/in|both 展开后的监听地址。
+	InternalTCP []string
+	// InternalQUIC 是 internalTraffic 中 quic/in|both 展开后的监听地址。
+	InternalQUIC []string
+	// InternalWS 是 internalTraffic 中 ws/in|both 展开后的监听地址。
+	InternalWS []string
+	// MeshServerTLS 是网中监听器使用的 mTLS 配置。
+	MeshServerTLS *tls.Config
+	// NodeID 是 endpoint 在 etcd/代理拓扑中的节点 ID。
+	// 启用 EdgeLink 时必填。
+	NodeID uint32
+	// Services 是 externalTraffic 声明的网外能力，供 embed 申请租约。
+	Services []types.ServiceCapability
+	// EgressPolicy 限制 out 方向 CONNECT 可访问的目标。
+	EgressPolicy types.EgressPolicy
+	// TLSClient 是向代理 QUIC 数据面拨号时使用的 mTLS 配置。
+	TLSClient *tls.Config
 	// Clock 提供同步的墙钟时间戳。
 	Clock clock.Clock
+	// KV 用于发布本节点的有向链路测量；为 nil 时不发布。
+	KV matrix.KV
+	// Prefix 是 etcd key 前缀。
+	Prefix string
+	// ProbeInterval 是 EdgeLink 探测与 stats 发布间隔。
+	ProbeInterval time.Duration
+	// Matrix 保存本节点观测到的有向边。
+	Matrix *matrix.Store
+	// Traffic 累计本节点 5 分钟流量；为 nil 时不统计。
+	Traffic *trafficstats.Collector
+	// SessionStats 按会话创建桶统计本节点终端的会话流量；为 nil 时不统计。
+	SessionStats *sessionstats.Collector
 }
 
-// lease 是交给 embed 客户端的一个动态监听器。
-type lease struct {
-	// id 是返回给客户端的不透明租约 ID。
-	id string
-	// ln 是 TCP 监听器；UDP 租约时为 nil。
-	ln net.Listener
-	// udp 是公网 UDP 套接字；TCP 租约时为 nil。
-	udp *net.UDPConn
-	// relay 是内部 UDP 中继套接字。
-	relay *net.UDPConn
-	// dataAddr 是可选的报文投递地址。
-	dataAddr *net.UDPAddr
-	// port 是租用的端口。
-	port uint16
-}
-
-// Endpoint 是本地接入代理。它把 overlay 流投递到本地
-// 后端，并把本地 TCP 连接转换为 overlay 流。
+// Endpoint 是本地接入代理。它通过 internalTraffic 监听器接收
+// 代理反向打开的流，并把流投递到本机后端服务。
 type Endpoint struct {
 	cfg   Config
 	clock clock.Clock
-
-	mu       sync.Mutex
-	ingress  net.Listener
-	udp      *net.UDPConn
-	leases   map[string]*lease
-	active   map[uint16]string
-	udpMu    sync.Mutex
-	udpConns map[string]*udpSession
 
 	deliveryMu sync.Mutex
 	deliveries map[uint64]*udpDelivery
 
 	reliableMu sync.Mutex
 	reliable   map[uint64]*reliableSession
-	ecdhPriv   *ecdh.PrivateKey
-	signKey    ed25519.PrivateKey
-	embedPubs  []ed25519.PublicKey
-	embedIDs   map[[8]byte]bool
-	keyMu      sync.Mutex
+
+	edgeMu     sync.Mutex
+	edges      map[string]*edgeLink
+	edgeTarget map[string]uint32
+	pending    map[string]struct{}
+
+	// leases 管理 embed 通过 LISTEN 激活的外部监听器。
+	leases *leaseManager
+	// ingressSeq 为 FlagIngress 流生成会话 ID。
+	ingressSeq uint64
+	// ctx 是 Run 的生命周期上下文，UDP ingress 创建流时使用。
+	ctx context.Context
+	// udpMu/udpFlows 按「租约 + 客户端地址」维护 UDP 入口流。
+	udpMu    sync.Mutex
+	udpFlows map[string]*udpFlow
+
+	drainMu     sync.RWMutex
+	draining    bool
+	drainDone   chan struct{}
+	drainCancel context.CancelFunc
+
+	// listenersMu 保护由 Run 启动的 mesh 监听器，drain 到点统一关闭。
+	listenersMu sync.Mutex
+	listeners   []transport.Listener
+	sessionsMu  sync.Mutex
+	sessions    map[transport.Session]struct{}
 }
 
-// New 根据配置创建 Endpoint，并在存在密钥时派生会话密钥。
+// meshListenerGroup 把同一协议的多个监听地址归为一组。
+type meshListenerGroup struct {
+	protocol string
+	addrs    []string
+}
+
+// New 根据配置创建 Endpoint。
 func New(cfg Config) *Endpoint {
-	var ecdhPriv *ecdh.PrivateKey
-	if len(cfg.SessionPrivateKey) == 32 {
-		if k, err := ecdh.X25519().NewPrivateKey(cfg.SessionPrivateKey); err == nil {
-			ecdhPriv = k
-		}
-	}
-	var embedPubs []ed25519.PublicKey
-	for _, raw := range append([][]byte{cfg.EmbedPublicKey}, cfg.EmbedPublicKeys...) {
-		if len(raw) == ed25519.PublicKeySize {
-			embedPubs = append(embedPubs, ed25519.PublicKey(append([]byte(nil), raw...)))
-		}
-	}
-	var signKey ed25519.PrivateKey
-	switch len(cfg.SessionSigningKey) {
-	case ed25519.SeedSize:
-		signKey = ed25519.NewKeyFromSeed(cfg.SessionSigningKey)
-	case ed25519.PrivateKeySize:
-		signKey = ed25519.PrivateKey(append([]byte(nil), cfg.SessionSigningKey...))
-	}
 	clk := cfg.Clock
 	if clk == nil {
 		clk = clock.System{}
 	}
-	return &Endpoint{
-		clock:    clk,
-		ecdhPriv: ecdhPriv, signKey: signKey, embedPubs: embedPubs,
-		embedIDs: make(map[[8]byte]bool),
-		cfg:      cfg, leases: make(map[string]*lease), active: make(map[uint16]string),
-		udpConns: make(map[string]*udpSession), deliveries: make(map[uint64]*udpDelivery),
-		reliable: make(map[uint64]*reliableSession),
+	e := &Endpoint{
+		clock:      clk,
+		cfg:        cfg,
+		deliveries: make(map[uint64]*udpDelivery),
+		reliable:   make(map[uint64]*reliableSession),
+		edges:      make(map[string]*edgeLink),
+		edgeTarget: make(map[string]uint32),
+		pending:    make(map[string]struct{}),
+		udpFlows:   make(map[string]*udpFlow),
+		drainDone:  make(chan struct{}),
+		sessions:   make(map[transport.Session]struct{}),
 	}
-}
-
-func (e *Endpoint) proxyAddrs() []string {
-	out := make([]string, 0, len(e.cfg.ProxyIngresses)+1)
-	seen := map[string]bool{}
-	for _, addr := range append([]string{e.cfg.ProxyIngress}, e.cfg.ProxyIngresses...) {
-		if addr != "" && !seen[addr] {
-			out = append(out, addr)
-			seen[addr] = true
-		}
+	e.leases = newLeaseManager(cfg.Services, cfg.EgressPolicy, 60*time.Second, 20*time.Second, clk)
+	e.leases.onTCP = func(ls *lease, conn net.Conn) {
+		e.forwardIngress(ls, conn)
 	}
-	return out
-}
-
-func (e *Endpoint) dialProxy() (net.Conn, error) {
-	addrs := e.proxyAddrs()
-	if len(addrs) == 0 {
-		return nil, fmt.Errorf("no proxy ingress configured")
+	e.leases.onUDP = func(ls *lease, pc net.PacketConn) {
+		go e.readUDPLease(ls, pc)
 	}
-	if len(addrs) == 1 {
-		return net.DialTimeout("tcp", addrs[0], 2*time.Second)
-	}
-	type result struct {
-		conn net.Conn
-		dur  time.Duration
-		err  error
-	}
-	results := make(chan result, len(addrs))
-	for _, addr := range addrs {
-		go func(addr string) {
-			start := time.Now()
-			conn, err := net.DialTimeout("tcp", addr, 800*time.Millisecond)
-			results <- result{conn: conn, dur: time.Since(start), err: err}
-		}(addr)
-	}
-	var best result
-	for i := 0; i < len(addrs); i++ {
-		res := <-results
-		if res.err != nil {
-			continue
-		}
-		if best.conn == nil || res.dur < best.dur {
-			if best.conn != nil {
-				_ = best.conn.Close()
-			}
-			best = res
-		} else {
-			_ = res.conn.Close()
-		}
-	}
-	if best.conn == nil {
-		return nil, fmt.Errorf("no reachable proxy ingress")
-	}
-	return best.conn, nil
+	return e
 }
 
 // SetClock 替换端点的墙钟时间源。
@@ -199,528 +135,173 @@ func (e *Endpoint) SetClock(clk clock.Clock) {
 	}
 }
 
-// UDPAddr 返回本地 UDP 入站地址。
-func (e *Endpoint) UDPAddr() string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.udp == nil {
-		return ""
-	}
-	return e.udp.LocalAddr().String()
-}
-
-// Addr 返回本地 TCP 入站地址。
-func (e *Endpoint) Addr() string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.ingress == nil {
-		return ""
-	}
-	return e.ingress.Addr().String()
-}
-
-// Run 启动端点入站与控制循环。
+// Run 只启动 internalTraffic 的网中监听器和 EdgeLink。
+// externalTraffic 是网外能力声明；启动时不绑定，embed LISTEN 后由 leaseManager 绑定。
 func (e *Endpoint) Run(ctx context.Context) error {
-	if e.cfg.ControlSocket != "" {
-		go e.serveControl(ctx)
+	e.ctx = ctx
+	if e.cfg.KV != nil {
+		go drain.NewWatcher(e.cfg.KV, e.cfg.Prefix, time.Second, e.applyDrain).Run(ctx)
 	}
-	if e.cfg.Socket != "" {
-		ln, err := net.Listen("unix", e.cfg.Socket)
+	go e.runEdges(ctx)
+	if e.cfg.KV != nil && e.cfg.Matrix != nil {
+		go matrix.NewReporter(e.cfg.KV, e.cfg.Prefix, e.cfg.NodeID, e.cfg.Matrix, e.cfg.ProbeInterval).Run(ctx)
+	}
+	go e.cleanupDeliveries(ctx)
+	go e.cleanupReliable(ctx)
+	go e.leases.cleanup(ctx)
+	defer e.leases.Close()
+	if (len(e.cfg.InternalTCP)+len(e.cfg.InternalQUIC)+len(e.cfg.InternalWS)) > 0 && e.cfg.MeshServerTLS == nil {
+		return fmt.Errorf("internal listeners require MeshServerTLS")
+	}
+	groups := []meshListenerGroup{
+		{protocol: types.TransportTCP, addrs: e.cfg.InternalTCP},
+		{protocol: types.TransportQUIC, addrs: e.cfg.InternalQUIC},
+		{protocol: types.TransportWS, addrs: e.cfg.InternalWS},
+	}
+	for _, group := range groups {
+		tr, err := transport.For(group.protocol)
 		if err != nil {
-			return fmt.Errorf("endpoint socket: %w", err)
+			return fmt.Errorf("endpoint mesh transport %q: %w", group.protocol, err)
 		}
-		defer ln.Close()
-		go e.acceptDelivery(ctx, ln)
-	}
-	if e.cfg.UDPListenAddr != "" {
-		addr, err := net.ResolveUDPAddr("udp", e.cfg.UDPListenAddr)
-		if err != nil {
-			return fmt.Errorf("endpoint udp: %w", err)
-		}
-		pc, err := net.ListenUDP("udp", addr)
-		if err != nil {
-			return fmt.Errorf("endpoint udp: %w", err)
-		}
-		defer pc.Close()
-		e.mu.Lock()
-		e.udp = pc
-		e.mu.Unlock()
-		go e.acceptUDP(ctx, pc)
-		go e.cleanupDeliveries(ctx)
-		go e.cleanupReliable(ctx)
-		if e.cfg.KeyBundleURL != "" || e.cfg.KeyWatchURL != "" {
-			go e.watchKeyBundle(ctx)
-		}
-	}
-	if e.cfg.ListenAddr != "" {
-		ln, err := net.Listen("tcp", e.cfg.ListenAddr)
-		if err != nil {
-			return fmt.Errorf("endpoint listen: %w", err)
-		}
-		defer ln.Close()
-		e.mu.Lock()
-		e.ingress = ln
-		e.mu.Unlock()
-		go e.acceptIngress(ctx, ln)
-	}
-	<-ctx.Done()
-	return ctx.Err()
-}
-
-type listenRequest struct {
-	// Scheme 为 tcp 或 udp。
-	Scheme string `json:"scheme"`
-	// Addr 是请求的监听地址。
-	Addr string `json:"addr"`
-	// DataSocket 是用于报文投递的可选 UDS。
-	DataSocket string `json:"data_socket"`
-	// DataAddr 是可选的 UDP 数据地址。
-	DataAddr string `json:"data_addr"`
-}
-
-type listenResponse struct {
-	// Addr 是实际绑定的地址。
-	Addr string `json:"addr"`
-	// LeaseID 标识用于释放的租约。
-	LeaseID string `json:"lease_id"`
-}
-
-type releaseRequest struct {
-	// LeaseID 标识要释放的租约。
-	LeaseID string `json:"lease_id"`
-}
-
-func (e *Endpoint) serveControl(ctx context.Context) {
-	ln, err := net.Listen("unix", e.cfg.ControlSocket)
-	if err != nil {
-		return
-	}
-	_ = os.Chmod(e.cfg.ControlSocket, 0o600)
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/listen", e.handleListen)
-	mux.HandleFunc("POST /v1/release", e.handleRelease)
-	mux.HandleFunc("POST /v1/dial", e.handleDial)
-	srv := &http.Server{Handler: mux}
-	go func() {
-		<-ctx.Done()
-		_ = srv.Shutdown(context.Background())
-		_ = ln.Close()
-	}()
-	_ = srv.Serve(ln)
-}
-
-func writeControlJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func (e *Endpoint) handleListen(w http.ResponseWriter, r *http.Request) {
-	var req listenRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeControlJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
-		return
-	}
-	var (
-		addr   string
-		id     string
-		status int
-		err    error
-	)
-	switch req.Scheme {
-	case types.NetworkTCP:
-		addr, id, status, err = e.listenTCP(req)
-	case types.NetworkUDP:
-		addr, id, status, err = e.listenUDP(req)
-	default:
-		status = http.StatusBadRequest
-		err = fmt.Errorf("scheme must be tcp or udp")
-	}
-	if err != nil {
-		if status == 0 {
-			status = http.StatusInternalServerError
-		}
-		writeControlJSON(w, status, map[string]string{"error": err.Error()})
-		return
-	}
-	writeControlJSON(w, http.StatusOK, listenResponse{Addr: addr, LeaseID: id})
-}
-
-func (e *Endpoint) listenTCP(req listenRequest) (string, string, int, error) {
-	port, err := portFromAddr(req.Addr)
-	if err != nil {
-		return "", "", http.StatusBadRequest, err
-	}
-	if port != 0 && !e.portAllowed(port) {
-		return "", "", http.StatusBadRequest, fmt.Errorf("port is outside the allowed ranges")
-	}
-	ln, err := net.Listen("tcp", req.Addr)
-	if err != nil {
-		return "", "", http.StatusConflict, err
-	}
-	port = uint16(ln.Addr().(*net.TCPAddr).Port)
-	id, err := randomID()
-	if err != nil {
-		_ = ln.Close()
-		return "", "", http.StatusInternalServerError, err
-	}
-	e.mu.Lock()
-	e.leases[id] = &lease{id: id, ln: ln, port: port}
-	e.active[port] = id
-	e.mu.Unlock()
-	go e.acceptLease(ln, req.DataSocket, id)
-	return ln.Addr().String(), id, 0, nil
-}
-
-func (e *Endpoint) listenUDP(req listenRequest) (string, string, int, error) {
-	port, err := portFromAddr(req.Addr)
-	if err != nil {
-		return "", "", http.StatusBadRequest, err
-	}
-	if port != 0 && !e.portAllowed(port) {
-		return "", "", http.StatusBadRequest, fmt.Errorf("port is outside the allowed ranges")
-	}
-	dataAddr, err := net.ResolveUDPAddr("udp", req.DataAddr)
-	if err != nil {
-		return "", "", http.StatusBadRequest, fmt.Errorf("invalid data_addr")
-	}
-	pc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: int(port)})
-	if err != nil {
-		return "", "", http.StatusConflict, err
-	}
-	relay, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
-	if err != nil {
-		_ = pc.Close()
-		return "", "", http.StatusInternalServerError, err
-	}
-	id, err := randomID()
-	if err != nil {
-		_ = pc.Close()
-		_ = relay.Close()
-		return "", "", http.StatusInternalServerError, err
-	}
-	port = uint16(pc.LocalAddr().(*net.UDPAddr).Port)
-	e.mu.Lock()
-	e.leases[id] = &lease{id: id, udp: pc, relay: relay, dataAddr: dataAddr, port: port}
-	e.active[port] = id
-	e.mu.Unlock()
-	go e.acceptUDPLease(pc, relay, dataAddr, id)
-	return pc.LocalAddr().String(), id, 0, nil
-}
-
-func (e *Endpoint) handleRelease(w http.ResponseWriter, r *http.Request) {
-	var req releaseRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-		writeControlJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
-		return
-	}
-	e.release(req.LeaseID)
-	writeControlJSON(w, http.StatusOK, map[string]string{})
-}
-
-func (e *Endpoint) handleDial(w http.ResponseWriter, _ *http.Request) {
-	writeControlJSON(w, http.StatusNotImplemented, map[string]string{"error": "use the proxy ingress for Dial"})
-}
-
-func (e *Endpoint) acceptLease(ln net.Listener, dataSocket, leaseID string) {
-	for {
-		c, err := ln.Accept()
-		if err != nil {
-			e.release(leaseID)
-			return
-		}
-		go func() {
-			defer c.Close()
-			data, err := net.Dial("unix", dataSocket)
+		for _, addr := range group.addrs {
+			ln, err := tr.Listen(addr, e.cfg.MeshServerTLS)
 			if err != nil {
-				return
+				return fmt.Errorf("endpoint mesh %s %s: %w", group.protocol, addr, err)
 			}
-			defer data.Close()
-			var id [4]byte
-			binary.BigEndian.PutUint32(id[:], uint32(time.Now().UnixNano()))
-			if _, err := data.Write(id[:]); err != nil {
-				return
-			}
-			bridge(c, data)
-		}()
-	}
-}
-
-func (e *Endpoint) release(id string) {
-	e.mu.Lock()
-	l, ok := e.leases[id]
-	if ok {
-		delete(e.leases, id)
-		delete(e.active, l.port)
-	}
-	e.mu.Unlock()
-	if ok {
-		if l.ln != nil {
-			_ = l.ln.Close()
-		}
-		if l.udp != nil {
-			_ = l.udp.Close()
-		}
-		if l.relay != nil {
-			_ = l.relay.Close()
+			e.listenersMu.Lock()
+			e.listeners = append(e.listeners, ln)
+			e.listenersMu.Unlock()
+			go e.acceptMeshListener(ctx, ln)
 		}
 	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-e.drainDone:
+		_ = ctx.Err()
+		return nil
+	}
 }
 
-// ActivePorts 返回当前已租用的本地端口。
-func (e *Endpoint) ActivePorts() []uint16 {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	out := make([]uint16, 0, len(e.active))
-	for p := range e.active {
-		out = append(out, p)
-	}
-	return out
-}
-
-func (e *Endpoint) portAllowed(port uint16) bool {
-	if len(e.cfg.PortRanges) == 0 {
-		return true
-	}
-	for _, r := range e.cfg.PortRanges {
-		if port >= r.Start && port <= r.End {
-			return true
+// applyDrain updates the local drain flag and starts close/exit timers.
+func (e *Endpoint) applyDrain(states map[uint32]drain.State) {
+	state, self := states[e.cfg.NodeID]
+	e.drainMu.Lock()
+	if !self {
+		cancel := e.drainCancel
+		e.drainCancel = nil
+		e.draining = false
+		e.leases.SetDraining(false)
+		e.drainMu.Unlock()
+		if cancel != nil {
+			cancel()
 		}
+		return
 	}
-	return false
+	if e.drainCancel != nil {
+		e.drainMu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(e.ctx)
+	e.drainCancel = cancel
+	e.draining = true
+	e.leases.SetDraining(true)
+	e.drainMu.Unlock()
+	go drain.NewRunner(state, func() {
+		e.closeListeners()
+		e.leases.Close()
+	}, func() {
+		e.closeListeners()
+		e.leases.Close()
+		_ = drain.Delete(context.Background(), e.cfg.KV, e.cfg.Prefix, e.cfg.NodeID)
+		close(e.drainDone)
+	}).Run(ctx)
 }
 
-func portFromAddr(addr string) (uint16, error) {
-	_, p, err := net.SplitHostPort(addr)
-	if err != nil {
-		return 0, err
-	}
-	var n int
-	if _, err := fmt.Sscanf(p, "%d", &n); err != nil || n < 0 || n > 65535 {
-		return 0, fmt.Errorf("invalid port %q", p)
-	}
-	return uint16(n), nil
+// Draining reports whether this endpoint has stopped accepting new leases.
+func (e *Endpoint) Draining() bool {
+	e.drainMu.RLock()
+	defer e.drainMu.RUnlock()
+	return e.draining
 }
 
-func randomID() (string, error) {
-	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
+func (e *Endpoint) closeListeners() {
+	e.listenersMu.Lock()
+	list := e.listeners
+	e.listeners = nil
+	e.listenersMu.Unlock()
+	for _, ln := range list {
+		_ = ln.Close()
 	}
-	return hex.EncodeToString(b), nil
+	e.sessionsMu.Lock()
+	sessions := e.sessions
+	e.sessions = make(map[transport.Session]struct{})
+	e.sessionsMu.Unlock()
+	for session := range sessions {
+		_ = session.Close()
+	}
 }
 
-func (e *Endpoint) acceptDelivery(_ context.Context, ln net.Listener) {
+// acceptMeshListener 接受一个网中会话，并在会话上持续接受流。
+func (e *Endpoint) acceptMeshListener(ctx context.Context, ln transport.Listener) {
 	for {
-		conn, err := ln.Accept()
+		session, err := ln.Accept(ctx)
 		if err != nil {
 			return
 		}
-		go e.deliver(conn)
+		go func(session transport.Session) {
+			var handlers sync.WaitGroup
+			defer func() {
+				handlers.Wait()
+				_ = session.Close()
+			}()
+			for {
+				st, err := session.AcceptStream(ctx)
+				if err != nil {
+					return
+				}
+				handlers.Add(1)
+				go func(st transport.Stream) {
+					defer handlers.Done()
+					e.handleMeshStream(st)
+				}(st)
+			}
+		}(session)
 	}
 }
 
-func (e *Endpoint) deliver(conn net.Conn) {
-	defer conn.Close()
-	open, err := tunnel.ReadFrame(conn)
+func (e *Endpoint) handleMeshStream(st transport.Stream) {
+	defer st.Close()
+	f, err := tunnel.ReadFrame(st)
 	if err != nil {
 		return
 	}
+	e.deliverFrame(&edgeConn{stream: st}, f)
+}
+
+func (e *Endpoint) deliverFrame(conn net.Conn, open tunnel.Frame) {
 	port, err := tunnel.ParsePort(open.Payload)
 	if err != nil {
 		return
 	}
 	if open.Flags&tunnel.FlagSession != 0 {
-		e.deliverSession(conn, port, open.Session,
-			open.Flags&tunnel.FlagEncrypted != 0, open.Flags&tunnel.FlagECDH != 0,
-			open.Flags&tunnel.FlagAuth != 0, open.Flags&tunnel.FlagClientAuth != 0)
+		e.deliverSession(conn, port, open.Session)
 		return
 	}
 	if open.Flags&tunnel.FlagUDP != 0 {
-		e.deliverUDP(conn, port, open.Session,
-			open.Flags&tunnel.FlagEncrypted != 0, open.Flags&tunnel.FlagECDH != 0,
-			open.Flags&tunnel.FlagAuth != 0, open.Flags&tunnel.FlagClientAuth != 0)
+		e.deliverUDP(conn, port, open.Session)
 		return
 	}
 	backend, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second)
 	if err != nil {
-		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+		_ = tunnel.WriteFrame(conn, tunnel.Frame{
+			Type:    tunnel.TypeRst,
+			Session: open.Session,
+		})
 		return
 	}
 	defer backend.Close()
 	bridge(conn, backend)
-}
-
-type udpSession struct {
-	// mu 串行化序列号分配和帧写入。
-	mu sync.Mutex
-	// client 是公网 UDP 套接字。
-	client *net.UDPConn
-	// addr 是客户端 UDP 地址。
-	addr *net.UDPAddr
-	// proxy 是入站代理流。
-	proxy net.Conn
-	// id 是 overlay 会话 ID。
-	id uint64
-	// seq 是下一个数据报序列号。
-	seq uint32
-	// last 是最后活动时间。
-	last time.Time
-	// clock 提供报文时间戳。
-	clock clock.Clock
-}
-
-func (s *udpSession) send(data []byte) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.seq++
-	return tunnel.WriteFrame(s.proxy, tunnel.Frame{
-		Type: tunnel.TypeDatagram, Session: s.id, Seq: s.seq,
-		Stream: uint32(s.clock.Now().UnixMilli()), Payload: data,
-	})
-}
-
-func (e *Endpoint) acceptUDP(ctx context.Context, pc *net.UDPConn) {
-	go e.cleanupUDP(ctx)
-	buf := make([]byte, 65535)
-	for {
-		n, addr, err := pc.ReadFromUDP(buf)
-		if err != nil {
-			return
-		}
-		s := e.udpSession(pc, addr)
-		if s == nil {
-			continue
-		}
-		e.udpMu.Lock()
-		s.last = time.Now()
-		e.udpMu.Unlock()
-		_ = s.send(buf[:n])
-	}
-}
-
-func (e *Endpoint) udpSession(pc *net.UDPConn, addr *net.UDPAddr) *udpSession {
-	key := addr.String()
-	e.udpMu.Lock()
-	defer e.udpMu.Unlock()
-	if s := e.udpConns[key]; s != nil {
-		return s
-	}
-	proxy, err := e.dialProxy()
-	if err != nil {
-		return nil
-	}
-	s := &udpSession{
-		client: pc, addr: addr, proxy: proxy,
-		id: uint64(time.Now().UnixNano()), seq: 1, last: time.Now(), clock: e.clock,
-	}
-	if err := tunnel.WriteFrame(proxy, tunnel.Frame{
-		Type: tunnel.TypeOpen, Flags: tunnel.FlagUDP | tunnel.FlagHopByHop, Session: s.id,
-		DstNode: e.cfg.ForwardNode, Payload: tunnel.PortPayload(e.cfg.ForwardPort),
-	}); err != nil {
-		_ = proxy.Close()
-		return nil
-	}
-	e.udpConns[key] = s
-	go func() {
-		defer e.dropUDPSession(key, s)
-		for {
-			f, err := tunnel.ReadFrame(s.proxy)
-			if err != nil {
-				return
-			}
-			if f.Type == tunnel.TypeDatagram {
-				_, _ = s.client.WriteToUDP(f.Payload, s.addr)
-			}
-			if f.Type == tunnel.TypeRst || f.Type == tunnel.TypeFin {
-				return
-			}
-		}
-	}()
-	return s
-}
-
-func (e *Endpoint) dropUDPSession(key string, s *udpSession) {
-	e.udpMu.Lock()
-	if e.udpConns[key] == s {
-		delete(e.udpConns, key)
-	}
-	e.udpMu.Unlock()
-	_ = s.proxy.Close()
-}
-
-func (e *Endpoint) cleanupUDP(ctx context.Context) {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			e.udpMu.Lock()
-			for key, s := range e.udpConns {
-				if time.Since(s.last) > 60*time.Second {
-					delete(e.udpConns, key)
-					_ = s.proxy.Close()
-				}
-			}
-			e.udpMu.Unlock()
-		}
-	}
-}
-
-func encodeUDPPacket(client *net.UDPAddr, payload []byte) []byte {
-	ip := client.IP.To4()
-	if ip == nil {
-		return nil
-	}
-	buf := make([]byte, 7+len(payload))
-	buf[0] = 1
-	copy(buf[1:5], ip)
-	binary.BigEndian.PutUint16(buf[5:7], uint16(client.Port))
-	copy(buf[7:], payload)
-	return buf
-}
-
-func decodeUDPPacket(b []byte) (*net.UDPAddr, []byte, bool) {
-	if len(b) < 7 || b[0] != 1 {
-		return nil, nil, false
-	}
-	addr := &net.UDPAddr{
-		IP:   net.IPv4(b[1], b[2], b[3], b[4]),
-		Port: int(binary.BigEndian.Uint16(b[5:7])),
-	}
-	return addr, b[7:], true
-}
-
-func (e *Endpoint) acceptUDPLease(pc, relay *net.UDPConn, data *net.UDPAddr, leaseID string) {
-	defer e.release(leaseID)
-	go func() {
-		buf := make([]byte, 65535)
-		for {
-			n, _, err := relay.ReadFromUDP(buf)
-			if err != nil {
-				return
-			}
-			client, payload, ok := decodeUDPPacket(buf[:n])
-			if !ok {
-				continue
-			}
-			_, _ = pc.WriteToUDP(payload, client)
-		}
-	}()
-	buf := make([]byte, 65535)
-	for {
-		n, client, err := pc.ReadFromUDP(buf)
-		if err != nil {
-			return
-		}
-		pkt := encodeUDPPacket(client, buf[:n])
-		if pkt == nil {
-			continue
-		}
-		_, _ = relay.WriteToUDP(pkt, data)
-	}
 }
 
 type udpDelivery struct {
@@ -734,8 +315,9 @@ type udpDelivery struct {
 	session uint64
 	// port 是目的服务端口。
 	port uint16
-	// backend 是本地 UDP 后端套接字。
-	backend *net.UDPConn
+	// backend 是本地 UDP 后端套接字，通过 transport.PacketConn
+	// 与具体操作系统套接字解耦。
+	backend transport.PacketConn
 	// active 是当前的入站代理流。
 	active net.Conn
 	// seen 跟踪最近收到的序列号，用于去重/重排统计。
@@ -744,17 +326,6 @@ type udpDelivery struct {
 	outSeq uint32
 	// clock 提供报文时间戳和抖动到达时间。
 	clock clock.Clock
-	// aead 在启用加密时解密上行数据报。
-	aead cipher.AEAD
-	// ecdhPriv 和 signKey 用于认证本端点。
-	ecdhPriv *ecdh.PrivateKey
-	signKey  ed25519.PrivateKey
-	// embedKeys 是受信任的 embed 签名密钥。
-	embedKeys []ed25519.PublicKey
-	// endpointPub 是发送给客户端的端点公钥。
-	endpointPub []byte
-	// requireClient 表示要求客户端签名。
-	requireClient bool
 
 	// 上行序列跟踪与抖动统计。
 	upInit       bool
@@ -766,55 +337,6 @@ type udpDelivery struct {
 	upLastTS     int64
 	upLastArrive int64
 	upJitter     float64
-}
-
-func (d *udpDelivery) handshake(payload []byte) ([]byte, bool) {
-	if len(payload) < 32 {
-		return nil, false
-	}
-	pub := payload[:32]
-	var clientSig []byte
-	if len(payload) > 32 {
-		clientSig = payload[32:]
-	}
-	d.mu.Lock()
-	priv := d.ecdhPriv
-	embedKeys := d.embedKeys
-	requireClient := d.requireClient
-	endpointPub := d.endpointPub
-	signKey := d.signKey
-	session := d.session
-	d.mu.Unlock()
-	if priv == nil {
-		return nil, false
-	}
-	if requireClient && !tunnel.VerifySessionClientAuthPayload(embedKeys, session, pub, endpointPub, clientSig) {
-		return nil, false
-	}
-	peer, err := ecdh.X25519().NewPublicKey(pub)
-	if err != nil {
-		return nil, false
-	}
-	shared, err := priv.ECDH(peer)
-	if err != nil {
-		return nil, false
-	}
-	key, err := tunnel.DeriveSessionKey(shared, session)
-	if err != nil {
-		return nil, false
-	}
-	aead, err := tunnel.NewAEAD(key)
-	if err != nil {
-		return nil, false
-	}
-	var ack []byte
-	if len(signKey) > 0 {
-		ack = tunnel.SignSessionAuthAck(signKey, session, pub, endpointPub)
-	}
-	d.mu.Lock()
-	d.aead = aead
-	d.mu.Unlock()
-	return ack, true
 }
 
 func (d *udpDelivery) start(e *Endpoint, session uint64) {
@@ -833,18 +355,16 @@ func (d *udpDelivery) start(e *Endpoint, session uint64) {
 			active := d.active
 			seq := d.outSeq
 			d.outSeq++
-			aead := d.aead
 			d.mu.Unlock()
 			if active == nil {
 				continue
 			}
-			payload := buf[:n]
-			if aead != nil {
-				payload = tunnel.SealSession(aead, session, 1, seq, payload)
-			}
 			_ = tunnel.WriteFrame(active, tunnel.Frame{
-				Type: tunnel.TypeDatagram, Session: session, Seq: seq,
-				Stream: uint32(d.clock.Now().UnixMilli()), Payload: payload,
+				Type:    tunnel.TypeDatagram,
+				Session: session,
+				Seq:     seq,
+				Stream:  uint32(d.clock.Now().UnixMilli()),
+				Payload: buf[:n],
 			})
 		}
 	}()
@@ -907,15 +427,18 @@ func (d *udpDelivery) startStats(session uint64) {
 			d.mu.Lock()
 			active := d.active
 			stats := tunnel.DatagramStats{
-				Received: d.upReceived, Lost: d.upLost,
-				Reordered: d.upReordered, JitterMS: d.upJitter,
+				Received:  d.upReceived,
+				Lost:      d.upLost,
+				Reordered: d.upReordered,
+				JitterMS:  d.upJitter,
 			}
 			d.mu.Unlock()
 			if active == nil {
 				continue
 			}
 			_ = tunnel.WriteFrame(active, tunnel.Frame{
-				Type: tunnel.TypeDatagramStats, Session: session,
+				Type:    tunnel.TypeDatagramStats,
+				Session: session,
 				Payload: tunnel.EncodeDatagramStats(stats),
 			})
 		}
@@ -925,16 +448,8 @@ func (d *udpDelivery) startStats(session uint64) {
 func (d *udpDelivery) handle(conn net.Conn, f tunnel.Frame) {
 	d.mu.Lock()
 	d.lastSeen = time.Now()
-	aead := d.aead
 	d.mu.Unlock()
 	payload := f.Payload
-	if aead != nil {
-		plain, err := tunnel.OpenSession(aead, d.session, 0, f.Seq, f.Payload)
-		if err != nil {
-			return
-		}
-		payload = plain
-	}
 	if f.Seq != 0 {
 		d.mu.Lock()
 		if d.seen == nil {
@@ -981,50 +496,29 @@ func (e *Endpoint) cleanupDeliveries(ctx context.Context) {
 	}
 }
 
-func (e *Endpoint) delivery(session uint64, port uint16, encrypted, useECDH, requireAuth, clientAuth bool) *udpDelivery {
+func (e *Endpoint) delivery(session uint64, port uint16) *udpDelivery {
 	e.deliveryMu.Lock()
 	defer e.deliveryMu.Unlock()
 	if d := e.deliveries[session]; d != nil {
 		return d
 	}
-	e.keyMu.Lock()
-	embedPubs := append([]ed25519.PublicKey(nil), e.embedPubs...)
-	e.keyMu.Unlock()
-	var aead cipher.AEAD
-	if useECDH {
-		if e.ecdhPriv == nil {
-			return nil
-		}
-		if requireAuth && len(e.signKey) == 0 {
-			return nil
-		}
-		if (clientAuth || len(embedPubs) > 0) && len(embedPubs) == 0 {
-			return nil
-		}
-		encrypted = true
-	} else if encrypted {
-		if len(e.cfg.SessionKey) == 0 {
-			return nil
-		}
-		a, err := tunnel.NewAEAD(e.cfg.SessionKey)
-		if err != nil {
-			return nil
-		}
-		aead = a
-	}
-	backend, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: int(port)})
+	packetTransport, err := transport.ForPacket(types.NetworkUDP)
 	if err != nil {
 		return nil
 	}
-	var endpointPub []byte
-	if e.ecdhPriv != nil {
-		endpointPub = e.ecdhPriv.PublicKey().Bytes()
+	backend, err := packetTransport.DialPacket(context.Background(), fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return nil
 	}
 	d := &udpDelivery{
-		session: session, port: port, backend: backend, outSeq: 1, seen: make(map[uint32]time.Time),
-		done: make(chan struct{}), lastSeen: time.Now(), clock: e.clock, aead: aead,
-		ecdhPriv: e.ecdhPriv, signKey: e.signKey, embedKeys: embedPubs,
-		endpointPub: endpointPub, requireClient: clientAuth || len(embedPubs) > 0,
+		session:  session,
+		port:     port,
+		backend:  backend,
+		outSeq:   1,
+		seen:     make(map[uint32]time.Time),
+		done:     make(chan struct{}),
+		lastSeen: time.Now(),
+		clock:    e.clock,
 	}
 	e.deliveries[session] = d
 	d.start(e, session)
@@ -1032,28 +526,14 @@ func (e *Endpoint) delivery(session uint64, port uint16, encrypted, useECDH, req
 	return d
 }
 
-func (e *Endpoint) deliverUDP(conn net.Conn, port uint16, session uint64, encrypted, useECDH, requireAuth, clientAuth bool) {
-	d := e.delivery(session, port, encrypted, useECDH, requireAuth, clientAuth)
+func (e *Endpoint) deliverUDP(conn net.Conn, port uint16, session uint64) {
+	d := e.delivery(session, port)
 	if d == nil {
-		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
+		_ = tunnel.WriteFrame(conn, tunnel.Frame{
+			Type:    tunnel.TypeRst,
+			Session: session,
+		})
 		return
-	}
-	if useECDH {
-		f, err := tunnel.ReadFrame(conn)
-		if err != nil || f.Type != tunnel.TypeKeyExchange {
-			_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
-			return
-		}
-		sig, ok := d.handshake(f.Payload)
-		if !ok {
-			_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: session})
-			return
-		}
-		if sig != nil {
-			_ = tunnel.WriteFrame(conn, tunnel.Frame{
-				Type: tunnel.TypeKeyExchangeAck, Session: session, Payload: sig,
-			})
-		}
 	}
 	d.attach(conn)
 	defer d.detach(conn)
@@ -1065,19 +545,11 @@ func (e *Endpoint) deliverUDP(conn net.Conn, port uint16, session uint64, encryp
 		switch f.Type {
 		case tunnel.TypeDatagram:
 			d.handle(conn, f)
-		case tunnel.TypeKeyExchange:
-			sig, ok := d.handshake(f.Payload)
-			if !ok {
-				return
-			}
-			if sig != nil {
-				_ = tunnel.WriteFrame(conn, tunnel.Frame{
-					Type: tunnel.TypeKeyExchangeAck, Session: session, Payload: sig,
-				})
-			}
 		case tunnel.TypePing:
 			_ = tunnel.WriteFrame(conn, tunnel.Frame{
-				Type: tunnel.TypePong, Session: session, Payload: f.Payload,
+				Type:    tunnel.TypePong,
+				Session: session,
+				Payload: f.Payload,
 			})
 		case tunnel.TypeRst, tunnel.TypeFin:
 			return
@@ -1085,35 +557,41 @@ func (e *Endpoint) deliverUDP(conn net.Conn, port uint16, session uint64, encryp
 	}
 }
 
-func (e *Endpoint) acceptIngress(_ context.Context, ln net.Listener) {
-	for {
-		client, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		go e.forward(client)
-	}
+func bridgeStats(a, b io.ReadWriteCloser, onOut, onIn func(int)) (uint64, uint64) {
+	ab := &countingWriter{w: a, onWrite: onOut}
+	ba := &countingWriter{w: b, onWrite: onIn}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(ab, b)
+		_ = a.Close()
+		_ = b.Close()
+	}()
+	_, _ = io.Copy(ba, a)
+	_ = a.Close()
+	_ = b.Close()
+	<-done
+	return ab.Load(), ba.Load()
 }
 
-func (e *Endpoint) forward(client net.Conn) {
-	defer client.Close()
-	proxy, err := e.dialProxy()
-	if err != nil {
-		return
-	}
-	defer proxy.Close()
-	open := tunnel.Frame{
-		Type:    tunnel.TypeOpen,
-		Flags:   tunnel.FlagHopByHop,
-		Session: uint64(time.Now().UnixNano()),
-		DstNode: e.cfg.ForwardNode,
-		Payload: tunnel.PortPayload(e.cfg.ForwardPort),
-	}
-	if err := tunnel.WriteFrame(proxy, open); err != nil {
-		return
-	}
-	bridge(client, proxy)
+type countingWriter struct {
+	w       io.Writer
+	n       atomic.Uint64
+	onWrite func(int)
 }
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	if n > 0 {
+		w.n.Add(uint64(n))
+		if w.onWrite != nil {
+			w.onWrite(n)
+		}
+	}
+	return n, err
+}
+
+func (w *countingWriter) Load() uint64 { return w.n.Load() }
 
 func bridge(a, b io.ReadWriteCloser) {
 	go func() {
