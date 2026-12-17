@@ -158,7 +158,7 @@ func TestSeparatePageSections(t *testing.T) {
 	pages := map[string][]string{
 		"/config":   {"配置", "join-tokens", "config-panel"},
 		"/nodes":    {"节点", "node-rows", "grace_seconds"},
-		"/sessions": {"会话", "session-rows", "session-detail"},
+		"/sessions": {"会话统计", "stat-rows", "stat-day"},
 	}
 	for path, wants := range pages {
 		resp, err := http.Get(ts.URL + path)

@@ -169,59 +169,86 @@ const sessionsHTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CloudNet · Sessions</title>
-<style>` + consoleCSS + `</style>
+<title>CloudNet · Session statistics</title>
+<style>` + consoleCSS + `
+.stat-filter{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:16px}
+.stat-filter label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.stat-filter input,.stat-filter select{font:13px/1.2 "IBM Plex Sans",system-ui,-apple-system,"PingFang SC",sans-serif;border:1px solid var(--rule);background:var(--surface);color:var(--ink);border-radius:7px;padding:.4rem .55rem;min-width:120px}
+.stat-filter input[type=date]{min-width:150px}
+</style>
 </head>
 <body>
 {{NAV}}
 <div class="page">
   <header class="page-head">
-    <div><h1>会话</h1><p class="lede">最近 24 小时的数据面会话。点击一行查看路径和方向统计。</p></div>
-    <button class="ghost" onclick="refreshSessions()">刷新</button>
+    <div><h1>会话统计</h1><p class="lede">按 5 分钟桶统计 endpoint 会话；只统计 endpoint 作为终端的会话。</p></div>
+    <button class="ghost" onclick="refreshStats()">刷新</button>
   </header>
-  <div class="table-wrap"><table>
-    <thead><tr><th>时间</th><th>会话</th><th>源→目标</th><th class="num">入站</th><th class="num">出站</th></tr></thead>
-    <tbody id="session-rows"></tbody>
-  </table></div>
-  <section id="session-detail" class="detail-box" hidden>
-    <div class="section-head"><h2 id="session-title">会话详情</h2></div>
+  <section class="panel">
+    <div class="stat-filter">
+      <label><span>日期</span><input id="stat-day" type="date"></label>
+      <label><span>小时</span><select id="stat-hour"><option value="">全部小时</option></select></label>
+      <label><span>节点</span><select id="stat-node"><option value="">全部节点</option></select></label>
+      <button onclick="refreshStats()">查询</button>
+    </div>
     <div class="table-wrap"><table>
-      <thead><tr><th>路径</th><th class="num">RTT</th><th class="num">发送</th></tr></thead>
-      <tbody id="session-paths"></tbody>
+      <thead><tr><th>时间</th><th>endpoint</th><th class="num">会话创建</th><th class="num">会话关闭</th><th class="num">自生包</th><th class="num">自生字节</th><th class="num">网外包</th><th class="num">网外字节</th></tr></thead>
+      <tbody id="stat-rows"></tbody>
     </table></div>
+    <p id="stat-note" class="hint"></p>
   </section>
 </div>
 <script>` + consoleJS + `
-let selected=null;
-function sessionID(x){return (x.node_id!=null?x.node_id:x.node)+'-'+x.session}
-async function showSession(id){
-  selected=id;
-  const d=await getJSON('/api/v1/sessions/'+encodeURIComponent(id));
-  document.getElementById('session-detail').hidden=false;
-  document.getElementById('session-title').textContent='会话 '+id;
-  const pb=document.getElementById('session-paths');pb.innerHTML='';
-  for(const p of d.paths||[]){
-    const tr=document.createElement('tr');
-    tr.innerHTML='<td class="mono">'+esc(p.addr)+'</td><td class="num">'+(p.rtt_ms?p.rtt_ms.toFixed(1)+'ms':'-')+'</td><td class="num">'+Number(p.sent||0)+'</td>';
-    pb.appendChild(tr);
-  }
+const TZ=window.__MGR_TZ__||'Asia/Shanghai';
+const EN=window.__MGR_LANG__==='en';
+const pad=n=>String(n).padStart(2,'0');
+const todayInTZ=()=>new Intl.DateTimeFormat('en-CA',{timeZone:TZ,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+function loadHours(){
+  const sel=document.getElementById('stat-hour');
+  for(let h=0;h<24;h++){const o=document.createElement('option');o.value=String(h);o.textContent=pad(h);sel.appendChild(o);}
 }
-async function refreshSessions(){
+async function loadNodes(){
+  const sel=document.getElementById('stat-node');
   try{
-    const ss=await getJSON('/api/v1/sessions?limit=100');
-    const tb=document.getElementById('session-rows');tb.innerHTML='';
-    for(const x of ss.sessions||[]){
-      const id=sessionID(x);const tr=document.createElement('tr');
-      tr.innerHTML='<td class="mono">'+sessionTime(x.start)+'</td><td class="mono">'+esc(id)+'</td><td class="mono">'+x.src_node+'→'+x.dst_node+'</td><td class="num">'+fmtBytes(x.bytes_in)+'</td><td class="num">'+fmtBytes(x.bytes_out)+'</td>';
-      tr.style.cursor='pointer';tr.onclick=()=>showSession(id);
-      if(id===selected)tr.style.background='var(--soft)';
+    const d=await getJSON('/api/v1/nodes');
+    for(const n of (d.nodes||[])){
+      if(n.type&&n.type!=='endpoint')continue;
+      const o=document.createElement('option');o.value=String(n.index);o.textContent=n.id||('endpoint-'+n.index);sel.appendChild(o);
+    }
+  }catch(e){}
+}
+async function refreshStats(){
+  const dayEl=document.getElementById('stat-day');
+  if(!dayEl.value)dayEl.value=todayInTZ();
+  const hour=document.getElementById('stat-hour').value;
+  const node=document.getElementById('stat-node').value;
+  const params=new URLSearchParams({tz:TZ,day:dayEl.value});
+  if(hour!=='')params.set('hour',hour);
+  if(node!=='')params.set('node',node);
+  const tb=document.getElementById('stat-rows');
+  try{
+    const d=await getJSON('/api/v1/stat?'+params.toString());
+    tb.innerHTML='';
+    for(const r of (d.rows||[])){
+      const tr=document.createElement('tr');
+      const t=(r.time||'').slice(11,16);
+      tr.innerHTML='<td class="mono">'+esc(t)+'</td><td class="mono">'+esc(r.node_label||r.node_id)+'</td><td class="num">'+Number(r.session_created||0)+'</td><td class="num">'+Number(r.session_closed||0)+'</td><td class="num">'+Number(r.self_packets||0)+'</td><td class="num">'+fmtBytes(r.self_bytes)+'</td><td class="num">'+Number(r.external_packets||0)+'</td><td class="num">'+fmtBytes(r.external_bytes)+'</td>';
       tb.appendChild(tr);
     }
-    if(!(ss.sessions||[]).length)tb.innerHTML='<tr><td colspan="5" class="empty">暂无会话</td></tr>';
-  }catch(e){document.getElementById('session-rows').innerHTML='<tr><td colspan="5" class="empty">加载失败：'+esc(e)+'</td></tr>';}
+    if(!(d.rows||[]).length)tb.innerHTML='<tr><td colspan="8" class="empty">'+(EN?'No session buckets in this period':'该时间段没有会话桶')+'</td></tr>';
+    document.getElementById('stat-note').textContent=(EN?'Timezone: ':'时区：')+(d.timezone||TZ)+(EN?' · 5-minute buckets by session creation time.':' · 按会话创建时间归入 5 分钟桶。');
+  }catch(e){
+    tb.innerHTML='<tr><td colspan="8" class="empty">'+(EN?'Load failed: ':'加载失败：')+esc(e)+'</td></tr>';
+  }
 }
-const wanted=new URLSearchParams(location.search).get('session');
-refreshSessions().then(()=>{if(wanted)showSession(wanted).catch(()=>{});});
+loadHours();
+loadNodes().then(()=>{
+  const p=new URLSearchParams(location.search);
+  document.getElementById('stat-day').value=p.get('day')||todayInTZ();
+  document.getElementById('stat-hour').value=p.get('hour')||'';
+  document.getElementById('stat-node').value=p.get('node')||'';
+  refreshStats();
+});
 </script>
 </body>
 </html>`

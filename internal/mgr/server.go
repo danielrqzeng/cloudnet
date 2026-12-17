@@ -29,6 +29,8 @@ type Server struct {
 	drainPrefix    string
 	trafficKV      configstore.KV
 	trafficPrefix  string
+	statKV         configstore.KV
+	statPrefix     string
 	revocations    pki.Revocations
 	ready          func(context.Context) error
 	provisioner    NodeProvisioner
@@ -127,6 +129,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/topology/markdown", s.apiAuth(s.topologyMarkdown))
 	mux.HandleFunc("GET /api/v1/traffic", s.apiAuth(s.traffic))
 	mux.HandleFunc("GET /api/v1/traffic/flow", s.apiAuth(s.trafficFlow))
+	mux.HandleFunc("GET /api/v1/stat", s.apiAuth(s.stat))
 	mux.HandleFunc("GET /api/v1/sessions", s.apiAuth(s.listSessions))
 	mux.HandleFunc("GET /api/v1/sessions/{id}", s.apiAuth(s.getSession))
 	mux.HandleFunc("GET /api/v1/config/{key}", s.requireRole(RoleAdmin, s.getConfig))
