@@ -3,10 +3,7 @@ package embed
 import (
 	"bytes"
 	"context"
-	"crypto/cipher"
-	"crypto/ecdh"
-	"crypto/ed25519"
-	crand "crypto/rand"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"math/rand"
@@ -14,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/danielrqzeng/cloudnet/internal/keybundle"
 	"github.com/danielrqzeng/cloudnet/internal/session"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
@@ -27,80 +23,29 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 	}
 	id := uint64(time.Now().UnixNano())
 	s := &sessionConn{
-		ctx: ctx, nodeID: nodeID, port: port, ingresses: ingresses,
-		id:      id,
-		sendSeq: 1, recvNext: 1, maxUnacked: 4 << 20,
-		totalCWND: 128 << 10, totalSsthresh: 512 << 10,
-		sendBuf: make(map[uint32][]byte), sentOn: make(map[uint32]*sessionPath),
-		retransmitAt: make(map[uint32]time.Time), recvBuf: make(map[uint32][]byte),
-		sentAt: make(map[uint32]time.Time), rto: 500 * time.Millisecond,
-		opened: make(map[int]bool), sink: n.cfg.SessionSink,
-		done: make(chan struct{}), finAck: make(chan struct{}), keyBundleURL: n.cfg.KeyBundleURL, keyWatchURL: n.cfg.KeyWatchURL,
+		ctx:           ctx,
+		nodeID:        nodeID,
+		port:          port,
+		ingresses:     ingresses,
+		id:            id,
+		sendSeq:       1,
+		recvNext:      1,
+		maxUnacked:    4 << 20,
+		totalCWND:     128 << 10,
+		totalSsthresh: 512 << 10,
+		sendBuf:       make(map[uint32][]byte),
+		sentOn:        make(map[uint32]*sessionPath),
+		retransmitAt:  make(map[uint32]time.Time),
+		recvBuf:       make(map[uint32][]byte),
+		sentAt:        make(map[uint32]time.Time),
+		rto:           500 * time.Millisecond,
+		opened:        make(map[int]bool),
+		sink:          n.cfg.SessionSink,
+		tls:           n.cfg.TLSClient,
+		done:          make(chan struct{}),
+		finAck:        make(chan struct{}),
 	}
 	s.cond = sync.NewCond(&s.mu)
-	if len(n.cfg.EndpointPublicKey) > 0 {
-		priv, err := ecdh.X25519().GenerateKey(crand.Reader)
-		if err != nil {
-			return nil, err
-		}
-		peer, err := ecdh.X25519().NewPublicKey(n.cfg.EndpointPublicKey)
-		if err != nil {
-			return nil, err
-		}
-		shared, err := priv.ECDH(peer)
-		if err != nil {
-			return nil, err
-		}
-		key, err := tunnel.DeriveSessionKey(shared, id)
-		if err != nil {
-			return nil, err
-		}
-		aead, err := tunnel.NewAEAD(key)
-		if err != nil {
-			return nil, err
-		}
-		s.aead, s.encrypted, s.ecdh = aead, true, true
-		s.embedPub = priv.PublicKey().Bytes()
-		s.keyExchange = append([]byte(nil), s.embedPub...)
-		s.endpointPub = n.cfg.EndpointPublicKey
-		if len(n.cfg.EmbedSigningKey) > 0 {
-			var signKey ed25519.PrivateKey
-			switch len(n.cfg.EmbedSigningKey) {
-			case ed25519.SeedSize:
-				signKey = ed25519.NewKeyFromSeed(n.cfg.EmbedSigningKey)
-			case ed25519.PrivateKeySize:
-				signKey = ed25519.PrivateKey(append([]byte(nil), n.cfg.EmbedSigningKey...))
-			default:
-				return nil, fmt.Errorf("embed signing key must be 32/64 bytes")
-			}
-			auth := tunnel.SignSessionClientAuthPayload(signKey, id, s.embedPub, s.endpointPub)
-			s.keyExchange = append(s.keyExchange, auth...)
-			s.clientAuth = true
-		}
-		for _, raw := range append([][]byte{n.cfg.EndpointSigningKey}, n.cfg.EndpointSigningKeys...) {
-			if len(raw) == 0 {
-				continue
-			}
-			if len(raw) != ed25519.PublicKeySize {
-				return nil, fmt.Errorf("endpoint signing key must be 32 bytes")
-			}
-			s.signingKeys = append(s.signingKeys, ed25519.PublicKey(append([]byte(nil), raw...)))
-		}
-		if n.cfg.KeyBundleURL != "" {
-			if keys, err := keybundle.Fetch(ctx, n.cfg.KeyBundleURL); err == nil {
-				s.signingKeys = append(s.signingKeys, keys...)
-			}
-		}
-		if len(s.signingKeys) > 0 {
-			s.authRequired = true
-		}
-	} else if len(n.cfg.SessionKey) > 0 {
-		aead, err := tunnel.NewAEAD(n.cfg.SessionKey)
-		if err != nil {
-			return nil, err
-		}
-		s.aead, s.encrypted = aead, true
-	}
 	s.mu.Lock()
 	err := s.openLocked()
 	s.mu.Unlock()
@@ -110,11 +55,6 @@ func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingr
 	go s.heartbeat()
 	go s.reportLoop()
 	go s.retransmitLoop()
-	if n.cfg.KeyBundleURL != "" || n.cfg.KeyWatchURL != "" {
-		watchCtx, cancel := context.WithCancel(context.Background())
-		s.watchCtx, s.watchCancel = watchCtx, cancel
-		go s.keyWatchLoop()
-	}
 	return s, nil
 }
 
@@ -161,6 +101,7 @@ type sessionConn struct {
 	nodeID    uint32
 	port      uint16
 	ingresses []string
+	tls       *tls.Config
 	id        uint64
 
 	mu            sync.Mutex
@@ -192,22 +133,6 @@ type sessionConn struct {
 	doneOnce      sync.Once
 	finAck        chan struct{}
 	finOnce       sync.Once
-	aead          cipher.AEAD
-	encrypted     bool
-	ecdh          bool
-	keyExchange   []byte
-	embedPub      []byte
-	endpointPub   []byte
-	clientAuth    bool
-	signingKeys   []ed25519.PublicKey
-	authRequired  bool
-	keyVerified   bool
-	keyErr        error
-	endpointKeyID [8]byte
-	keyBundleURL  string
-	keyWatchURL   string
-	watchCtx      context.Context
-	watchCancel   context.CancelFunc
 }
 
 func (s *sessionConn) openLocked() error {
@@ -217,46 +142,42 @@ func (s *sessionConn) openLocked() error {
 		}
 		s.opened[i] = true
 		addr := s.ingresses[i]
-		var d net.Dialer
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		conn, err := d.DialContext(ctx, "tcp", addr)
+		d := &net.Dialer{}
+		var conn net.Conn
+		var err error
+		if s.tls != nil {
+			td := &tls.Dialer{
+				Config:    s.tls,
+				NetDialer: d,
+			}
+			conn, err = td.DialContext(ctx, "tcp", addr)
+		} else {
+			conn, err = d.DialContext(ctx, "tcp", addr)
+		}
 		cancel()
 		if err != nil {
 			continue
 		}
-		flags := tunnel.FlagSession
-		if s.encrypted {
-			flags |= tunnel.FlagEncrypted
-		}
-		if s.ecdh {
-			flags |= tunnel.FlagECDH
-		}
-		if s.authRequired {
-			flags |= tunnel.FlagAuth
-		}
-		if s.clientAuth {
-			flags |= tunnel.FlagClientAuth
-		}
 		open := tunnel.Frame{
-			Type: tunnel.TypeOpen, Flags: flags,
-			Session: s.id, DstNode: s.nodeID,
+			Type:    tunnel.TypeOpen,
+			Flags:   tunnel.FlagSession,
+			Session: s.id,
+			DstNode: s.nodeID,
 			Payload: tunnel.PortPayload(s.port),
 		}
 		if err := tunnel.WriteFrame(conn, open); err != nil {
 			_ = conn.Close()
 			continue
 		}
-		if s.keyExchange != nil {
-			if err := tunnel.WriteFrame(conn, tunnel.Frame{
-				Type: tunnel.TypeKeyExchange, Session: s.id, Payload: s.keyExchange,
-			}); err != nil {
-				_ = conn.Close()
-				continue
-			}
-		}
 		path := &sessionPath{
-			conn: conn, addr: addr, idx: i, lastSeen: time.Now(),
-			rto: 500 * time.Millisecond, cwnd: 64 << 10, ssthresh: 256 << 10,
+			conn:     conn,
+			addr:     addr,
+			idx:      i,
+			lastSeen: time.Now(),
+			rto:      500 * time.Millisecond,
+			cwnd:     64 << 10,
+			ssthresh: 256 << 10,
 		}
 		s.paths = append(s.paths, path)
 		go s.readLoop(path)
@@ -319,20 +240,6 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 			}
 			s.maybeSelectLocked()
 			s.mu.Unlock()
-		case tunnel.TypeKeyExchangeAck:
-			s.mu.Lock()
-			if len(s.signingKeys) > 0 {
-				if !tunnel.VerifySessionAuthAck(s.signingKeys, s.id, s.embedPub, s.endpointPub, f.Payload) {
-					s.keyErr = fmt.Errorf("endpoint key exchange signature invalid")
-				} else {
-					s.keyVerified = true
-					if len(f.Payload) >= 8 {
-						copy(s.endpointKeyID[:], f.Payload[:8])
-					}
-				}
-			}
-			s.cond.Broadcast()
-			s.mu.Unlock()
 		case tunnel.TypeFinAck:
 			s.finOnce.Do(func() { close(s.finAck) })
 		case tunnel.TypeFin:
@@ -340,7 +247,10 @@ func (s *sessionConn) readLoop(path *sessionPath) {
 			s.readEOF = true
 			s.cond.Broadcast()
 			s.mu.Unlock()
-			_ = tunnel.WriteFrame(path.conn, tunnel.Frame{Type: tunnel.TypeFinAck, Session: s.id})
+			_ = tunnel.WriteFrame(path.conn, tunnel.Frame{
+				Type:    tunnel.TypeFinAck,
+				Session: s.id,
+			})
 		case tunnel.TypeRst:
 			s.dropPath(path)
 			return
@@ -387,7 +297,7 @@ func (s *sessionConn) resendLocked() {
 		return
 	}
 	for seq, payload := range s.sendBuf {
-		wire := s.encode(seq, payload)
+		wire := payload
 		if old := s.sentOn[seq]; old != nil && old != s.primary {
 			if old.inFlight >= uint64(len(payload)) {
 				old.inFlight -= uint64(len(payload))
@@ -402,7 +312,10 @@ func (s *sessionConn) resendLocked() {
 		}
 		s.primary.retransmits++
 		_ = tunnel.WriteFrame(s.primary.conn, tunnel.Frame{
-			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: wire,
+			Type:    tunnel.TypeData,
+			Session: s.id,
+			Seq:     seq,
+			Payload: wire,
 		})
 	}
 }
@@ -423,7 +336,10 @@ func (s *sessionConn) selectLocked() {
 	}
 	s.primary = best
 	s.switches++
-	_ = tunnel.WriteFrame(best.conn, tunnel.Frame{Type: tunnel.TypeSelect, Session: s.id})
+	_ = tunnel.WriteFrame(best.conn, tunnel.Frame{
+		Type:    tunnel.TypeSelect,
+		Session: s.id,
+	})
 	s.resendLocked()
 	go s.emitPaths()
 }
@@ -459,13 +375,21 @@ func (s *sessionConn) emitPaths() {
 
 func (s *sessionConn) pathStatLocked(p *sessionPath) session.PathStat {
 	return session.PathStat{
-		NodeID: s.nodeID, Session: s.id, Addr: p.addr,
-		RTTms: float64(p.rtt.Microseconds()) / 1000, Primary: p == s.primary,
-		Switches: s.switches, Sent: p.sent, Retransmits: p.retransmits,
-		Failures: p.failures, InFlight: p.inFlight, BWKBps: p.bwKBps,
-		CWND: p.cwnd, CoupledCWND: s.totalCWND,
-		RTOms:   float64(p.rto.Microseconds()) / 1000,
-		Updated: time.Now(),
+		NodeID:      s.nodeID,
+		Session:     s.id,
+		Addr:        p.addr,
+		RTTms:       float64(p.rtt.Microseconds()) / 1000,
+		Primary:     p == s.primary,
+		Switches:    s.switches,
+		Sent:        p.sent,
+		Retransmits: p.retransmits,
+		Failures:    p.failures,
+		InFlight:    p.inFlight,
+		BWKBps:      p.bwKBps,
+		CWND:        p.cwnd,
+		CoupledCWND: s.totalCWND,
+		RTOms:       float64(p.rto.Microseconds()) / 1000,
+		Updated:     time.Now(),
 	}
 }
 
@@ -565,7 +489,8 @@ func (s *sessionConn) heartbeat() {
 				continue
 			}
 			_ = tunnel.WriteFrame(path.conn, tunnel.Frame{
-				Type: tunnel.TypePing, Session: s.id,
+				Type:    tunnel.TypePing,
+				Session: s.id,
 				Payload: []byte(time.Now().Format(time.RFC3339Nano)),
 			})
 		}
@@ -575,14 +500,6 @@ func (s *sessionConn) heartbeat() {
 func (s *sessionConn) onData(conn net.Conn, f tunnel.Frame) {
 	s.mu.Lock()
 	payload := f.Payload
-	if s.aead != nil {
-		plain, err := tunnel.OpenSession(s.aead, s.id, 1, f.Seq, f.Payload)
-		if err != nil {
-			s.mu.Unlock()
-			return
-		}
-		payload = plain
-	}
 	if f.Seq < s.recvNext {
 		s.mu.Unlock()
 		return
@@ -605,14 +522,11 @@ func (s *sessionConn) onData(conn net.Conn, f tunnel.Frame) {
 	ack := s.recvNext - 1
 	s.cond.Broadcast()
 	s.mu.Unlock()
-	_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeAck, Session: s.id, Seq: ack})
-}
-
-func (s *sessionConn) encode(seq uint32, plaintext []byte) []byte {
-	if s.aead == nil {
-		return plaintext
-	}
-	return tunnel.SealSession(s.aead, s.id, 0, seq, plaintext)
+	_ = tunnel.WriteFrame(conn, tunnel.Frame{
+		Type:    tunnel.TypeAck,
+		Session: s.id,
+		Seq:     ack,
+	})
 }
 
 func (s *sessionConn) releaseLocked(seq uint32, payload []byte, now time.Time) {
@@ -760,52 +674,13 @@ func (s *sessionConn) retransmitLocked(seq uint32, payload []byte, now time.Time
 	}
 	path.retransmits++
 	s.retransmitAt[seq] = now
-	wire := s.encode(seq, payload)
+	wire := payload
 	_ = tunnel.WriteFrame(path.conn, tunnel.Frame{
-		Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: wire,
+		Type:    tunnel.TypeData,
+		Session: s.id,
+		Seq:     seq,
+		Payload: wire,
 	})
-}
-
-func (s *sessionConn) keyWatchLoop() {
-	if s.keyWatchURL != "" {
-		for {
-			_ = keybundle.Watch(s.watchCtx, s.keyWatchURL, s.checkEndpointKeys)
-			if s.watchCtx.Err() != nil {
-				return
-			}
-			time.Sleep(2 * time.Second)
-		}
-	}
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-s.done:
-			return
-		case <-ticker.C:
-			keys, err := keybundle.FetchWithIDs(context.Background(), s.keyBundleURL)
-			if err != nil {
-				continue
-			}
-			s.checkEndpointKeys(keys)
-		}
-	}
-}
-
-func (s *sessionConn) checkEndpointKeys(keys []keybundle.Key) {
-	s.mu.Lock()
-	if !s.keyVerified {
-		s.mu.Unlock()
-		return
-	}
-	id := s.endpointKeyID
-	s.mu.Unlock()
-	for _, key := range keys {
-		if key.ID == id {
-			return
-		}
-	}
-	_ = s.Close()
 }
 
 func (s *sessionConn) retransmitLoop() {
@@ -857,21 +732,6 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 			s.mu.Unlock()
 			return done, fmt.Errorf("closed")
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		for s.authRequired && !s.keyVerified && s.keyErr == nil && !s.closed {
-			if time.Now().After(deadline) {
-				s.mu.Unlock()
-				return done, fmt.Errorf("key exchange timeout")
-			}
-			timer := time.AfterFunc(100*time.Millisecond, s.cond.Broadcast)
-			s.cond.Wait()
-			timer.Stop()
-		}
-		if s.keyErr != nil {
-			err := s.keyErr
-			s.mu.Unlock()
-			return done, err
-		}
 		if len(s.paths) == 0 {
 			if err := s.openLocked(); err != nil {
 				s.mu.Unlock()
@@ -900,11 +760,14 @@ func (s *sessionConn) Write(b []byte) (int, error) {
 		s.totalInFlight += uint64(n)
 		s.sentOn[seq] = path
 		s.sentAt[seq] = time.Now()
-		wire := s.encode(seq, payload)
+		wire := payload
 		s.mu.Unlock()
 
 		if err := tunnel.WriteFrame(path.conn, tunnel.Frame{
-			Type: tunnel.TypeData, Session: s.id, Seq: seq, Payload: wire,
+			Type:    tunnel.TypeData,
+			Session: s.id,
+			Seq:     seq,
+			Payload: wire,
 		}); err != nil {
 			s.dropPath(path)
 			s.mu.Lock()
@@ -977,7 +840,9 @@ func (s *sessionConn) CloseWrite() error {
 	s.mu.Unlock()
 	if primary != nil {
 		_ = tunnel.WriteFrame(primary.conn, tunnel.Frame{
-			Type: tunnel.TypeHalfFin, Session: s.id, Seq: seq,
+			Type:    tunnel.TypeHalfFin,
+			Session: s.id,
+			Seq:     seq,
 		})
 	}
 	return nil
@@ -1015,7 +880,9 @@ func (s *sessionConn) Close() error {
 
 	if primary != nil {
 		_ = tunnel.WriteFrame(primary.conn, tunnel.Frame{
-			Type: tunnel.TypeFin, Session: s.id, Seq: seq,
+			Type:    tunnel.TypeFin,
+			Session: s.id,
+			Seq:     seq,
 		})
 	}
 	select {
@@ -1026,9 +893,6 @@ func (s *sessionConn) Close() error {
 	s.mu.Lock()
 	s.closed = true
 	s.writeClosed = true
-	if s.watchCancel != nil {
-		s.watchCancel()
-	}
 	s.doneOnce.Do(func() { close(s.done) })
 	s.cond.Broadcast()
 	paths := append([]*sessionPath(nil), s.paths...)
@@ -1047,10 +911,17 @@ func (s *sessionConn) PathStats() []PathStat {
 	out := make([]PathStat, 0, len(s.paths))
 	for _, p := range s.paths {
 		out = append(out, PathStat{
-			Addr: p.addr, RTT: p.rtt, Primary: p == s.primary,
-			Sent: p.sent, Retransmits: p.retransmits, Failures: p.failures,
-			InFlight: p.inFlight, BWKBps: p.bwKBps,
-			CWND: p.cwnd, CoupledCWND: s.totalCWND, RTO: p.rto,
+			Addr:        p.addr,
+			RTT:         p.rtt,
+			Primary:     p == s.primary,
+			Sent:        p.sent,
+			Retransmits: p.retransmits,
+			Failures:    p.failures,
+			InFlight:    p.inFlight,
+			BWKBps:      p.bwKBps,
+			CWND:        p.cwnd,
+			CoupledCWND: s.totalCWND,
+			RTO:         p.rto,
 		})
 	}
 	return out

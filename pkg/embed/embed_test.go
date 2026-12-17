@@ -32,7 +32,10 @@ func TestDialSendsOpen(t *testing.T) {
 		_, _ = c.Write([]byte("pong"))
 	}()
 
-	n, err := New(Config{NodeID: 1, ProxyIngress: ln.Addr().String()})
+	n, err := New(Config{
+		NodeID:       1,
+		ProxyIngress: ln.Addr().String(),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

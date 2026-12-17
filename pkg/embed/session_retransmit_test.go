@@ -14,10 +14,16 @@ func TestSACKFastRetransmit(t *testing.T) {
 	defer client.Close()
 	defer server.Close()
 
-	path := &sessionPath{conn: client, addr: "test"}
+	path := &sessionPath{
+		conn: client,
+		addr: "test",
+	}
 	s := &sessionConn{
-		id: 1, paths: []*sessionPath{path}, primary: path,
-		sendBuf: make(map[uint32][]byte), sentOn: make(map[uint32]*sessionPath),
+		id:           1,
+		paths:        []*sessionPath{path},
+		primary:      path,
+		sendBuf:      make(map[uint32][]byte),
+		sentOn:       make(map[uint32]*sessionPath),
 		retransmitAt: make(map[uint32]time.Time),
 	}
 	s.cond = sync.NewCond(&s.mu)
@@ -38,7 +44,10 @@ func TestSACKFastRetransmit(t *testing.T) {
 		}
 	}()
 
-	s.onSack(2, tunnel.EncodeSACK([]tunnel.SACKRange{{Start: 5, End: 5}}))
+	s.onSack(2, tunnel.EncodeSACK([]tunnel.SACKRange{{
+		Start: 5,
+		End:   5,
+	}}))
 	got := map[uint32]bool{}
 	for i := 0; i < 2; i++ {
 		select {
@@ -58,12 +67,20 @@ func TestRTORetransmit(t *testing.T) {
 	defer client.Close()
 	defer server.Close()
 
-	path := &sessionPath{conn: client, addr: "test", rto: 10 * time.Millisecond}
+	path := &sessionPath{
+		conn: client,
+		addr: "test",
+		rto:  10 * time.Millisecond,
+	}
 	s := &sessionConn{
-		id: 1, paths: []*sessionPath{path}, primary: path,
-		sendBuf: make(map[uint32][]byte), sentOn: make(map[uint32]*sessionPath),
-		retransmitAt: make(map[uint32]time.Time), sentAt: make(map[uint32]time.Time),
-		rto: time.Hour,
+		id:           1,
+		paths:        []*sessionPath{path},
+		primary:      path,
+		sendBuf:      make(map[uint32][]byte),
+		sentOn:       make(map[uint32]*sessionPath),
+		retransmitAt: make(map[uint32]time.Time),
+		sentAt:       make(map[uint32]time.Time),
+		rto:          time.Hour,
 	}
 	s.cond = sync.NewCond(&s.mu)
 	s.sendBuf[1] = []byte("x")
@@ -90,13 +107,21 @@ func TestRTORetransmit(t *testing.T) {
 }
 
 func TestCoupledCWND(t *testing.T) {
-	path := &sessionPath{addr: "p", cwnd: 64 << 10, ssthresh: 256 << 10, inFlight: 1}
+	path := &sessionPath{
+		addr:     "p",
+		cwnd:     64 << 10,
+		ssthresh: 256 << 10,
+		inFlight: 1,
+	}
 	s := &sessionConn{
-		paths: []*sessionPath{path}, primary: path,
-		totalCWND: 1000, totalSsthresh: 2000, totalInFlight: 100,
-		sendBuf:      map[uint32][]byte{1: []byte("x")},
-		sentOn:       map[uint32]*sessionPath{1: path},
-		retransmitAt: make(map[uint32]time.Time),
+		paths:         []*sessionPath{path},
+		primary:       path,
+		totalCWND:     1000,
+		totalSsthresh: 2000,
+		totalInFlight: 100,
+		sendBuf:       map[uint32][]byte{1: []byte("x")},
+		sentOn:        map[uint32]*sessionPath{1: path},
+		retransmitAt:  make(map[uint32]time.Time),
 	}
 	s.releaseLocked(1, []byte("x"), time.Now())
 	if s.totalInFlight != 99 {

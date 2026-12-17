@@ -1,189 +1,163 @@
 package embed
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"crypto/tls"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
-	"os"
 	"sync"
 	"time"
 
+	"github.com/danielrqzeng/cloudnet/internal/backend"
+	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/registry"
 	"github.com/danielrqzeng/cloudnet/internal/session"
+	"github.com/danielrqzeng/cloudnet/internal/transport"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-// Config 将 SDK 指向本地代理入口和端点控制套接字。
+// Config 将 SDK 指向代理的 internalTraffic 入口。
 type Config struct {
-	// NodeID 是 Dial/Listen 调用的目的节点 ID。
+	// NodeID 是 Dial 调用的目的节点 ID。
 	NodeID uint32
+	// Name 是注册到节点列表的可读名称；为空时使用 embed-<SelfNodeID>。
+	Name string
+	// SelfNodeID 是 embed 自己的节点 ID；Listen 时用作 owner 和源节点。
+	SelfNodeID uint32
+	// EndpointNodeID 是 Listen/CONNECT 要访问的 endpoint 节点 ID。
+	EndpointNodeID uint32
 	// ProxyIngress 是本地代理入口地址。
 	ProxyIngress string
 	// ProxyIngresses 是额外的首跳候选地址。
 	ProxyIngresses []string
-	// ControlSocket 是端点的 HTTP/JSON 控制 UDS。
-	ControlSocket string
+	// ProxyTransport 是 embed 到 proxy 的常驻链路协议：quic（默认）、tcp 或 ws。
+	// tcp/ws 会建立一条 CNMUX 多流会话，供 Listen 反向投递复用。
+	ProxyTransport string
+	// TLSClient 连接 proxy internalTraffic TCP 监听时使用的 mTLS 配置。
+	TLSClient *tls.Config
 	// SessionSink 可选地接收会话遥测数据。
 	SessionSink session.Sink
-	// SessionKey 是可选的端到端 PSK。
-	SessionKey []byte
-	// EndpointPublicKey 是端点的 X25519 公钥。
-	EndpointPublicKey []byte
-	// EndpointSigningKey 是一个端点 Ed25519 密钥。
-	EndpointSigningKey []byte
-	// EndpointSigningKeys 是额外的端点 Ed25519 密钥。
-	EndpointSigningKeys [][]byte
-	// EmbedSigningKey 是本客户端的 Ed25519 密钥。
-	EmbedSigningKey []byte
-	// KeyBundleURL 从 mgr 获取受信任的密钥。
-	KeyBundleURL string
-	// KeyWatchURL 从 mgr 流式接收密钥吊销信息。
-	KeyWatchURL string
+	// Matrix 是 embed 自己的有向链路测量表。为 nil 时内部创建。
+	Matrix *matrix.Store
+	// KV 可选地让 embed 把本节点的 topology/matrix/{from}/{to} 发布到 etcd。
+	// 为 nil 时只在内存中测量，不参与全局拓扑。
+	KV matrix.KV
+	// EtcdEndpoints 非空且 KV 为 nil 时，SDK 自己建立 etcd 连接并发布拓扑。
+	// 调用方仍然可以用 KV 注入自定义后端；两者同时设置时 KV 优先。
+	EtcdEndpoints []string
+	// EtcdCAFile/EtcdCertFile/EtcdKeyFile/EtcdUsername/EtcdPassword 是
+	// SDK 自建 etcd 连接时的认证参数。
+	EtcdCAFile   string
+	EtcdCertFile string
+	EtcdKeyFile  string
+	EtcdUsername string
+	EtcdPassword string
+	// Registry 可选地注入节点注册表。自有 etcd backend 打开后会自动使用它。
+	Registry registry.Registry
+	// Prefix 是 KV 的键前缀；为空时使用 types.DefaultPrefix。
+	Prefix string
+	// ProbeInterval 是 embed 对 proxy 的探测间隔；为 0 时用 5 秒。
+	ProbeInterval time.Duration
 	// Now 是报文时间戳的墙钟时间源。为 nil 时使用 time.Now。
 	Now func() time.Time
 }
 
-// Node 是 embed SDK 客户端。数据平面使用原始套接字；控制
-// 平面是通过 Unix 套接字的 HTTP/JSON，因此任何语言的 SDK 都能
-// 与同一套端点代理通信。
+// Node 是 embed SDK 客户端。
 type Node struct {
-	cfg        Config
-	httpClient *http.Client
-	baseURL    string
+	cfg Config
+
+	mu        sync.Mutex
+	link      transport.Multiplexed
+	proxyID   uint32
+	listeners map[string]*listener
+	packets   map[string]*packetListener
+
+	matrix    *matrix.Store
+	runCtx    context.Context
+	runCancel context.CancelFunc
+	runWG     sync.WaitGroup
+
+	ownedBackend backend.Backend
+	registration registry.Registration
 }
 
 // New 创建 embed SDK 客户端。
 func New(cfg Config) (*Node, error) {
-	if cfg.ProxyIngress == "" && cfg.ControlSocket == "" {
-		return nil, fmt.Errorf("proxy ingress or control socket is required")
+	if cfg.ProxyIngress == "" {
+		return nil, fmt.Errorf("proxy ingress is required")
 	}
-	n := &Node{cfg: cfg}
-	if cfg.ControlSocket != "" {
-		socket := cfg.ControlSocket
-		tr := &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "unix", socket)
-			},
+	if cfg.SelfNodeID != 0 {
+		if err := types.ValidateNodeID(types.NodeTypeEmbed, cfg.SelfNodeID); err != nil {
+			return nil, err
 		}
-		n.httpClient = &http.Client{Transport: tr, Timeout: 30 * time.Second}
-		n.baseURL = "http://cloudnet-endpoint"
+	}
+	if err := validateEmbedName(cfg.Name); err != nil {
+		return nil, err
+	}
+	if cfg.Matrix == nil {
+		cfg.Matrix = matrix.New()
+	}
+	if cfg.Prefix == "" {
+		cfg.Prefix = types.DefaultPrefix
+	}
+	if cfg.ProbeInterval <= 0 {
+		cfg.ProbeInterval = 5 * time.Second
+	}
+	var owned backend.Backend
+	if cfg.KV == nil && len(cfg.EtcdEndpoints) > 0 {
+		be, err := backend.Open(context.Background(), backend.Config{
+			Type:      "etcd",
+			Endpoints: cfg.EtcdEndpoints,
+			Prefix:    cfg.Prefix,
+			CAFile:    cfg.EtcdCAFile,
+			CertFile:  cfg.EtcdCertFile,
+			KeyFile:   cfg.EtcdKeyFile,
+			Username:  cfg.EtcdUsername,
+			Password:  cfg.EtcdPassword,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("embed etcd: %w", err)
+		}
+		hctx, hcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = be.Health(hctx)
+		hcancel()
+		if err != nil {
+			_ = be.Close()
+			return nil, fmt.Errorf("embed etcd health: %w", err)
+		}
+		cfg.KV = be.Config()
+		owned = be
+	}
+	if cfg.Registry == nil && owned != nil {
+		cfg.Registry = owned.Registry()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	n := &Node{
+		cfg:          cfg,
+		listeners:    make(map[string]*listener),
+		packets:      make(map[string]*packetListener),
+		matrix:       cfg.Matrix,
+		runCtx:       ctx,
+		runCancel:    cancel,
+		ownedBackend: owned,
+	}
+	if err := n.register(ctx); err != nil {
+		cancel()
+		if owned != nil {
+			_ = owned.Close()
+		}
+		return nil, err
 	}
 	return n, nil
 }
-
-func (n *Node) post(ctx context.Context, path string, in, out any) error {
-	if n.httpClient == nil {
-		return fmt.Errorf("control socket is not configured")
-	}
-	b, err := json.Marshal(in)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.baseURL+path, bytes.NewReader(b))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := n.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("endpoint control: %s: %s", resp.Status, msg)
-	}
-	if out == nil {
-		return nil
-	}
-	return json.NewDecoder(resp.Body).Decode(out)
-}
-
-// Listen 请求本地端点绑定一个外部 TCP 端口，并通过 Unix
-// 套接字投递已接受的连接。
-func (n *Node) Listen(ctx context.Context, scheme, addr string) (net.Listener, error) {
-	dir, err := os.MkdirTemp("", "cloudnet-embed-*")
-	if err != nil {
-		return nil, err
-	}
-	dataSocket := dir + "/data.sock"
-	dataLn, err := net.Listen("unix", dataSocket)
-	if err != nil {
-		_ = os.RemoveAll(dir)
-		return nil, err
-	}
-	var resp struct {
-		Addr    string `json:"addr"`
-		LeaseID string `json:"lease_id"`
-	}
-	if err := n.post(ctx, "/v1/listen", map[string]string{
-		"scheme": scheme, "addr": addr, "data_socket": dataSocket,
-	}, &resp); err != nil {
-		_ = dataLn.Close()
-		_ = os.RemoveAll(dir)
-		return nil, err
-	}
-	pa, err := net.ResolveTCPAddr("tcp", resp.Addr)
-	if err != nil {
-		_ = dataLn.Close()
-		_ = os.RemoveAll(dir)
-		return nil, err
-	}
-	release := func() error {
-		return n.post(context.Background(), "/v1/release", map[string]string{"lease_id": resp.LeaseID}, nil)
-	}
-	return &leaseListener{ln: dataLn, addr: pa, dir: dir, release: release}, nil
-}
-
-type leaseListener struct {
-	ln        net.Listener
-	addr      net.Addr
-	dir       string
-	release   func() error
-	closeOnce sync.Once
-}
-
-// Accept 等待下一个租约连接。
-func (l *leaseListener) Accept() (net.Conn, error) {
-	c, err := l.ln.Accept()
-	if err != nil {
-		return nil, err
-	}
-	var id [4]byte
-	if _, err := io.ReadFull(c, id[:]); err != nil {
-		_ = c.Close()
-		return nil, err
-	}
-	return c, nil
-}
-
-// Close 关闭租约监听器。
-func (l *leaseListener) Close() error {
-	var err error
-	l.closeOnce.Do(func() {
-		if l.release != nil {
-			_ = l.release()
-		}
-		err = l.ln.Close()
-		_ = os.RemoveAll(l.dir)
-	})
-	return err
-}
-
-// Addr 返回对外公布的监听地址。
-func (l *leaseListener) Addr() net.Addr { return l.addr }
 
 // Dial 打开到 nodeID:port 的可靠 overlay 连接。
 func (n *Node) Dial(ctx context.Context, nodeID uint32, port uint16) (net.Conn, error) {
 	if n.cfg.ProxyIngress == "" {
 		return nil, fmt.Errorf("proxy ingress is not configured")
 	}
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "tcp", n.cfg.ProxyIngress)
+	conn, err := n.dialProxy(ctx, n.cfg.ProxyIngress)
 	if err != nil {
 		return nil, err
 	}
@@ -200,10 +174,54 @@ func (n *Node) Dial(ctx context.Context, nodeID uint32, port uint16) (net.Conn, 
 	return conn, nil
 }
 
+// dialProxy 连接代理入口；配置 TLSClient 时走 mTLS。
+func (n *Node) dialProxy(ctx context.Context, addr string) (net.Conn, error) {
+	d := &net.Dialer{}
+	if n.cfg.TLSClient == nil {
+		return d.DialContext(ctx, "tcp", addr)
+	}
+	td := &tls.Dialer{
+		Config:    n.cfg.TLSClient,
+		NetDialer: d,
+	}
+	return td.DialContext(ctx, "tcp", addr)
+}
+
 // Close 释放 SDK 资源。
 func (n *Node) Close() error {
-	if n.httpClient != nil {
-		n.httpClient.CloseIdleConnections()
+	n.mu.Lock()
+	link := n.link
+	n.link = nil
+	listeners := n.listeners
+	n.listeners = make(map[string]*listener)
+	packets := n.packets
+	n.packets = make(map[string]*packetListener)
+	owned := n.ownedBackend
+	n.ownedBackend = nil
+	registration := n.registration
+	n.registration = nil
+	n.proxyID = 0
+	n.mu.Unlock()
+	if n.runCancel != nil {
+		n.runCancel()
+	}
+	for _, l := range listeners {
+		_ = l.Close()
+	}
+	for _, l := range packets {
+		_ = l.Close()
+	}
+	if link != nil {
+		_ = link.Close()
+	}
+	// 等探测/上报协程退出，确保 Reporter 能在 etcd 客户端关闭前
+	// Revoke 租约，避免只能等 TTL 自动清理。
+	n.runWG.Wait()
+	if registration != nil {
+		_ = registration.Close()
+	}
+	if owned != nil {
+		_ = owned.Close()
 	}
 	return nil
 }

@@ -2,17 +2,13 @@ package embed
 
 import (
 	"context"
-	"crypto/cipher"
-	"crypto/ecdh"
-	"crypto/ed25519"
-	crand "crypto/rand"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/danielrqzeng/cloudnet/internal/keybundle"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
@@ -37,8 +33,13 @@ func newPacketConn(ctx context.Context, nodeID uint32, port uint16, ingresses []
 		return nil, fmt.Errorf("proxy ingress is not configured")
 	}
 	p := &packetConn{
-		ctx: ctx, nodeID: nodeID, port: port, ingresses: ingresses, dual: dual,
+		ctx:       ctx,
+		nodeID:    nodeID,
+		port:      port,
+		ingresses: ingresses,
+		dual:      dual,
 		session:   uint64(time.Now().UnixNano()),
+		tls:       cfg.TLSClient,
 		remote:    packetAddr(fmt.Sprintf("node-%d:%d", nodeID, port)),
 		datagrams: make(chan []byte, 512),
 		done:      make(chan struct{}),
@@ -49,9 +50,6 @@ func newPacketConn(ctx context.Context, nodeID uint32, port uint16, ingresses []
 	p.now = cfg.Now
 	if p.now == nil {
 		p.now = time.Now
-	}
-	if err := p.initSecurity(ctx, cfg); err != nil {
-		return nil, err
 	}
 	p.mu.Lock()
 	err := p.openLocked()
@@ -104,6 +102,7 @@ type packetConn struct {
 	wmu       sync.Mutex
 	rmu       sync.Mutex
 	closed    bool
+	tls       *tls.Config
 
 	datagrams chan []byte
 	done      chan struct{}
@@ -111,97 +110,7 @@ type packetConn struct {
 	readDL    time.Time
 	now       func() time.Time
 
-	cond         *sync.Cond
-	aead         cipher.AEAD
-	encrypted    bool
-	ecdh         bool
-	clientAuth   bool
-	authRequired bool
-	keyExchange  []byte
-	embedPub     []byte
-	endpointPub  []byte
-	signingKeys  []ed25519.PublicKey
-	keyVerified  bool
-	keyErr       error
-}
-
-func (p *packetConn) initSecurity(ctx context.Context, cfg Config) error {
-	if len(cfg.EndpointPublicKey) > 0 {
-		priv, err := ecdh.X25519().GenerateKey(crand.Reader)
-		if err != nil {
-			return err
-		}
-		peer, err := ecdh.X25519().NewPublicKey(cfg.EndpointPublicKey)
-		if err != nil {
-			return err
-		}
-		shared, err := priv.ECDH(peer)
-		if err != nil {
-			return err
-		}
-		key, err := tunnel.DeriveSessionKey(shared, p.session)
-		if err != nil {
-			return err
-		}
-		aead, err := tunnel.NewAEAD(key)
-		if err != nil {
-			return err
-		}
-		p.aead, p.encrypted, p.ecdh = aead, true, true
-		p.embedPub = priv.PublicKey().Bytes()
-		p.endpointPub = cfg.EndpointPublicKey
-		p.keyExchange = append([]byte(nil), p.embedPub...)
-		if len(cfg.EmbedSigningKey) > 0 {
-			var signKey ed25519.PrivateKey
-			switch len(cfg.EmbedSigningKey) {
-			case ed25519.SeedSize:
-				signKey = ed25519.NewKeyFromSeed(cfg.EmbedSigningKey)
-			case ed25519.PrivateKeySize:
-				signKey = ed25519.PrivateKey(append([]byte(nil), cfg.EmbedSigningKey...))
-			default:
-				return fmt.Errorf("embed signing key must be 32/64 bytes")
-			}
-			auth := tunnel.SignSessionClientAuthPayload(signKey, p.session, p.embedPub, p.endpointPub)
-			p.keyExchange = append(p.keyExchange, auth...)
-			p.clientAuth = true
-		}
-		for _, raw := range append([][]byte{cfg.EndpointSigningKey}, cfg.EndpointSigningKeys...) {
-			if len(raw) == 0 {
-				continue
-			}
-			if len(raw) != ed25519.PublicKeySize {
-				return fmt.Errorf("endpoint signing key must be 32 bytes")
-			}
-			p.signingKeys = append(p.signingKeys, ed25519.PublicKey(append([]byte(nil), raw...)))
-		}
-		if cfg.KeyBundleURL != "" {
-			if keys, err := keybundle.Fetch(ctx, cfg.KeyBundleURL); err == nil {
-				p.signingKeys = append(p.signingKeys, keys...)
-			}
-		}
-		p.authRequired = len(p.signingKeys) > 0
-	} else if len(cfg.SessionKey) > 0 {
-		aead, err := tunnel.NewAEAD(cfg.SessionKey)
-		if err != nil {
-			return err
-		}
-		p.aead, p.encrypted = aead, true
-	}
-	return nil
-}
-
-func (p *packetConn) encode(seq uint32, plaintext []byte) []byte {
-	if p.aead == nil {
-		return plaintext
-	}
-	return tunnel.SealSession(p.aead, p.session, 0, seq, plaintext)
-}
-
-func (p *packetConn) decode(seq uint32, ciphertext []byte) ([]byte, error) {
-	if p.aead == nil {
-		return ciphertext, nil
-	}
-	return tunnel.OpenSession(p.aead, p.session, 1, seq, ciphertext)
+	cond *sync.Cond
 }
 
 func (p *packetConn) openLocked() error {
@@ -212,41 +121,35 @@ func (p *packetConn) openLocked() error {
 		p.opened[i] = true
 		addr := p.ingresses[i]
 		var d net.Dialer
-		conn, err := d.DialContext(p.ctx, "tcp", addr)
+		var conn net.Conn
+		var err error
+		if p.tls != nil {
+			td := &tls.Dialer{
+				Config:    p.tls,
+				NetDialer: &d,
+			}
+			conn, err = td.DialContext(p.ctx, "tcp", addr)
+		} else {
+			conn, err = d.DialContext(p.ctx, "tcp", addr)
+		}
 		if err != nil {
 			continue
 		}
-		flags := tunnel.FlagUDP
-		if p.encrypted {
-			flags |= tunnel.FlagEncrypted
-		}
-		if p.ecdh {
-			flags |= tunnel.FlagECDH
-		}
-		if p.authRequired {
-			flags |= tunnel.FlagAuth
-		}
-		if p.clientAuth {
-			flags |= tunnel.FlagClientAuth
-		}
 		open := tunnel.Frame{
-			Type: tunnel.TypeOpen, Flags: flags,
-			Session: p.session, DstNode: p.nodeID,
+			Type:    tunnel.TypeOpen,
+			Flags:   tunnel.FlagUDP,
+			Session: p.session,
+			DstNode: p.nodeID,
 			Payload: tunnel.PortPayload(p.port),
 		}
 		if err := tunnel.WriteFrame(conn, open); err != nil {
 			_ = conn.Close()
 			continue
 		}
-		if p.keyExchange != nil {
-			if err := tunnel.WriteFrame(conn, tunnel.Frame{
-				Type: tunnel.TypeKeyExchange, Session: p.session, Payload: p.keyExchange,
-			}); err != nil {
-				_ = conn.Close()
-				continue
-			}
+		path := &packetPath{
+			idx:  i,
+			conn: conn,
 		}
-		path := &packetPath{idx: i, conn: conn}
 		path.lastSeen.Store(time.Now().UnixNano())
 		p.paths = append(p.paths, path)
 		go p.readLoop(path)
@@ -270,27 +173,12 @@ func (p *packetConn) readLoop(path *packetPath) {
 		path.lastSeen.Store(time.Now().UnixNano())
 		switch f.Type {
 		case tunnel.TypeDatagram:
-			plain, err := p.decode(f.Seq, f.Payload)
-			if err != nil {
-				continue
-			}
-			cp := append([]byte(nil), plain...)
+			cp := append([]byte(nil), f.Payload...)
 			select {
 			case p.datagrams <- cp:
 			case <-p.done:
 				return
 			}
-		case tunnel.TypeKeyExchangeAck:
-			p.mu.Lock()
-			if len(p.signingKeys) > 0 {
-				if !tunnel.VerifySessionAuthAck(p.signingKeys, p.session, p.embedPub, p.endpointPub, f.Payload) {
-					p.keyErr = fmt.Errorf("endpoint key exchange signature invalid")
-				} else {
-					p.keyVerified = true
-				}
-			}
-			p.cond.Broadcast()
-			p.mu.Unlock()
 		case tunnel.TypePong:
 		case tunnel.TypeRst, tunnel.TypeFin:
 			p.dropPath(path)
@@ -345,7 +233,8 @@ func (p *packetConn) heartbeat() {
 				}
 				p.wmu.Lock()
 				_ = tunnel.WriteFrame(path.conn, tunnel.Frame{
-					Type: tunnel.TypePing, Session: p.session,
+					Type:    tunnel.TypePing,
+					Session: p.session,
 					Payload: []byte(time.Now().Format(time.RFC3339Nano)),
 				})
 				p.wmu.Unlock()
@@ -363,21 +252,6 @@ func (p *packetConn) WriteTo(b []byte, _ net.Addr) (int, error) {
 		p.mu.Unlock()
 		return 0, fmt.Errorf("closed")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for p.authRequired && !p.keyVerified && p.keyErr == nil && !p.closed {
-		if time.Now().After(deadline) {
-			p.mu.Unlock()
-			return 0, fmt.Errorf("key exchange timeout")
-		}
-		timer := time.AfterFunc(100*time.Millisecond, p.cond.Broadcast)
-		p.cond.Wait()
-		timer.Stop()
-	}
-	if p.keyErr != nil {
-		err := p.keyErr
-		p.mu.Unlock()
-		return 0, err
-	}
 	if len(p.paths) == 0 && !p.dual {
 		if err := p.openLocked(); err != nil {
 			p.mu.Unlock()
@@ -387,7 +261,7 @@ func (p *packetConn) WriteTo(b []byte, _ net.Addr) (int, error) {
 	paths := append([]*packetPath(nil), p.paths...)
 	p.seq++
 	seq := p.seq
-	payload := p.encode(seq, b)
+	payload := append([]byte(nil), b...)
 	p.mu.Unlock()
 
 	if len(paths) == 0 {
@@ -396,8 +270,11 @@ func (p *packetConn) WriteTo(b []byte, _ net.Addr) (int, error) {
 	ok := false
 	for _, path := range paths {
 		if err := tunnel.WriteFrame(path.conn, tunnel.Frame{
-			Type: tunnel.TypeDatagram, Session: p.session, Seq: seq,
-			Stream: uint32(p.now().UnixMilli()), Payload: payload,
+			Type:    tunnel.TypeDatagram,
+			Session: p.session,
+			Seq:     seq,
+			Stream:  uint32(p.now().UnixMilli()),
+			Payload: payload,
 		}); err != nil {
 			p.dropPath(path)
 			continue
