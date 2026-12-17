@@ -88,9 +88,13 @@ const nodesHTML = `<!doctype html>
     <button class="ghost" onclick="refreshNodes()">刷新</button>
   </header>
   <div class="table-wrap"><table>
-    <thead><tr><th>节点</th><th>类型</th><th class="num">Index</th><th>内网地址</th><th>状态</th><th>操作</th></tr></thead>
+    <thead><tr><th>节点</th><th>类型</th><th class="num">Index</th><th>内网地址</th><th>状态</th><th>操作</th><th>详情</th></tr></thead>
     <tbody id="node-rows"></tbody>
   </table></div>
+  <section id="node-detail" class="detail-box" hidden>
+    <div class="section-head"><h2 id="node-detail-title">节点详情</h2><button class="ghost" onclick="document.getElementById('node-detail').hidden=true">收起</button></div>
+    <div id="node-detail-body" class="table-wrap"></div>
+  </section>
 </div>
 <script>` + consoleJS + `
 const ROLE=window.__MGR_ROLE__||'viewer';
@@ -113,6 +117,30 @@ function drain(index,name){
   call('POST','/api/v1/nodes/'+encodeURIComponent(index)+'/drain',body);
 }
 function undrain(index){call('DELETE','/api/v1/nodes/'+encodeURIComponent(index)+'/drain');}
+function detailValue(v){return typeof v==='string'?v:JSON.stringify(v);}
+async function showNode(id){
+  try{
+    const n=await getJSON('/api/v1/nodes/'+encodeURIComponent(id));
+    const rows=[];
+    const add=(k,v)=>{if(v!==undefined&&v!==null&&v!=='')rows.push('<tr><th>'+esc(k)+'</th><td>'+esc(detailValue(v))+'</td></tr>');};
+    add('注册状态',n.registered?'已注册':'仅拓扑发现');
+    add('Index',n.index);
+    add('类型',n.type);
+    add('Region',n.region);
+    add('External IP',n.external_ip);
+    add('Internal IP',n.internal_ip);
+    const inner=n.inner||{};
+    add('Inner Scheme',inner.scheme);
+    add('External Addr',inner.external_addr);
+    add('Internal Addr',inner.internal_addr);
+    add('Service',(n.service||[]).length?n.service:null);
+    add('Access',(n.access||[]).length?n.access:null);
+    add('Labels',n.labels&&Object.keys(n.labels).length?n.labels:null);
+    document.getElementById('node-detail-title').textContent=id+' 详情';
+    document.getElementById('node-detail-body').innerHTML='<table>'+rows.join('')+'</table>';
+    document.getElementById('node-detail').hidden=false;
+  }catch(e){alert('详情加载失败：'+e);}
+}
 async function refreshNodes(){
   try{
     const n=await getJSON('/api/v1/nodes');
@@ -125,11 +153,11 @@ async function refreshNodes(){
       const canDrain=canOperate&&["proxy","endpoint"].includes(x.type);
       const action=!canDrain?'<span class="hint" style="margin:0">—</span>':(d?'<button class="ghost" onclick="undrain(\''+x.index+'\')">取消</button>':'<button class="ghost" onclick="drain(\''+x.index+'\',\''+esc(x.id)+'\')">下线</button>');
       const tr=document.createElement('tr');
-      tr.innerHTML='<td><strong>'+esc(x.id)+'</strong></td><td>'+esc(x.type||'—')+'</td><td class="num">'+x.index+'</td><td class="mono">'+esc((x.inner||{}).external_addr||'—')+'</td><td>'+status+'</td><td>'+action+'</td>';
+      tr.innerHTML='<td><strong>'+esc(x.id)+'</strong></td><td>'+esc(x.type||'—')+'</td><td class="num">'+x.index+'</td><td class="mono">'+esc((x.inner||{}).external_addr||'—')+'</td><td>'+status+'</td><td>'+action+'</td><td><button class="ghost" onclick="showNode(\''+esc(x.id)+'\')">详情</button></td>';
       tb.appendChild(tr);
     }
-    if(!(n.nodes||[]).length)tb.innerHTML='<tr><td colspan="6" class="empty">暂无节点</td></tr>';
-  }catch(e){document.getElementById('node-rows').innerHTML='<tr><td colspan="6" class="empty">加载失败：'+esc(e)+'</td></tr>';}
+    if(!(n.nodes||[]).length)tb.innerHTML='<tr><td colspan="7" class="empty">暂无节点</td></tr>';
+  }catch(e){document.getElementById('node-rows').innerHTML='<tr><td colspan="7" class="empty">加载失败：'+esc(e)+'</td></tr>';}
 }
 refreshNodes();
 </script>

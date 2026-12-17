@@ -54,20 +54,60 @@ func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	registered := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		registered[n.ID] = true
+	}
+	if len(filter) == 0 {
+		edges, err := s.topologyEdges(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		nodes = withTopologySyntheticNodes(nodes, edges)
+	}
+	views := make([]nodeView, 0, len(nodes))
+	for _, n := range nodes {
+		_, ok := registered[n.ID]
+		views = append(views, nodeView{NodeRegistration: n, Synthetic: !ok, Registered: ok})
+	}
+	sort.Slice(views, func(i, j int) bool { return views[i].Index < views[j].Index })
 	var drains map[uint32]drain.State
 	if s.drainKV != nil {
 		drains, _ = drain.Load(r.Context(), s.drainKV, s.drainPrefix)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"nodes": nodes, "drains": drains})
+	writeJSON(w, http.StatusOK, map[string]any{"nodes": views, "drains": drains})
 }
 
 func (s *Server) getNode(w http.ResponseWriter, r *http.Request) {
-	n, err := s.store.GetNode(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusNotFound, "node not found")
+	id := r.PathValue("id")
+	if n, err := s.store.GetNode(r.Context(), id); err == nil {
+		writeJSON(w, http.StatusOK, nodeView{NodeRegistration: n, Registered: true})
 		return
 	}
-	writeJSON(w, http.StatusOK, n)
+	nodes, err := s.store.ListNodes(r.Context(), nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	edges, err := s.topologyEdges(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for _, n := range withTopologySyntheticNodes(nodes, edges) {
+		if n.ID == id {
+			writeJSON(w, http.StatusOK, nodeView{NodeRegistration: n, Synthetic: true})
+			return
+		}
+	}
+	writeError(w, http.StatusNotFound, "node not found")
+}
+
+type nodeView struct {
+	model.NodeRegistration
+	Synthetic  bool `json:"synthetic,omitempty"`
+	Registered bool `json:"registered"`
 }
 
 func (s *Server) putNode(w http.ResponseWriter, r *http.Request) {
