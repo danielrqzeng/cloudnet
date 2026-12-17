@@ -1,6 +1,30 @@
-# 会话级质量统计
+# 会话统计（endpoint 5 分钟桶与旧会话诊断）
 
-入口 proxy 把每条数据通道采样成 **1s 桶**，每 **5s** 批量上报 mgr；会话关闭时再补一条汇总和剩余桶。
+## 当前口径：endpoint 5 分钟会话统计
+
+新页面 `/sessions` 和 `GET /api/v1/stat` 读取终端 endpoint 直接写入 etcd 的桶：
+
+```text
+{prefix}/stat/{bucket}/{nodeID}/session   {"created":N,"closed":M}
+{prefix}/stat/{bucket}/{nodeID}/self      {"packets":N,"bytes":M}
+{prefix}/stat/{bucket}/{nodeID}/external  {"packets":N,"bytes":M}
+```
+
+- endpoint 是唯一写者；proxy 和 embed 不写该前缀；proxy 默认也不再创建
+  `SessionSink` 或向 mgr 发送 `/session-batches`。
+- 桶按会话创建时间归入 UTC 5 分钟桶，长会话的流量和关闭继续回写创建桶。
+- `self` 是 embed 产生的字节，`external` 是外部网络产生的字节；每个字节只归
+  一次，不按上下行重复。
+- `session` 只记录创建/关闭次数，不保存逐会话 ID、起止时间或关闭原因。
+- key 不带 TTL，第一版不做 etcd 自动清理；进程崩溃可能丢失内存中的当前桶。
+
+`GET /api/v1/stat` 支持 `day`、`hour`、`from`、`to`、`node`、`type`，其中
+`type` 为 `session`、`self` 或 `external`。时间按请求时区显示（默认
+`Asia/Shanghai`）。
+
+## 兼容诊断：旧的入口 proxy 会话质量统计
+
+以下是旧兼容路径：入口 proxy 把每条数据通道采样成 **1s 桶**，每 **5s** 批量上报 mgr；会话关闭时再补一条汇总和剩余桶。默认 proxy 已不再注入 `SessionSink`，需要诊断时可显式注入。
 mgr 用 SQLite 保存，默认保留 **7 天**。
 
 ```text
@@ -95,7 +119,7 @@ GET  /api/v1/sessions/{id}        # 汇总 + 桶 + 可靠会话路径
 
 ## 边界
 
-- 只有入口 proxy 上报；
+- 旧兼容路径只有入口 proxy 上报；新 `/stat` 只由终端 endpoint 上报；
 - TCP 的 RTT/loss 来自路径探测，不是每流测量；
 - UDP 的 seq/jitter 要等不可靠模式；
 - SQLite 适合单 mgr/中小规模，规模更大切 PostgreSQL/TimescaleDB。
