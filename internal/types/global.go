@@ -98,6 +98,7 @@ const (
 
 	ConfigProbeIntervalSecond     = "probe_interval_second"
 	ConfigPathProbeIntervalSecond = "path_probe_interval_second"
+	ConfigDrainDefaultSecond      = "drain_default_second"
 )
 
 // endpoint 演示使用的默认服务目标。
