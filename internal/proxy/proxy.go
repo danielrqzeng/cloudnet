@@ -7,19 +7,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"sort"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/danielrqzeng/cloudnet/internal/clock"
 	"github.com/danielrqzeng/cloudnet/internal/config"
+	"github.com/danielrqzeng/cloudnet/internal/configstore"
+	"github.com/danielrqzeng/cloudnet/internal/drain"
 	"github.com/danielrqzeng/cloudnet/internal/matrix"
 	"github.com/danielrqzeng/cloudnet/internal/probe"
 	"github.com/danielrqzeng/cloudnet/internal/session"
 	"github.com/danielrqzeng/cloudnet/internal/topology"
+	"github.com/danielrqzeng/cloudnet/internal/traffic"
+	"github.com/danielrqzeng/cloudnet/internal/trafficstats"
+	"github.com/danielrqzeng/cloudnet/internal/transport"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
@@ -43,11 +48,13 @@ type Candidate struct {
 type Config struct {
 	// NodeID 是用于路由和 etcd 的数字 ID。
 	NodeID uint32
-	// ListenAddr 是 QUIC/TCP 监听地址。
+	// Listeners 是 cloudnet.internalTraffic 展开后的本机监听地址。
+	Listeners []traffic.Listener
+	// ListenConfigured 表示 Listeners 已由配置层接管；即使为空也不再使用旧监听字段。
+	ListenConfigured bool
+	// ListenAddr 是旧测试使用的单监听地址；配置层不再设置。
 	ListenAddr string
-	// PeerAddr 是简单的两节点静态对端地址。
-	PeerAddr string
-	// Peers 在静态多链路模式下把节点 ID 映射到地址。
+	// Peers 仅用于测试/演示的静态引导；生产由 etcd 发现后调用 AddPeerCandidates。
 	Peers map[uint32]string
 	// Graph 和 Matrix 提供拓扑与实测链路代价。
 	Graph  *topology.Graph
@@ -55,12 +62,16 @@ type Config struct {
 	// Local 记录本地测得的链路统计。
 	Local *matrix.Store
 	// KV 存储矩阵与路径数据。
-	KV matrix.KV
+	KV configstore.KV
 	// Prefix 是 etcd 键前缀。
 	Prefix string
+	// Traffic 累计本节点 5 分钟流量；为 nil 时不统计。
+	Traffic *trafficstats.Collector
 	// ConfigStore 提供可热加载的间隔配置。
 	ConfigStore *config.Store
-	// SessionSink 接收会话摘要与分桶数据。
+	// SessionSink is retained for source compatibility with older callers.
+	// The proxy no longer creates session trackers or forwards bucket batches;
+	// endpoint telemetry writes directly to /stat.
 	SessionSink session.Sink
 	// Clock 提供同步的墙钟时间戳。
 	Clock clock.Clock
@@ -70,20 +81,19 @@ type Config struct {
 	ProbeInterval time.Duration
 	// PathProbeInterval 是端到端路径探测间隔。
 	PathProbeInterval time.Duration
-	// WSListenAddr 是可选的 WebSocket 监听地址。
+	// WSListenAddr 是旧测试使用的 WebSocket 监听地址；配置层不再设置。
 	WSListenAddr string
-	// IngressAddr 是本地端点入站地址。
-	IngressAddr string
-	// EndpointSocket 是本地端点的 UDS。
-	EndpointSocket string
+	// LocalDial 把 DstNode 为本节点的流量投递给本机服务；为空时拒绝。
+	// 生产环境通常不设置，目标节点应由对应 endpoint 承载。
+	LocalDial func(port uint16) (net.Conn, error)
 	// ServerTLS 和 ClientTLS 配置 mesh 证书。
 	ServerTLS *tls.Config
 	ClientTLS *tls.Config
-	// Passive 禁用监听，仅主动拨号对端。
+	// Passive 是旧测试使用的只拨号模式；配置层不再设置。
 	Passive bool
-	// Transport 选择 quic、tcp、both、ws 或 all。
+	// Transport 是旧测试使用的单传输选择；配置层不再设置。
 	Transport string
-	// 当 Transport 为 both 时，PreferTransport 选择 quic 或 tcp。
+	// PreferTransport 是旧测试使用的传输偏好；配置层不再设置。
 	PreferTransport string
 	// RouteTTL 是目的路由的缓存有效期。
 	RouteTTL time.Duration
@@ -94,23 +104,41 @@ type Config struct {
 type Proxy struct {
 	cfg Config
 
-	mu       sync.Mutex
-	ln       *tunnel.Listener
-	tcpLn    *tunnel.TCPListener
-	wsLn     *tunnel.WSListener
-	ingress  net.Listener
-	peer     tunnel.Linker
-	links    map[uint32]tunnel.Linker
-	linkMeta map[uint32]Candidate
-	pending  map[uint32]bool
-	ctx      context.Context
-	probeInt *probe.Interval
-	pathInt  *probe.Interval
-	relayed  atomic.Uint64
-	clock    clock.Clock
+	mu           sync.Mutex
+	ln           *transport.QUICListener
+	tcpLn        *transport.TCPListener
+	wsLn         *transport.WSListener
+	quicLns      []*transport.QUICListener
+	tcpLns       []*transport.TCPListener
+	wsLns        []*transport.WSListener
+	bound        []boundListener
+	peer         transport.Linker
+	links        map[uint32]transport.Linker
+	linkMeta     map[uint32]Candidate
+	probeCancels map[uint32]context.CancelFunc
+	edges        map[uint32]bool
+	pending      map[uint32]bool
+	ctx          context.Context
+	probeInt     *probe.Interval
+	pathInt      *probe.Interval
+	reporter     *matrix.Reporter
+	relayed      atomic.Uint64
+	clock        clock.Clock
+
+	drainedMu   sync.RWMutex
+	drained     map[uint32]bool
+	drainMu     sync.Mutex
+	drainDone   chan struct{}
+	drainCancel context.CancelFunc
 
 	routeMu sync.Mutex
 	routes  map[uint32]routeEntry
+}
+
+// boundListener 是一条由配置启动的监听器；协议用于按类型查询地址。
+type boundListener struct {
+	protocol string
+	ln       transport.Listener
 }
 
 // routeEntry 是缓存的源路由及其过期时间。
@@ -134,10 +162,18 @@ func New(cfg Config) *Proxy {
 		cfg.RouteTTL = 10 * time.Second
 	}
 	return &Proxy{
-		cfg: cfg, clock: cfg.Clock, links: make(map[uint32]tunnel.Linker), linkMeta: make(map[uint32]Candidate),
-		routes:   make(map[uint32]routeEntry),
-		pending:  make(map[uint32]bool),
-		probeInt: probe.NewInterval(cfg.ProbeInterval), pathInt: probe.NewInterval(cfg.PathProbeInterval),
+		cfg:          cfg,
+		clock:        cfg.Clock,
+		links:        make(map[uint32]transport.Linker),
+		linkMeta:     make(map[uint32]Candidate),
+		probeCancels: make(map[uint32]context.CancelFunc),
+		edges:        make(map[uint32]bool),
+		routes:       make(map[uint32]routeEntry),
+		pending:      make(map[uint32]bool),
+		drained:      make(map[uint32]bool),
+		drainDone:    make(chan struct{}),
+		probeInt:     probe.NewInterval(cfg.ProbeInterval),
+		pathInt:      probe.NewInterval(cfg.PathProbeInterval),
 	}
 }
 
@@ -148,11 +184,33 @@ func (p *Proxy) Addr() string {
 	if p.ln != nil {
 		return p.ln.Addr().String()
 	}
+	if len(p.quicLns) > 0 {
+		return p.quicLns[0].Addr().String()
+	}
+	if addr := p.boundAddr(types.TransportQUIC); addr != "" {
+		return addr
+	}
 	if p.tcpLn != nil {
 		return p.tcpLn.Addr().String()
 	}
+	if len(p.tcpLns) > 0 {
+		return p.tcpLns[0].Addr().String()
+	}
 	if p.wsLn != nil {
 		return p.wsLn.Addr().String()
+	}
+	if len(p.wsLns) > 0 {
+		return p.wsLns[0].Addr().String()
+	}
+	return p.boundAddr(types.TransportWS)
+}
+
+// boundAddr 返回配置启动的首个指定协议监听地址。
+func (p *Proxy) boundAddr(protocol string) string {
+	for _, b := range p.bound {
+		if b.protocol == protocol {
+			return b.ln.Addr().String()
+		}
 	}
 	return ""
 }
@@ -161,20 +219,26 @@ func (p *Proxy) Addr() string {
 func (p *Proxy) WSAddr() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.wsLn == nil {
-		return ""
+	if p.wsLn != nil {
+		return p.wsLn.Addr().String()
 	}
-	return p.wsLn.Addr().String()
+	if len(p.wsLns) > 0 {
+		return p.wsLns[0].Addr().String()
+	}
+	return p.boundAddr(types.TransportWS)
 }
 
-// IngressAddr 返回本地端点入站地址。
-func (p *Proxy) IngressAddr() string {
+// TCPAddr 返回第一个 TCP 监听地址。
+func (p *Proxy) TCPAddr() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.ingress == nil {
-		return ""
+	if p.tcpLn != nil {
+		return p.tcpLn.Addr().String()
 	}
-	return p.ingress.Addr().String()
+	if len(p.tcpLns) > 0 {
+		return p.tcpLns[0].Addr().String()
+	}
+	return p.boundAddr(types.NetworkTCP)
 }
 
 // Relayed 返回已转发的帧数量。
@@ -192,7 +256,11 @@ func (p *Proxy) SetContext(ctx context.Context) {
 
 // AddPeer 开始拨号已发现的对端。该方法是幂等的。
 func (p *Proxy) AddPeer(id uint32, addr string) {
-	p.AddPeerCandidates(id, []Candidate{{Addr: addr, Scope: "public", Cost: 1}})
+	p.AddPeerCandidates(id, []Candidate{{
+		Addr:  addr,
+		Scope: "public",
+		Cost:  1,
+	}})
 }
 
 // AddPeerCandidates 先尝试私有候选地址再尝试公有地址，
@@ -246,27 +314,36 @@ func (p *Proxy) connectCandidates(ctx context.Context, id uint32, cands []Candid
 	for {
 		for _, c := range cands {
 			dialCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			var link tunnel.Linker
-			var err error
-			switch p.transportOf(c) {
-			case types.TransportTCP:
-				link, err = tunnel.DialTCP(c.Addr, p.cfg.ClientTLS)
-			case types.TransportWS:
-				link, err = tunnel.DialWS(c.Addr, p.cfg.ClientTLS), nil
-			default:
-				link, err = tunnel.Dial(dialCtx, c.Addr, p.cfg.ClientTLS)
+			tr, err := transport.For(p.transportOf(c))
+			if err != nil {
+				cancel()
+				continue
 			}
+			link, err := tr.Dial(dialCtx, c.Addr, p.cfg.ClientTLS)
 			cancel()
 			if err != nil {
 				continue
 			}
+			// 只有对端在 HelloAck 中返回预期节点 ID，才把这条链路
+			// 当作该节点的链路；地址可拨通不代表对端身份正确。
+			if err := p.sendHello(ctx, link, id); err != nil {
+				_ = link.Close()
+				continue
+			}
+			// 这条出站链路也可能被对端主动拨入的同一条链路替换。
+			// 把旧探测一起取消，避免旧链路关闭后仍周期性写 loss=1，
+			// 覆盖新链路上的成功观测。
+			probeCtx, probeCancel := context.WithCancel(ctx)
 			p.mu.Lock()
+			if oldCancel := p.probeCancels[id]; oldCancel != nil {
+				oldCancel()
+			}
+			p.probeCancels[id] = probeCancel
 			p.links[id] = link
 			p.linkMeta[id] = c
 			p.mu.Unlock()
-			if p.cfg.Transport == types.TransportQUIC {
-				p.sendHello(ctx, link.(*tunnel.Link))
-				go p.handleLink(ctx, link.(*tunnel.Link))
+			if mux, ok := link.(transport.Multiplexed); ok {
+				go p.serveSession(ctx, mux)
 			}
 			p.seedCost(id, c)
 			probeStore := p.cfg.Matrix
@@ -274,7 +351,7 @@ func (p *Proxy) connectCandidates(ctx context.Context, id uint32, cands []Candid
 				probeStore = p.cfg.Local
 			}
 			if probeStore != nil {
-				go probe.NewDynamic(link, p.cfg.NodeID, id, probeStore, p.probeInt).Run(ctx)
+				go probe.NewDynamic(link, p.cfg.NodeID, id, probeStore, p.probeInt).Run(probeCtx)
 			}
 			return
 		}
@@ -311,12 +388,12 @@ func (p *Proxy) PeerTransport(id uint32) string {
 }
 
 func (p *Proxy) transportOf(c Candidate) string {
+	if c.Transport != "" {
+		return c.Transport
+	}
 	switch p.cfg.Transport {
 	case types.TransportTCP, types.TransportQUIC, types.TransportWS:
 		return p.cfg.Transport
-	}
-	if c.Transport != "" {
-		return c.Transport
 	}
 	return types.TransportQUIC
 }
@@ -324,100 +401,82 @@ func (p *Proxy) transportOf(c Candidate) string {
 // Run 启动监听器、对端链路、探测和入站处理。
 func (p *Proxy) Run(ctx context.Context) error {
 	p.SetContext(ctx)
-	if p.cfg.Passive && p.cfg.Transport != types.TransportQUIC {
-		return fmt.Errorf("passive mode requires QUIC")
-	}
-	switch p.cfg.Transport {
-	case types.TransportQUIC, types.TransportTCP, types.TransportBoth, types.TransportWS, types.TransportAll:
-	default:
-		return fmt.Errorf("invalid transport %q", p.cfg.Transport)
-	}
-	needsWS := p.cfg.Transport == types.TransportWS || p.cfg.Transport == types.TransportAll || p.cfg.WSListenAddr != ""
-	if p.cfg.Transport == types.TransportBoth {
-		tcpLn, quicLn, err := listenBoth(p.cfg.ListenAddr, p.cfg.ServerTLS)
-		if err != nil {
+	if p.cfg.ListenConfigured || len(p.cfg.Listeners) > 0 {
+		if err := p.startListeners(ctx); err != nil {
 			return err
 		}
-		p.mu.Lock()
-		p.tcpLn = tcpLn
-		p.ln = quicLn
-		p.mu.Unlock()
-		defer tcpLn.Close()
-		defer quicLn.Close()
-		go p.acceptTCP(ctx, tcpLn)
-		go p.acceptQUIC(ctx, quicLn)
-	} else if p.cfg.Transport == types.TransportAll {
-		tcpLn, quicLn, err := listenBoth(p.cfg.ListenAddr, p.cfg.ServerTLS)
-		if err != nil {
-			return err
+		defer p.closeBound()
+	} else {
+		if p.cfg.Passive && p.cfg.Transport != types.TransportQUIC {
+			return fmt.Errorf("passive mode requires QUIC")
 		}
-		p.mu.Lock()
-		p.tcpLn = tcpLn
-		p.ln = quicLn
-		p.mu.Unlock()
-		defer tcpLn.Close()
-		defer quicLn.Close()
-		go p.acceptTCP(ctx, tcpLn)
-		go p.acceptQUIC(ctx, quicLn)
-	} else if p.cfg.Transport == types.TransportTCP {
-		tl, err := tunnel.ListenTCP(p.cfg.ListenAddr, p.cfg.ServerTLS)
-		if err != nil {
-			return fmt.Errorf("tcp listen: %w", err)
+		switch p.cfg.Transport {
+		case types.TransportQUIC, types.TransportTCP, types.TransportBoth, types.TransportWS, types.TransportAll:
+		default:
+			return fmt.Errorf("invalid transport %q", p.cfg.Transport)
 		}
-		p.mu.Lock()
-		p.tcpLn = tl
-		p.mu.Unlock()
-		defer tl.Close()
-		go p.acceptTCP(ctx, tl)
-	} else if p.cfg.Transport == types.TransportWS {
-		// 稍后处理
-	} else if !p.cfg.Passive {
-		ln, err := tunnel.Listen(p.cfg.ListenAddr, p.cfg.ServerTLS)
-		if err != nil {
-			return fmt.Errorf("listen: %w", err)
+		needsWS := p.cfg.Transport == types.TransportWS || p.cfg.Transport == types.TransportAll || p.cfg.WSListenAddr != ""
+		if p.cfg.Transport == types.TransportBoth || p.cfg.Transport == types.TransportAll {
+			tcpLn, quicLn, err := listenBoth(p.cfg.ListenAddr, p.cfg.ServerTLS)
+			if err != nil {
+				return err
+			}
+			p.mu.Lock()
+			p.tcpLn = tcpLn
+			p.ln = quicLn
+			p.mu.Unlock()
+			defer tcpLn.Close()
+			defer quicLn.Close()
+			go p.acceptTCP(ctx, tcpLn)
+			go p.acceptQUIC(ctx, quicLn)
+		} else if p.cfg.Transport == types.TransportTCP {
+			tl, err := transport.ListenTCP(p.cfg.ListenAddr, p.cfg.ServerTLS)
+			if err != nil {
+				return fmt.Errorf("tcp listen: %w", err)
+			}
+			p.mu.Lock()
+			p.tcpLn = tl
+			p.mu.Unlock()
+			defer tl.Close()
+			go p.acceptTCP(ctx, tl)
+		} else if p.cfg.Transport == types.TransportWS {
+			// WS 只在下方 wsListen 上启动。
+		} else if !p.cfg.Passive {
+			ln, err := transport.Listen(p.cfg.ListenAddr, p.cfg.ServerTLS)
+			if err != nil {
+				return fmt.Errorf("listen: %w", err)
+			}
+			p.mu.Lock()
+			p.ln = ln
+			p.mu.Unlock()
+			defer ln.Close()
 		}
-		p.mu.Lock()
-		p.ln = ln
-		p.mu.Unlock()
-		defer ln.Close()
-	}
 
-	if needsWS {
-		if p.cfg.WSListenAddr == "" {
-			return fmt.Errorf("ws transport requires --ws-listen")
+		if needsWS {
+			if p.cfg.WSListenAddr == "" {
+				return fmt.Errorf("ws transport requires wsListen")
+			}
+			wl, err := transport.ListenWS(p.cfg.WSListenAddr, p.cfg.ServerTLS)
+			if err != nil {
+				return fmt.Errorf("ws listen: %w", err)
+			}
+			p.mu.Lock()
+			p.wsLn = wl
+			p.mu.Unlock()
+			defer wl.Close()
+			go p.acceptWS(ctx, wl)
 		}
-		wl, err := tunnel.ListenWS(p.cfg.WSListenAddr, p.cfg.ServerTLS)
-		if err != nil {
-			return fmt.Errorf("ws listen: %w", err)
-		}
-		p.mu.Lock()
-		p.wsLn = wl
-		p.mu.Unlock()
-		defer wl.Close()
-		go p.acceptWS(ctx, wl)
-	}
-
-	if p.cfg.IngressAddr != "" {
-		il, err := net.Listen("tcp", p.cfg.IngressAddr)
-		if err != nil {
-			return fmt.Errorf("ingress listen: %w", err)
-		}
-		p.mu.Lock()
-		p.ingress = il
-		p.mu.Unlock()
-		defer il.Close()
-		go p.acceptIngress(ctx, il)
 	}
 
 	for id, addr := range p.cfg.Peers {
-		go p.AddPeerCandidates(id, []Candidate{{Addr: addr, Scope: "public", Cost: 1}})
+		go p.AddPeerCandidates(id, []Candidate{{
+			Addr:  addr,
+			Scope: "public",
+			Cost:  1,
+		}})
 	}
-	if p.cfg.PeerAddr != "" {
-		go p.connectPeer(ctx)
-	}
-
-	if p.cfg.ConfigStore != nil {
-		go p.watchConfig(ctx)
+	if p.cfg.KV != nil {
+		go drain.NewWatcher(p.cfg.KV, p.cfg.Prefix, time.Second, p.applyDrain).Run(ctx)
 	}
 
 	if p.cfg.KV != nil {
@@ -426,35 +485,241 @@ func (p *Proxy) Run(ctx context.Context) error {
 			local = p.cfg.Matrix
 		}
 		if local != nil {
-			go matrix.NewReporter(p.cfg.KV, p.cfg.Prefix, p.cfg.NodeID, local, p.cfg.ProbeInterval, p.cfg.Paths).Run(ctx)
+			p.reporter = matrix.NewReporter(p.cfg.KV, p.cfg.Prefix, p.cfg.NodeID, local, p.probeInt.Duration(), p.cfg.Paths)
+			go p.reporter.Run(ctx)
 		}
 		if p.cfg.Matrix != nil {
 			go matrix.NewWatcher(p.cfg.KV, p.cfg.Prefix, p.cfg.Matrix, p.cfg.Paths).Run(ctx)
 		}
+	}
+	if p.cfg.ConfigStore != nil {
+		go p.watchConfig(ctx)
 	}
 
 	if p.cfg.Paths != nil {
 		go p.runPathProbes(ctx)
 	}
 
-	if p.cfg.Transport == types.TransportQUIC && !p.cfg.Passive {
+	if !p.cfg.ListenConfigured && p.cfg.Transport == types.TransportQUIC && !p.cfg.Passive {
 		p.acceptQUIC(ctx, p.ln)
 	}
-	<-ctx.Done()
-	return ctx.Err()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-p.drainDone:
+		return nil
+	}
 }
 
-func (p *Proxy) acceptQUIC(ctx context.Context, ln *tunnel.Listener) {
+// applyDrain updates the set of nodes other traffic must avoid and starts the
+// local close/exit schedule when this node is the subject.
+func (p *Proxy) applyDrain(states map[uint32]drain.State) {
+	set := make(map[uint32]bool, len(states))
+	for id := range states {
+		set[id] = true
+	}
+	p.drainedMu.Lock()
+	p.drained = set
+	p.drainedMu.Unlock()
+	p.routeMu.Lock()
+	p.routes = make(map[uint32]routeEntry)
+	p.routeMu.Unlock()
+
+	state, self := states[p.cfg.NodeID]
+	if !self {
+		p.drainMu.Lock()
+		cancel := p.drainCancel
+		p.drainCancel = nil
+		p.drainMu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		return
+	}
+	p.drainMu.Lock()
+	if p.drainCancel != nil {
+		p.drainMu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(p.ctx)
+	p.drainCancel = cancel
+	p.drainMu.Unlock()
+	runner := drain.NewRunner(state, func() {
+		p.closeAllListeners()
+		p.closeAllLinks()
+	}, func() {
+		p.closeAllListeners()
+		p.closeAllLinks()
+		if p.cfg.KV != nil {
+			_ = drain.Delete(context.Background(), p.cfg.KV, p.cfg.Prefix, p.cfg.NodeID)
+		}
+		close(p.drainDone)
+	})
+	go runner.Run(ctx)
+}
+
+func (p *Proxy) drainedSnapshot() map[uint32]bool {
+	p.drainedMu.RLock()
+	defer p.drainedMu.RUnlock()
+	out := make(map[uint32]bool, len(p.drained))
+	for id := range p.drained {
+		out[id] = true
+	}
+	return out
+}
+
+func (p *Proxy) isDrained(id uint32) bool {
+	p.drainedMu.RLock()
+	defer p.drainedMu.RUnlock()
+	return p.drained[id]
+}
+
+func (p *Proxy) pathDrained(path []uint32) bool {
+	for _, id := range path {
+		if p.isDrained(id) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Proxy) closeAllLinks() {
+	p.mu.Lock()
+	links := p.links
+	p.links = make(map[uint32]transport.Linker)
+	p.linkMeta = make(map[uint32]Candidate)
+	p.edges = make(map[uint32]bool)
+	for id, cancel := range p.probeCancels {
+		cancel()
+		delete(p.probeCancels, id)
+	}
+	p.mu.Unlock()
+	for _, link := range links {
+		_ = link.Close()
+	}
+	p.routeMu.Lock()
+	p.routes = make(map[uint32]routeEntry)
+	p.routeMu.Unlock()
+}
+
+func (p *Proxy) closeAllListeners() {
+	p.closeBound()
+	p.mu.Lock()
+	quicLn, tcpLn, wsLn := p.ln, p.tcpLn, p.wsLn
+	quicLns, tcpLns, wsLns := p.quicLns, p.tcpLns, p.wsLns
+	p.ln, p.tcpLn, p.wsLn = nil, nil, nil
+	p.quicLns, p.tcpLns, p.wsLns = nil, nil, nil
+	p.mu.Unlock()
+	for _, ln := range quicLns {
+		_ = ln.Close()
+	}
+	for _, ln := range tcpLns {
+		_ = ln.Close()
+	}
+	for _, ln := range wsLns {
+		_ = ln.Close()
+	}
+	if quicLn != nil {
+		_ = quicLn.Close()
+	}
+	if tcpLn != nil {
+		_ = tcpLn.Close()
+	}
+	if wsLn != nil {
+		_ = wsLn.Close()
+	}
+}
+
+// startListeners 按 cloudnet.internalTraffic 展开后的协议和端口
+// 分别启动监听器。所有协议都通过 transport.Transport 创建监听器，
+// 上层只消费统一的 Session 接口。
+func (p *Proxy) startListeners(ctx context.Context) error {
+	for _, l := range p.cfg.Listeners {
+		tr, err := transport.For(l.Protocol)
+		if err != nil {
+			return fmt.Errorf("internalTraffic protocol %q: %w", l.Protocol, err)
+		}
+		ln, err := tr.Listen(l.Addr, p.cfg.ServerTLS)
+		if err != nil {
+			return fmt.Errorf("%s listen %s: %w", l.Protocol, l.Addr, err)
+		}
+		p.mu.Lock()
+		p.bound = append(p.bound, boundListener{protocol: l.Protocol, ln: ln})
+		p.mu.Unlock()
+		go p.acceptListener(ctx, ln)
+	}
+	return nil
+}
+
+// closeBound 关闭配置启动的全部监听器。
+func (p *Proxy) closeBound() {
+	p.mu.Lock()
+	bound := p.bound
+	p.bound = nil
+	p.mu.Unlock()
+	for _, b := range bound {
+		_ = b.ln.Close()
+	}
+}
+
+// acceptListener 接受入站会话并交给 serveSession。
+func (p *Proxy) acceptListener(ctx context.Context, ln transport.Listener) {
 	for {
-		link, err := ln.Accept(ctx)
+		session, err := ln.Accept(ctx)
 		if err != nil {
 			return
 		}
-		go p.acceptLink(ctx, link)
+		go p.serveSession(ctx, session)
 	}
 }
 
-func listenBoth(addr string, tlsConf *tls.Config) (*tunnel.TCPListener, *tunnel.Listener, error) {
+// serveSession 在一条会话上持续接受流；QUIC 会话可接受多条流，
+// TCP/WS 会话只有一条流，AcceptStream 第二次返回 EOF。
+func (p *Proxy) serveSession(ctx context.Context, session transport.Session) {
+	var handlers sync.WaitGroup
+	defer func() {
+		handlers.Wait()
+		_ = session.Close()
+		p.forgetSession(session)
+	}()
+	for {
+		stream, err := session.AcceptStream(ctx)
+		if err != nil {
+			return
+		}
+		handlers.Add(1)
+		go func(stream transport.Stream) {
+			defer handlers.Done()
+			p.handleStream(ctx, stream, session)
+		}(stream)
+	}
+}
+
+// forgetSession 清理该会话注册的对端链路。
+func (p *Proxy) forgetSession(session transport.Session) {
+	mux, ok := session.(transport.Multiplexed)
+	if !ok {
+		return
+	}
+	p.mu.Lock()
+	for id, link := range p.links {
+		if link == mux {
+			delete(p.links, id)
+			delete(p.linkMeta, id)
+			delete(p.edges, id)
+		}
+	}
+	p.mu.Unlock()
+	p.routeMu.Lock()
+	p.routes = make(map[uint32]routeEntry)
+	p.routeMu.Unlock()
+}
+
+func (p *Proxy) acceptQUIC(ctx context.Context, ln *transport.QUICListener) {
+	p.acceptListener(ctx, ln)
+}
+
+func listenBoth(addr string, tlsConf *tls.Config) (*transport.TCPListener, *transport.QUICListener, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, nil, err
@@ -473,61 +738,20 @@ func listenBoth(addr string, tlsConf *tls.Config) (*tunnel.TCPListener, *tunnel.
 		}
 	}
 	qaddr := net.JoinHostPort(host, port)
-	quicLn, err := tunnel.Listen(qaddr, tlsConf)
+	quicLn, err := transport.Listen(qaddr, tlsConf)
 	if err != nil {
 		_ = tcpLn.Close()
 		return nil, nil, err
 	}
-	return tunnel.WrapTCPListener(tls.NewListener(tcpLn, tlsConf)), quicLn, nil
+	return transport.WrapTCPListener(tls.NewListener(tcpLn, tlsConf)), quicLn, nil
 }
 
-func (p *Proxy) acceptWS(ctx context.Context, wl *tunnel.WSListener) {
-	for {
-		stream, err := wl.Accept(ctx)
-		if err != nil {
-			return
-		}
-		go p.handleStream(ctx, stream)
-	}
+func (p *Proxy) acceptWS(ctx context.Context, wl *transport.WSListener) {
+	p.acceptListener(ctx, wl)
 }
 
-func (p *Proxy) acceptTCP(ctx context.Context, tl *tunnel.TCPListener) {
-	for {
-		stream, err := tl.Accept(ctx)
-		if err != nil {
-			return
-		}
-		go p.handleStream(ctx, stream)
-	}
-}
-
-func (p *Proxy) connectPeer(ctx context.Context) {
-	for {
-		if p.cfg.Transport == types.TransportTCP {
-			link, err := tunnel.DialTCP(p.cfg.PeerAddr, p.cfg.ClientTLS)
-			if err == nil {
-				p.mu.Lock()
-				p.peer = link
-				p.mu.Unlock()
-				return
-			}
-		} else {
-			link, err := tunnel.Dial(ctx, p.cfg.PeerAddr, p.cfg.ClientTLS)
-			if err == nil {
-				p.mu.Lock()
-				p.peer = link
-				p.mu.Unlock()
-				p.sendHello(ctx, link)
-				go p.handleLink(ctx, link)
-				return
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Second):
-		}
-	}
+func (p *Proxy) acceptTCP(ctx context.Context, tl *transport.TCPListener) {
+	p.acceptListener(ctx, tl)
 }
 
 // PeerReady 报告是否有任一对端链路可用。
@@ -541,150 +765,68 @@ func (p *Proxy) PeerReadyFor(id uint32) bool {
 	return ok
 }
 
-func (p *Proxy) peerLink() tunnel.Linker {
+func (p *Proxy) peerLink() transport.Linker {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.peer
+	if p.peer != nil {
+		return p.peer
+	}
+	for _, link := range p.links {
+		return link
+	}
+	return nil
 }
 
-func (p *Proxy) linkFor(id uint32) tunnel.Linker {
+func (p *Proxy) linkFor(id uint32) transport.Linker {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.links[id]
 }
 
-// acceptLink 消费 Hello 流，获知对端节点 ID，然后在该链路上
-// 提供服务流。
-func (p *Proxy) acceptLink(ctx context.Context, link *tunnel.Link) {
-	stream, err := link.AcceptStream(ctx)
-	if err != nil {
-		return
-	}
-	f, err := tunnel.ReadFrame(stream)
-	if err != nil || f.Type != tunnel.TypeHello || f.SrcNode == 0 {
-		_ = stream.Close()
-		return
-	}
-	_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeHelloAck, SrcNode: p.cfg.NodeID})
-	_ = stream.Close()
+func (p *Proxy) forgetLink(id uint32, link transport.Linker) {
 	p.mu.Lock()
-	p.links[f.SrcNode] = link
+	if p.links[id] == link {
+		if cancel := p.probeCancels[id]; cancel != nil {
+			cancel()
+			delete(p.probeCancels, id)
+		}
+		delete(p.links, id)
+		delete(p.linkMeta, id)
+		delete(p.edges, id)
+	}
 	p.mu.Unlock()
-	p.handleLink(ctx, link)
+	p.routeMu.Lock()
+	p.routes = make(map[uint32]routeEntry)
+	p.routeMu.Unlock()
 }
 
-func (p *Proxy) sendHello(ctx context.Context, link *tunnel.Link) {
+// sendHello 打开一条独立流做节点 ID 握手；只有对端返回预期
+// ID 才算链路可用。expect 为 0 时只要求 ack 带回非零 ID。
+func (p *Proxy) sendHello(ctx context.Context, link transport.Linker, expect uint32) error {
 	hctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	stream, err := link.OpenStream(hctx)
+	stream, err := link.Open(hctx)
 	if err != nil {
-		return
+		return err
 	}
 	defer stream.Close()
-	if err := tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeHello, SrcNode: p.cfg.NodeID}); err != nil {
-		return
+	if err := tunnel.WriteFrame(stream, tunnel.Frame{
+		Type:    tunnel.TypeHello,
+		SrcNode: p.cfg.NodeID,
+	}); err != nil {
+		return err
 	}
-	// 等待 ack：这保证对端在探测或数据流开始前已完成链路
-	// 映射注册。
-	_, _ = tunnel.ReadFrame(stream)
-}
-
-func (p *Proxy) acceptIngress(ctx context.Context, ln net.Listener) {
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		go p.handleIngress(ctx, conn)
+	ack, err := tunnel.ReadFrame(stream)
+	if err != nil {
+		return err
 	}
-}
-
-func (p *Proxy) handleIngress(ctx context.Context, conn net.Conn) {
-	defer conn.Close()
-	open, err := tunnel.ReadFrame(conn)
-	if err != nil || open.Type != tunnel.TypeOpen {
-		return
+	if ack.Type != tunnel.TypeHelloAck || ack.SrcNode == 0 {
+		return fmt.Errorf("peer did not return a valid hello ack")
 	}
-	if open.Flags&tunnel.FlagHopByHop != 0 && open.TTL == 0 {
-		open.TTL = topology.MaxHops
+	if expect != 0 && ack.SrcNode != expect {
+		return fmt.Errorf("peer id mismatch: expected %d, got %d", expect, ack.SrcNode)
 	}
-
-	if open.DstNode == p.cfg.NodeID {
-		p.serveLocal(ctx, conn, open)
-		return
-	}
-	blocked := map[uint32]bool{}
-	var stream tunnel.Stream
-	for attempt := 0; attempt < 3; attempt++ {
-		link, path, err := p.routeTo(&open, blocked)
-		if err != nil || link == nil {
-			if len(path) > 1 {
-				blocked[path[1]] = true
-				continue
-			}
-			break
-		}
-		s, err := link.Open(ctx)
-		if err != nil {
-			if len(path) > 1 {
-				blocked[path[1]] = true
-				continue
-			}
-			break
-		}
-		if err := tunnel.WriteFrame(s, open); err != nil {
-			_ = s.Close()
-			if len(path) > 1 {
-				blocked[path[1]] = true
-				continue
-			}
-			break
-		}
-		stream = s
-		break
-	}
-	if stream == nil {
-		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
-		return
-	}
-	start := p.clock.Now()
-	startMono := time.Now()
-	var tracker *session.Tracker
-	if p.cfg.SessionSink != nil {
-		port, _ := tunnel.ParsePort(open.Payload)
-		scheme := types.NetworkTCP
-		if open.Flags&tunnel.FlagUDP != 0 {
-			scheme = types.NetworkUDP
-		}
-		st := session.Stats{
-			Session: open.Session, NodeID: p.cfg.NodeID,
-			SrcNode: p.cfg.NodeID, DstNode: open.DstNode, Port: port,
-			Scheme: scheme, Scope: p.PeerScope(open.DstNode),
-		}
-		if p.cfg.Paths != nil {
-			if m, ok := p.cfg.Paths.Get(p.cfg.NodeID, open.DstNode); ok {
-				st.RTTms, st.Loss = m.RTTms, m.Loss
-			}
-		}
-		tracker = session.NewTrackerWithClock(st, p.cfg.SessionSink, p.clock.Now)
-		tracker.Start(ctx)
-	}
-	outBytes, inBytes, reason := bridgeStats(conn, stream,
-		func(n int) {
-			if tracker != nil {
-				tracker.AddOut(uint64(n))
-			}
-		},
-		func(n int) {
-			if tracker != nil {
-				tracker.AddIn(uint64(n))
-			}
-		},
-	)
-	if tracker != nil {
-		tracker.Stop(reason)
-	}
-	p.recordSession(open, start, startMono, inBytes, outBytes, reason)
+	return nil
 }
 
 func (p *Proxy) recordSession(open tunnel.Frame, start, startMono time.Time, in, out uint64, reason string) {
@@ -697,11 +839,18 @@ func (p *Proxy) recordSession(open tunnel.Frame, start, startMono time.Time, in,
 		scheme = types.NetworkUDP
 	}
 	st := session.Stats{
-		Session: open.Session, NodeID: p.cfg.NodeID,
-		SrcNode: p.cfg.NodeID, DstNode: open.DstNode, Port: port,
-		Scheme: scheme, Start: start, End: p.clock.Now(),
-		DurationMS: time.Since(startMono).Milliseconds(),
-		BytesIn:    in, BytesOut: out, CloseReason: reason,
+		Session:     open.Session,
+		NodeID:      p.cfg.NodeID,
+		SrcNode:     p.cfg.NodeID,
+		DstNode:     open.DstNode,
+		Port:        port,
+		Scheme:      scheme,
+		Start:       start,
+		End:         p.clock.Now(),
+		DurationMS:  time.Since(startMono).Milliseconds(),
+		BytesIn:     in,
+		BytesOut:    out,
+		CloseReason: reason,
 	}
 	if p.cfg.Paths != nil {
 		if m, ok := p.cfg.Paths.Get(p.cfg.NodeID, open.DstNode); ok {
@@ -732,18 +881,33 @@ func (p *Proxy) currentGraph() *topology.Graph {
 	return nil
 }
 
-// routeTo 应用矩阵图（或 M0 对端回退），返回通往目的地的下一条链路和
-// 源路由。它对健康流量使用短 TTL 缓存，但在绕过失败的下一跳进行重试时
-// 绕过该缓存。
-func (p *Proxy) routeTo(open *tunnel.Frame, blocked map[uint32]bool) (tunnel.Linker, []uint32, error) {
+// routeTo 应用矩阵图（或对端回退），返回通往目的地的下一条链路和
+// 源路由。边链路或直连链路在矩阵图不可达时作为回退。
+func (p *Proxy) routeTo(open *tunnel.Frame, blocked map[uint32]bool) (transport.Linker, []uint32, error) {
+	if blocked == nil {
+		blocked = make(map[uint32]bool)
+	}
+	// 源路由中的中间跳优先按 HopList 继续转发，避免每个中间节点
+	// 重新查图时因叶子节点或本地矩阵缺边而丢失路径。
+	if len(open.HopList) >= 2 && open.HopList[0] == p.cfg.NodeID {
+		next := open.HopList[1]
+		if link := p.linkFor(next); link != nil && !p.isDrained(next) {
+			open.HopList = append([]uint32(nil), open.HopList[1:]...)
+			open.Hops = 0
+			open.TTL = topology.MaxHops
+			return link, []uint32{p.cfg.NodeID, next}, nil
+		}
+	}
 	graph := p.currentGraph()
 	if graph != nil {
-		// 只有健康且未被阻塞的请求才能复用缓存路由。
+		for id := range p.drainedSnapshot() {
+			blocked[id] = true
+		}
 		if len(blocked) == 0 {
 			p.routeMu.Lock()
 			entry, ok := p.routes[open.DstNode]
 			p.routeMu.Unlock()
-			if ok && p.clock.Now().Before(entry.expires) {
+			if ok && p.clock.Now().Before(entry.expires) && !p.pathDrained(entry.path) {
 				path := append([]uint32(nil), entry.path...)
 				open.HopList = append([]uint32(nil), path[1:]...)
 				open.Hops = 0
@@ -752,14 +916,19 @@ func (p *Proxy) routeTo(open *tunnel.Frame, blocked map[uint32]bool) (tunnel.Lin
 			}
 		}
 		path, _, err := graph.ShortestPathAvoiding(p.cfg.NodeID, open.DstNode, blocked)
+		if open.DstNode == 100 {
+		}
 		if err != nil || len(path) < 2 {
+			if l := p.linkFor(open.DstNode); l != nil && !p.isDrained(open.DstNode) {
+				return l, nil, nil
+			}
 			return nil, nil, errNoRoute
 		}
-		// 仅缓存未经过阻塞跳重试而选出的路由。
 		if len(blocked) == 0 {
 			p.routeMu.Lock()
 			p.routes[open.DstNode] = routeEntry{
-				path: append([]uint32(nil), path...), expires: p.clock.Now().Add(p.cfg.RouteTTL),
+				path:    append([]uint32(nil), path...),
+				expires: p.clock.Now().Add(p.cfg.RouteTTL),
 			}
 			p.routeMu.Unlock()
 		}
@@ -777,27 +946,60 @@ func (p *Proxy) routeTo(open *tunnel.Frame, blocked map[uint32]bool) (tunnel.Lin
 	return nil, nil, errNoRoute
 }
 
-func (p *Proxy) handleLink(ctx context.Context, link *tunnel.Link) {
-	for {
-		stream, err := link.AcceptStream(ctx)
-		if err != nil {
-			return
-		}
-		go p.handleStream(ctx, stream)
-	}
-}
-
-func (p *Proxy) handleStream(ctx context.Context, stream tunnel.Stream) {
+func (p *Proxy) handleStream(ctx context.Context, stream transport.Stream, session transport.Session) {
 	open, err := tunnel.ReadFrame(stream)
 	if err != nil {
 		_ = stream.Close()
 		return
 	}
 
+	if open.Type == tunnel.TypeHello {
+		_ = tunnel.WriteFrame(stream, tunnel.Frame{
+			Type:    tunnel.TypeHelloAck,
+			SrcNode: p.cfg.NodeID,
+		})
+		_ = stream.Close()
+		if mux, ok := session.(transport.Multiplexed); ok && open.SrcNode != 0 {
+			edge := string(open.Payload) == types.NodeTypeEndpoint || string(open.Payload) == types.NodeTypeEmbed
+			p.mu.Lock()
+			old := p.links[open.SrcNode]
+			if cancel := p.probeCancels[open.SrcNode]; cancel != nil {
+				cancel()
+			}
+			probeCtx, probeCancel := context.WithCancel(ctx)
+			p.probeCancels[open.SrcNode] = probeCancel
+			p.links[open.SrcNode] = mux
+			if edge {
+				p.edges[open.SrcNode] = true
+			}
+			p.mu.Unlock()
+			if old != nil && old != mux {
+				_ = old.Close()
+			}
+			if edge {
+				p.seedCost(open.SrcNode, Candidate{Cost: 1})
+			}
+			// 入站链路同样是双向可用的；本节点也要在这条链路上
+			// 主动探测，维护 self -> peer 这个方向。
+			probeStore := p.cfg.Matrix
+			if p.cfg.Local != nil {
+				probeStore = p.cfg.Local
+			}
+			if probeStore != nil {
+				go probe.NewDynamic(mux, p.cfg.NodeID, open.SrcNode, probeStore, p.probeInt).Run(probeCtx)
+			}
+			p.routeMu.Lock()
+			p.routes = make(map[uint32]routeEntry)
+			p.routeMu.Unlock()
+		}
+		return
+	}
 	if open.Type == tunnel.TypePing {
 		if open.DstNode == p.cfg.NodeID || open.DstNode == 0 {
 			_ = tunnel.WriteFrame(stream, tunnel.Frame{
-				Type: tunnel.TypePong, Session: open.Session, Payload: open.Payload,
+				Type:    tunnel.TypePong,
+				Session: open.Session,
+				Payload: open.Payload,
 			})
 			_ = stream.Close()
 			return
@@ -805,20 +1007,20 @@ func (p *Proxy) handleStream(ctx context.Context, stream tunnel.Stream) {
 		p.forwardFrame(ctx, stream, open)
 		return
 	}
+	if open.Type == tunnel.TypeControl {
+		p.forwardFrame(ctx, stream, open)
+		return
+	}
 	if open.Type != tunnel.TypeOpen {
 		_ = stream.Close()
 		return
 	}
-	if open.DstNode == p.cfg.NodeID {
-		p.serveLocal(ctx, stream, open)
-		return
-	}
-	p.forwardFrame(ctx, stream, open)
+	p.handleClientOpen(ctx, stream, open)
 }
 
-func (p *Proxy) nextHopLink(dst uint32) (tunnel.Linker, error) {
+func (p *Proxy) nextHopLink(dst uint32) (transport.Linker, error) {
 	if graph := p.currentGraph(); graph != nil {
-		path, _, err := graph.ShortestPath(p.cfg.NodeID, dst)
+		path, _, err := graph.ShortestPathAvoiding(p.cfg.NodeID, dst, p.drainedSnapshot())
 		if err == nil && len(path) >= 2 {
 			if link := p.linkFor(path[1]); link != nil {
 				return link, nil
@@ -834,16 +1036,118 @@ func (p *Proxy) nextHopLink(dst uint32) (tunnel.Linker, error) {
 	return nil, errNoRoute
 }
 
-func (p *Proxy) forwardFrame(ctx context.Context, stream tunnel.Stream, open tunnel.Frame) {
+// handleClientOpen 处理客户端或上游 peer 送来的 OPEN 帧。
+// TTL 为 0 的逐跳帧先补满，再按源路由转发或投递给本机服务。
+func (p *Proxy) handleClientOpen(ctx context.Context, conn io.ReadWriteCloser, open tunnel.Frame) {
+	if open.Flags&tunnel.FlagHopByHop != 0 && open.TTL == 0 {
+		open.TTL = topology.MaxHops
+	}
+
+	if open.DstNode == p.cfg.NodeID {
+		p.serveLocal(ctx, conn, open)
+		return
+	}
+	if p.isDrained(open.DstNode) {
+		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+		_ = conn.Close()
+		return
+	}
+	// 进入本节点时，源路由首跳就是本节点，说明本节点是中间跳。
+	isTransit := len(open.HopList) > 1 && open.HopList[0] == p.cfg.NodeID
+	blocked := map[uint32]bool{}
+	var stream transport.Stream
+	var nextHop uint32
+	for attempt := 0; attempt < 3; attempt++ {
+		link, path, err := p.routeTo(&open, blocked)
+		if err != nil || link == nil {
+			if len(path) > 1 {
+				blocked[path[1]] = true
+				continue
+			}
+			break
+		}
+		s, err := link.Open(ctx)
+		if err != nil {
+			if len(path) > 1 {
+				blocked[path[1]] = true
+				continue
+			}
+			break
+		}
+		if err := tunnel.WriteFrame(s, open); err != nil {
+			_ = s.Close()
+			if len(path) > 1 {
+				blocked[path[1]] = true
+				continue
+			}
+			break
+		}
+		// 只有处于源路由中间跳的节点才计为转发；源节点直接
+		// 发往目的节点属于直连，不算 relay。
+		if isTransit {
+			p.relayed.Add(1)
+		}
+		stream = s
+		if len(path) > 1 {
+			nextHop = path[1]
+		} else {
+			nextHop = open.DstNode
+		}
+		break
+	}
+	if stream == nil {
+		_ = tunnel.WriteFrame(conn, tunnel.Frame{
+			Type:    tunnel.TypeRst,
+			Session: open.Session,
+		})
+		_ = conn.Close()
+		return
+	}
+	defer stream.Close()
+	defer conn.Close()
+	start := p.clock.Now()
+	startMono := time.Now()
+	outBytes, inBytes, reason := bridgeStats(conn, stream,
+		func(n int) {
+			if p.cfg.Traffic != nil {
+				if open.SrcNode != 0 {
+					p.cfg.Traffic.Add(trafficstats.DirIn, open.SrcNode, p.cfg.NodeID, 1, uint64(n))
+				}
+				if nextHop != 0 {
+					p.cfg.Traffic.Add(trafficstats.DirOut, p.cfg.NodeID, nextHop, 1, uint64(n))
+				}
+			}
+		},
+		func(n int) {
+			if p.cfg.Traffic != nil {
+				if nextHop != 0 {
+					p.cfg.Traffic.Add(trafficstats.DirIn, nextHop, p.cfg.NodeID, 1, uint64(n))
+				}
+				if open.SrcNode != 0 {
+					p.cfg.Traffic.Add(trafficstats.DirOut, p.cfg.NodeID, open.SrcNode, 1, uint64(n))
+				}
+			}
+		},
+	)
+	p.recordSession(open, start, startMono, inBytes, outBytes, reason)
+}
+
+func (p *Proxy) forwardFrame(ctx context.Context, stream transport.Stream, open tunnel.Frame) {
 	if open.Flags&tunnel.FlagHopByHop != 0 {
 		if open.TTL == 0 {
-			_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+			_ = tunnel.WriteFrame(stream, tunnel.Frame{
+				Type:    tunnel.TypeRst,
+				Session: open.Session,
+			})
 			_ = stream.Close()
 			return
 		}
 		link, err := p.nextHopLink(open.DstNode)
 		if err != nil || link == nil {
-			_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+			_ = tunnel.WriteFrame(stream, tunnel.Frame{
+				Type:    tunnel.TypeRst,
+				Session: open.Session,
+			})
 			_ = stream.Close()
 			return
 		}
@@ -865,7 +1169,10 @@ func (p *Proxy) forwardFrame(ctx context.Context, stream tunnel.Stream, open tun
 		return
 	}
 	if len(open.HopList) == 0 || int(open.Hops)+1 >= len(open.HopList) || open.TTL == 0 {
-		_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+		_ = tunnel.WriteFrame(stream, tunnel.Frame{
+			Type:    tunnel.TypeRst,
+			Session: open.Session,
+		})
 		_ = stream.Close()
 		return
 	}
@@ -874,7 +1181,10 @@ func (p *Proxy) forwardFrame(ctx context.Context, stream tunnel.Stream, open tun
 	next := open.HopList[open.Hops]
 	link := p.linkFor(next)
 	if link == nil {
-		_ = tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+		_ = tunnel.WriteFrame(stream, tunnel.Frame{
+			Type:    tunnel.TypeRst,
+			Session: open.Session,
+		})
 		_ = stream.Close()
 		return
 	}
@@ -893,21 +1203,23 @@ func (p *Proxy) forwardFrame(ctx context.Context, stream tunnel.Stream, open tun
 }
 
 func (p *Proxy) watchConfig(ctx context.Context) {
-	go p.watchSeconds(ctx, types.ConfigProbeIntervalSecond, p.probeInt)
-	go p.watchSeconds(ctx, types.ConfigPathProbeIntervalSecond, p.pathInt)
-}
-
-func (p *Proxy) watchSeconds(ctx context.Context, key string, target *probe.Interval) {
-	ch, err := p.cfg.ConfigStore.Watch(ctx, key)
-	if err != nil {
-		return
+	probeDefault := p.cfg.ProbeInterval
+	if probeDefault <= 0 {
+		probeDefault = p.probeInt.Duration()
 	}
-	for raw := range ch {
-		n, err := strconv.Atoi(raw)
-		if err == nil && n > 0 {
-			target.Set(time.Duration(n) * time.Second)
+	pathDefault := p.cfg.PathProbeInterval
+	logWarn := func(raw string, err error) {
+		log.Printf("proxy config %q: %v", raw, err)
+	}
+	config.WatchSeconds(ctx, p.cfg.ConfigStore, types.ConfigProbeIntervalSecond, probeDefault, func(d time.Duration) {
+		p.probeInt.Set(d)
+		if p.reporter != nil {
+			p.reporter.SetInterval(d)
 		}
-	}
+	}, logWarn)
+	config.WatchSeconds(ctx, p.cfg.ConfigStore, types.ConfigPathProbeIntervalSecond, pathDefault, func(d time.Duration) {
+		p.pathInt.Set(d)
+	}, logWarn)
 }
 
 func (p *Proxy) runPathProbes(ctx context.Context) {
@@ -949,8 +1261,10 @@ func (p *Proxy) probePath(parent context.Context, dst uint32) {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	f := tunnel.Frame{
-		Type: tunnel.TypePing, Session: uint64(time.Now().UnixNano()),
-		SrcNode: p.cfg.NodeID, DstNode: dst,
+		Type:    tunnel.TypePing,
+		Session: uint64(time.Now().UnixNano()),
+		SrcNode: p.cfg.NodeID,
+		DstNode: dst,
 	}
 	link, _, err := p.routeTo(&f, nil)
 	if err != nil || link == nil {
@@ -977,18 +1291,30 @@ func (p *Proxy) probePath(parent context.Context, dst uint32) {
 }
 
 func (p *Proxy) serveLocal(_ context.Context, conn io.ReadWriteCloser, open tunnel.Frame) {
-	uds, err := net.Dial("unix", p.cfg.EndpointSocket)
+	port, err := tunnel.ParsePort(open.Payload)
+	if err != nil || p.cfg.LocalDial == nil {
+		_ = tunnel.WriteFrame(conn, tunnel.Frame{
+			Type:    tunnel.TypeRst,
+			Session: open.Session,
+		})
+		_ = conn.Close()
+		return
+	}
+	local, err := p.cfg.LocalDial(port)
 	if err != nil {
-		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
+		_ = tunnel.WriteFrame(conn, tunnel.Frame{
+			Type:    tunnel.TypeRst,
+			Session: open.Session,
+		})
 		_ = conn.Close()
 		return
 	}
-	if err := tunnel.WriteFrame(uds, open); err != nil {
-		_ = uds.Close()
+	if err := tunnel.WriteFrame(local, open); err != nil {
+		_ = local.Close()
 		_ = conn.Close()
 		return
 	}
-	bridge(conn, uds)
+	bridge(conn, local)
 }
 
 func bridge(a, b io.ReadWriteCloser) {
@@ -1053,8 +1379,14 @@ func bridgeUDP(a, b io.ReadWriteCloser, tracker *session.Tracker) (uint64, uint6
 }
 
 func bridgeStats(a, b io.ReadWriteCloser, onOut, onIn func(int)) (uint64, uint64, string) {
-	ab := &countingWriter{w: a, onWrite: onOut}
-	ba := &countingWriter{w: b, onWrite: onIn}
+	ab := &countingWriter{
+		w:       a,
+		onWrite: onOut,
+	}
+	ba := &countingWriter{
+		w:       b,
+		onWrite: onIn,
+	}
 	go func() {
 		_, _ = io.Copy(ab, b)
 		_ = a.Close()
@@ -1096,8 +1428,13 @@ func (p *Proxy) RemovePeer(id uint32) {
 	p.routeMu.Unlock()
 	p.mu.Lock()
 	link := p.links[id]
+	if cancel := p.probeCancels[id]; cancel != nil {
+		cancel()
+		delete(p.probeCancels, id)
+	}
 	delete(p.links, id)
 	delete(p.linkMeta, id)
+	delete(p.edges, id)
 	delete(p.pending, id)
 	p.mu.Unlock()
 	if link != nil {

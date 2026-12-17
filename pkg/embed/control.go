@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/danielrqzeng/cloudnet/internal/matrix"
 	"github.com/danielrqzeng/cloudnet/internal/probe"
 	"github.com/danielrqzeng/cloudnet/internal/topology"
 	"github.com/danielrqzeng/cloudnet/internal/transport"
@@ -157,6 +156,10 @@ func (l *listener) renewLoop() {
 // ensureLink 建立 embed 到 proxy 的常驻 QUIC 链路，并注册为 embed 节点。
 func (n *Node) ensureLink(ctx context.Context) error {
 	n.mu.Lock()
+	if n.closing {
+		n.mu.Unlock()
+		return net.ErrClosed
+	}
 	if n.link != nil {
 		n.mu.Unlock()
 		return nil
@@ -205,42 +208,48 @@ func (n *Node) ensureLink(ctx context.Context) error {
 		return fmt.Errorf("embed hello: %w", err)
 	}
 	n.mu.Lock()
+	if n.closing {
+		n.mu.Unlock()
+		_ = link.Close()
+		return net.ErrClosed
+	}
 	if n.link != nil {
 		n.mu.Unlock()
 		_ = link.Close()
 		return nil
 	}
+	linkCtx, linkCancel := context.WithCancel(n.runCtx)
 	n.link = link
 	n.proxyID = ack.SrcNode
-	n.mu.Unlock()
-	go n.acceptLoop(link)
-	// embed 也是拓扑节点：在本条已建立的链路上探测 proxy，并把
-	// 自己的有向边发布到 etcd。探测只是在链路上开逻辑流，不需要
-	// proxy 反向连接 embed。
+	n.linkCancel = linkCancel
 	if n.cfg.SelfNodeID != 0 {
 		n.runWG.Add(1)
-		go func() {
-			defer n.runWG.Done()
-			probe.New(link, n.cfg.SelfNodeID, ack.SrcNode, n.matrix, n.cfg.ProbeInterval).Run(n.runCtx)
-		}()
 	}
-	if n.cfg.KV != nil {
-		n.runWG.Add(1)
+	n.mu.Unlock()
+	go n.acceptLoop(link, linkCancel)
+	// embed 也是拓扑节点：在本条已建立的链路上探测 proxy。探测只是
+	// 在链路上开逻辑流，不需要 proxy 反向连接 embed；reporter 是 Node
+	// 级单例，断链重连不会重复创建租约。
+	if n.cfg.SelfNodeID != 0 {
 		go func() {
 			defer n.runWG.Done()
-			matrix.NewReporter(n.cfg.KV, n.cfg.Prefix, n.cfg.SelfNodeID, n.matrix, n.cfg.ProbeInterval).Run(n.runCtx)
+			probe.NewDynamic(link, n.cfg.SelfNodeID, ack.SrcNode, n.matrix, n.probeInt).Run(linkCtx)
 		}()
 	}
 	return nil
 }
 
-func (n *Node) acceptLoop(link transport.Multiplexed) {
+func (n *Node) acceptLoop(link transport.Multiplexed, cancel context.CancelFunc) {
 	for {
 		stream, err := link.AcceptStream(context.Background())
 		if err != nil {
+			if cancel != nil {
+				cancel()
+			}
 			n.mu.Lock()
 			if n.link == link {
 				n.link = nil
+				n.linkCancel = nil
 			}
 			n.mu.Unlock()
 			return

@@ -93,14 +93,18 @@ func WatchSeconds(ctx context.Context, store *Store, key string, fallback time.D
 		}
 	}
 
-	raw, exists, err := store.Get(ctx, key)
-	if err != nil {
-		if onInvalid != nil {
-			onInvalid("", err)
+	readCurrent := func() {
+		raw, exists, err := store.Get(ctx, key)
+		if err != nil {
+			if onInvalid != nil {
+				onInvalid("", err)
+			}
+			return
 		}
-	} else if !exists {
-		applyRaw("")
-	} else {
+		if !exists {
+			applyRaw("")
+			return
+		}
 		applyRaw(raw)
 	}
 
@@ -124,6 +128,9 @@ func WatchSeconds(ctx context.Context, store *Store, key string, fallback time.D
 			continue
 		}
 		backoff = time.Second
+		// Re-read after subscribing: a delete/change between an earlier read
+		// and Watch registration would otherwise be lost forever.
+		readCurrent()
 		closed := false
 		for !closed {
 			select {

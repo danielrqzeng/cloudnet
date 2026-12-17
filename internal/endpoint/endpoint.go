@@ -5,14 +5,17 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/danielrqzeng/cloudnet/internal/clock"
+	"github.com/danielrqzeng/cloudnet/internal/config"
 	"github.com/danielrqzeng/cloudnet/internal/drain"
 	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/probe"
 	"github.com/danielrqzeng/cloudnet/internal/sessionstats"
 	"github.com/danielrqzeng/cloudnet/internal/trafficstats"
 	"github.com/danielrqzeng/cloudnet/internal/transport"
@@ -45,7 +48,7 @@ type Config struct {
 	KV matrix.KV
 	// Prefix 是 etcd key 前缀。
 	Prefix string
-	// ProbeInterval 是 EdgeLink 探测与 stats 发布间隔。
+	// ProbeInterval 是 EdgeLink 探测与 stats 发布间隔；为 0 时使用 5 秒。
 	ProbeInterval time.Duration
 	// Matrix 保存本节点观测到的有向边。
 	Matrix *matrix.Store
@@ -78,6 +81,8 @@ type Endpoint struct {
 	ingressSeq uint64
 	// ctx 是 Run 的生命周期上下文，UDP ingress 创建流时使用。
 	ctx context.Context
+	// probeInt 是 EdgeLink 探测和矩阵上报的可热更新间隔。
+	probeInt *probe.Interval
 	// udpMu/udpFlows 按「租约 + 客户端地址」维护 UDP 入口流。
 	udpMu    sync.Mutex
 	udpFlows map[string]*udpFlow
@@ -102,6 +107,12 @@ type meshListenerGroup struct {
 
 // New 根据配置创建 Endpoint。
 func New(cfg Config) *Endpoint {
+	if cfg.ProbeInterval <= 0 {
+		cfg.ProbeInterval = 5 * time.Second
+	}
+	if cfg.Prefix == "" {
+		cfg.Prefix = types.DefaultPrefix
+	}
 	clk := cfg.Clock
 	if clk == nil {
 		clk = clock.System{}
@@ -117,6 +128,7 @@ func New(cfg Config) *Endpoint {
 		udpFlows:   make(map[string]*udpFlow),
 		drainDone:  make(chan struct{}),
 		sessions:   make(map[transport.Session]struct{}),
+		probeInt:   probe.NewInterval(cfg.ProbeInterval),
 	}
 	e.leases = newLeaseManager(cfg.Services, cfg.EgressPolicy, 60*time.Second, 20*time.Second, clk)
 	e.leases.onTCP = func(ls *lease, conn net.Conn) {
@@ -126,6 +138,14 @@ func New(cfg Config) *Endpoint {
 		go e.readUDPLease(ls, pc)
 	}
 	return e
+}
+
+// ProbeInterval 返回当前探测和矩阵上报间隔。
+func (e *Endpoint) ProbeInterval() time.Duration {
+	if e.probeInt == nil {
+		return 5 * time.Second
+	}
+	return e.probeInt.Duration()
 }
 
 // SetClock 替换端点的墙钟时间源。
@@ -142,10 +162,27 @@ func (e *Endpoint) Run(ctx context.Context) error {
 	if e.cfg.KV != nil {
 		go drain.NewWatcher(e.cfg.KV, e.cfg.Prefix, time.Second, e.applyDrain).Run(ctx)
 	}
-	go e.runEdges(ctx)
-	if e.cfg.KV != nil && e.cfg.Matrix != nil {
-		go matrix.NewReporter(e.cfg.KV, e.cfg.Prefix, e.cfg.NodeID, e.cfg.Matrix, e.cfg.ProbeInterval).Run(ctx)
+	if e.probeInt == nil {
+		e.probeInt = probe.NewInterval(e.cfg.ProbeInterval)
 	}
+	var reporter *matrix.Reporter
+	if e.cfg.KV != nil && e.cfg.Matrix != nil {
+		reporter = matrix.NewReporter(e.cfg.KV, e.cfg.Prefix, e.cfg.NodeID, e.cfg.Matrix, e.probeInt.Duration())
+		go reporter.Run(ctx)
+	}
+	if e.cfg.KV != nil {
+		store := config.New(e.cfg.KV, e.cfg.Prefix)
+		localDefault := e.cfg.ProbeInterval
+		go config.WatchSeconds(ctx, store, types.ConfigProbeIntervalSecond, localDefault, func(d time.Duration) {
+			e.probeInt.Set(d)
+			if reporter != nil {
+				reporter.SetInterval(d)
+			}
+		}, func(raw string, err error) {
+			log.Printf("endpoint probe config %q: %v", raw, err)
+		})
+	}
+	go e.runEdges(ctx)
 	go e.cleanupDeliveries(ctx)
 	go e.cleanupReliable(ctx)
 	go e.leases.cleanup(ctx)

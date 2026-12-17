@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"log"
 	"net"
 	"sync"
 	"time"
 
 	"github.com/danielrqzeng/cloudnet/internal/backend"
+	"github.com/danielrqzeng/cloudnet/internal/config"
 	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/probe"
 	"github.com/danielrqzeng/cloudnet/internal/registry"
 	"github.com/danielrqzeng/cloudnet/internal/session"
 	"github.com/danielrqzeng/cloudnet/internal/transport"
@@ -73,10 +76,14 @@ type Node struct {
 	listeners map[string]*listener
 	packets   map[string]*packetListener
 
-	matrix    *matrix.Store
-	runCtx    context.Context
-	runCancel context.CancelFunc
-	runWG     sync.WaitGroup
+	matrix     *matrix.Store
+	probeInt   *probe.Interval
+	reporter   *matrix.Reporter
+	runCtx     context.Context
+	runCancel  context.CancelFunc
+	linkCancel context.CancelFunc
+	runWG      sync.WaitGroup
+	closing    bool
 
 	ownedBackend backend.Backend
 	registration registry.Registration
@@ -138,6 +145,7 @@ func New(cfg Config) (*Node, error) {
 		listeners:    make(map[string]*listener),
 		packets:      make(map[string]*packetListener),
 		matrix:       cfg.Matrix,
+		probeInt:     probe.NewInterval(cfg.ProbeInterval),
 		runCtx:       ctx,
 		runCancel:    cancel,
 		ownedBackend: owned,
@@ -149,7 +157,44 @@ func New(cfg Config) (*Node, error) {
 		}
 		return nil, err
 	}
+	n.startObservers()
 	return n, nil
+}
+
+// startObservers 启动 Node 级矩阵上报和探测间隔配置监听。它们在多次
+// EdgeLink 重连之间保持唯一，避免重复租约和 goroutine。
+func (n *Node) startObservers() {
+	if n.cfg.KV != nil && n.cfg.SelfNodeID != 0 && n.matrix != nil {
+		n.reporter = matrix.NewReporter(n.cfg.KV, n.cfg.Prefix, n.cfg.SelfNodeID, n.matrix, n.cfg.ProbeInterval)
+		n.runWG.Add(1)
+		go func() {
+			defer n.runWG.Done()
+			n.reporter.Run(n.runCtx)
+		}()
+	}
+	if n.cfg.KV != nil {
+		store := config.New(n.cfg.KV, n.cfg.Prefix)
+		n.runWG.Add(1)
+		go func() {
+			defer n.runWG.Done()
+			config.WatchSeconds(n.runCtx, store, types.ConfigProbeIntervalSecond, n.cfg.ProbeInterval, func(d time.Duration) {
+				n.probeInt.Set(d)
+				if n.reporter != nil {
+					n.reporter.SetInterval(d)
+				}
+			}, func(raw string, err error) {
+				log.Printf("embed probe config %q: %v", raw, err)
+			})
+		}()
+	}
+}
+
+// ProbeInterval 返回当前探测与矩阵发布间隔。
+func (n *Node) ProbeInterval() time.Duration {
+	if n.probeInt == nil {
+		return 5 * time.Second
+	}
+	return n.probeInt.Duration()
 }
 
 // Dial 打开到 nodeID:port 的可靠 overlay 连接。
@@ -190,8 +235,11 @@ func (n *Node) dialProxy(ctx context.Context, addr string) (net.Conn, error) {
 // Close 释放 SDK 资源。
 func (n *Node) Close() error {
 	n.mu.Lock()
+	n.closing = true
 	link := n.link
 	n.link = nil
+	linkCancel := n.linkCancel
+	n.linkCancel = nil
 	listeners := n.listeners
 	n.listeners = make(map[string]*listener)
 	packets := n.packets
@@ -204,6 +252,9 @@ func (n *Node) Close() error {
 	n.mu.Unlock()
 	if n.runCancel != nil {
 		n.runCancel()
+	}
+	if linkCancel != nil {
+		linkCancel()
 	}
 	for _, l := range listeners {
 		_ = l.Close()
