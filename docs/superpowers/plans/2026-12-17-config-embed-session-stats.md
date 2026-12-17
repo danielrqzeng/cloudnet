@@ -77,8 +77,11 @@ func TestConfigSchema(t *testing.T) {
 
 另加 `TestStoreDelete`：写入 key、`Delete` 后 `Get` 返回 `ok=false`；再加 `TestStoreSecondsRejectsInvalidKnownValue`。
 `Store.Delete` 必须把底层 `KV.Delete` 的错误原样返回；`TestStoreDelete` 还要覆盖
-不存在的 key（删除幂等、无错误）。`Store.Seconds`/`Int` 对 schema 中的 key 使用
-`Parse`，缺失、空值、未知 key 或非法值都返回调用方给的默认值。
+不存在的 key（删除幂等、无错误）。`Store.Seconds`/`Int` 对 `Definitions` 中的三个
+已知 key 使用 `Parse`；缺失、空值或非法值返回调用方给的默认值。未知 key 保留旧的
+`strconv.Atoi` 兼容解析（现有 `TestStoreInt` 的 `max_hops` 用例必须继续通过），
+不能因未知 key 改成 schema 默认值而破坏兼容。`WatchSeconds` 只接受 `Lookup` 命中的
+key；未知 key 调用 `onInvalid` 后不启动 watch，避免把任意 key 当配置。
 
 - [ ] **Step 2: 运行确认失败**
 
@@ -182,7 +185,7 @@ func TestNodesPageUsesDrainDefaultFromConfig(t *testing.T) {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `go test ./internal/mgr -run 'TestConfigAPI|TestDrainDefault|TestConfigPage' -count=1`
+Run: `go test ./internal/mgr -run 'TestConfigAPI|TestDrainDefault|TestNodesPageUsesDrainDefaultFromConfig' -count=1`
 Expected: FAIL，DELETE 路由和 schema 校验尚不存在。
 
 - [ ] **Step 3: 实现**
@@ -240,8 +243,8 @@ func TestEmbedRegistersByName(t *testing.T) {
 }
 ```
 
-另加：空 Name 回退 `embed-200`；`Name: "a/b"` 返回错误；同名但不同 Index/Type 返回冲突错误。
-补充测试：`SelfNodeID==0` 且选了 Registry 时必须返回错误（仅注入 KV、无 Registry/自有 etcd backend 的兼容模式可跳过注册）；并发两次 `Claim` 同名节点只能成功一次（`ErrNodeClaimed`）；`n.Close()` 后 registry 记录消失；`New` 返回后等待一个已被取消的 setup context，注册仍使用 `runCtx` 存活；注册失败时已打开的 backend 被关闭。Registry 接口新增 `Claim` 后，更新所有测试 fake/实现（含 Memory/Etcd）并运行 `go test ./internal/registry ./pkg/embed`。
+另加：空 Name 回退 `embed-200`；`Name: "a/b"` 返回错误；同名但不同 Index/Type 返回冲突错误；同一 Index/Type 重复 Claim 更新同一记录并接管 lease；旧 registration Close 不会删除新记录。
+补充测试：`SelfNodeID==0` 且选了显式 Registry 或自有 etcd backend 时必须返回错误；无 backend 且无 KV 的本地模式、以及仅注入自定义 KV 无 Registry 的模式可跳过注册并保持现有 embed/e2e 用例通过；并发两个同名但 Index/Type 不同的 `Claim` 只能一个成功（`ErrNodeClaimed`）；`got.Inner.Scheme == "quic"` 且 Inner 地址、Region、ExternalIP、InternalIP、Labels、Service、Access 为空；`n.Close()` 后 registry 记录消失；注册失败时已打开的 backend 被关闭。Registry 接口新增 `Claim` 后，更新所有测试 fake/实现（含 Memory/Etcd）并运行 `go test ./internal/registry ./pkg/embed`。
 
 - [ ] **Step 2: 运行确认失败**
 
@@ -250,28 +253,28 @@ Expected: FAIL，`Config.Name`/`Registry` 和注册逻辑未定义。
 
 - [ ] **Step 3: 实现**
 
-- `embed.Config` 增加 `Name string` 和 `Registry registry.Registry`；`Name` 为空且 `SelfNodeID != 0` 时使用 `embed-<SelfNodeID>`。选择自有 etcd backend 或显式注入 Registry 时，`SelfNodeID==0` 必须返回错误；只有“仅注入 KV”模式可无注册地运行。
+- `embed.Config` 增加 `Name string` 和 `Registry registry.Registry`；`Name` 为空且 `SelfNodeID != 0` 时使用 `embed-<SelfNodeID>`。只有实际存在注册目标（自有 etcd backend 或显式注入 Registry）时，`SelfNodeID==0` 必须返回错误；无 backend/KV 的本地模式、以及仅注入自定义 KV 无 Registry 的模式继续允许无注册运行，以兼容现有 embed 单测、examples/embed 和 e2e reverse 用例。
 - 新增 `registration.go`：
   ```go
   var validName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
   func registrationName(cfg Config) (string, error)
   func (n *Node) register(ctx context.Context) error
   ```
-- `New` 在 backend 打开后设置 `cfg.Registry = owned.Registry()`（若调用方未提供）。不要用 GetNode 后 Register 做冲突检查：给 `registry.Registry` 增加原子 `Claim(ctx, model.NodeRegistration, ttl) (Registration, error)`，定义 `ErrNodeClaimed`。Memory 在锁内检查“key 不存在才创建”；Etcd 用 `Grant` 后在 `Txn` 上比较 `CreateRevision(key)==0` 再 `Put(..., WithLease(leaseID))`，失败即 revoke lease 返回 `ErrNodeClaimed`。保留现有 `Register` 语义给 proxy/endpoint/mgr。
-- embed 调 `Claim(n.runCtx, NodeRegistration{ID: name, Index: SelfNodeID, Type: embed, Inner: ...}, 30*time.Second)`；不能传启动超时 ctx，必须传 Node 自身 `runCtx`（`Close` 时取消），保存 `registry.Registration` 句柄。`ProxyTransport` 为空用 `quic`，并校验为 quic/tcp/ws。`Memory` 是测试/演示后端，TTL 到期不续期；生产 lease 保活由 etcd 的 Registration 负责，测试不要假设 Memory 自动续租。
+- `New` 在 backend 打开后设置 `cfg.Registry = owned.Registry()`（若调用方未提供）。不要用 GetNode 后 Register 做冲突检查：给 `registry.Registry` 增加原子 `Claim(ctx, model.NodeRegistration, ttl) (Registration, error)`，定义 `ErrNodeClaimed`。语义按 spec 2.2：key 不存在则原子创建；已存在且 Index+Type 相同则原子更新同一记录并接管新 lease/TTL（同一节点重启允许）；Index/Type 不同才返回 `ErrNodeClaimed`。Memory 在锁内检查并更新，并让旧句柄 Close/过期不能删除新记录（token/generation）；Etcd 用 `Grant` 后在 `Txn` 上比较现有 value/ModRevision 后 `Put(..., WithLease(newLeaseID))`，冲突/失败即 revoke 新 lease，旧 lease 不再指向该 key。保留现有 `Register` 语义给 proxy/endpoint/mgr。
+- embed 调 `Claim(n.runCtx, NodeRegistration{ID: name, Index: SelfNodeID, Type: embed, Inner: model.Inner{Scheme: transport}}, 30*time.Second)`；`transport` 为有效 `ProxyTransport`（空默认 `quic`，只允许 quic/tcp/ws），Inner 的四个地址、Region、ExternalIP、InternalIP、Labels、Service、Access 必须为空。不能传启动超时 ctx，必须传 Node 自身 `runCtx`（`Close` 时取消），保存 `registry.Registration` 句柄。`Memory` 是测试/演示后端，TTL 到期不续期；生产 lease 保活由 etcd 的 Registration 负责，测试不要假设 Memory 自动续租。
 - `Node` 持有 `registration registry.Registration`；`Close` 在其他清理之后、关闭 backend 之前调用 `registration.Close()`；注册失败时 `New` 返回错误并关闭已打开的 backend。
-- 仅注入 KV 且没有 Registry/自有 etcd backend 时不注册，不报错；`Name` 为空且无注册场景也不生成节点 ID。显式 `Registry` 或自有 backend 且 `SelfNodeID==0` 时失败。
+- 仅注入 KV 且没有 Registry/自有 etcd backend 时不注册，不报错；无 backend/KV/Registry 的本地模式也不注册；`Name` 为空且无注册场景也不生成节点 ID。显式 `Registry` 或自有 backend 且 `SelfNodeID==0` 时失败。
 
 - [ ] **Step 4: 运行测试**
 
 Run: `go test ./pkg/embed -count=1`
-Expected: PASS；不要破坏现有 `TestEmbed...`。
+Expected: PASS；不要破坏 `pkg/embed` 现有测试（`go test ./pkg/embed`）。
 另运行 `go test -race ./pkg/embed ./internal/registry -count=1` 验证并发 Claim 竞态。
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add pkg/embed/embed.go pkg/embed/registration.go pkg/embed/registration_test.go
+git add pkg/embed/embed.go pkg/embed/registration.go pkg/embed/registration_test.go internal/registry/store.go internal/registry/etcd.go internal/registry/memory.go internal/registry/*_test.go
 git commit -m "feat(embed): register named node with lease"
 ```
 
@@ -471,12 +474,13 @@ Expected: FAIL，控制元数据和统计字段未接入。
 - [ ] **Step 3: 实现**
 
 - `ControlRequest` 和 `IngressMeta` 增加 `CreatedAt int64 json:"created_at,omitempty"`；旧客户端缺省为 0。
-- embed `dialVia` 的 CONNECT 请求在发起 dial 时填 `CreatedAt: n.now().Unix()`；endpoint ingress 在外部 TCP `Accept` 成功时立刻取 `createdAt := e.now()` 并把它一路传给 `forwardIngress`，UDP 在首个数据报到达时取时间并传给 `forwardUDP`，都写进 `IngressMeta.CreatedAt`。不能在 EdgeLink 建立后才取时间；缺失/未来超过 300 秒由 `sessionstats.Start` 回退当前时间。
+- 现有时间源：embed 的 `Config.Now`（空则 `time.Now`），endpoint 的 `e.clock.Now()`；实现时用这些现有源（或新增小 helper），不要假设不存在的 `n.now()`/`e.now()` 方法。embed `dialVia` 的 CONNECT 请求在发起 dial 时填 `CreatedAt: n.nowTime().Unix()`；endpoint ingress 在外部 TCP `Accept` 成功时立刻取 `createdAt := e.clock.Now().Unix()` 并把它一路传给 `forwardIngress`，UDP 在首个数据报到达时取时间并传给 `forwardUDP`，都写进 `IngressMeta.CreatedAt`。不能在 EdgeLink 建立后才取时间；缺失/未来超过 300 秒由 `sessionstats.Start` 回退当前时间。
 - `endpoint.Config` 增加 `SessionStats *sessionstats.Collector`；App command 创建 `sessionstats.NewCollector(nodeID)`，启动 `go sessionstats.RunFlusher(ctx, stats, be.Config(), types.DefaultPrefix)`，并赋给 `SessionStats`。
-- 会话回调不能只在 `Traffic != nil` 时走 `bridgeStats`：把条件改为 `if e.cfg.Traffic == nil && e.cfg.SessionStats == nil { bridge(...) } else { bridgeStats(...) }`，否则仅启用 session 统计的配置会静默丢失数据。`bridgeStats` 必须等待反向 goroutine 退出（关闭两侧后 `<-done`），保证最后一块回调先于 `Session.Close()` 完成，不能留下尾块竞态。
+- 会话回调不能只在 `Traffic != nil` 时走 `bridgeStats`：把条件改为 `if e.cfg.Traffic == nil && e.cfg.SessionStats == nil { bridge(...) } else { bridgeStats(...) }`，否则仅启用 session 统计的配置会静默丢失数据。`bridgeStats` 的回调内分别判断 `Traffic != nil` 与 `Session != nil`，不能假定两者同时启用，避免只启用其中一种时 nil panic。`bridgeStats` 必须等待反向 goroutine 退出（关闭两侧后 `<-done`），保证最后一块回调先于 `Session.Close()` 完成，不能留下尾块竞态。
 - TCP ingress：外部 `Accept` 时间先捕获；edge stream 建立后 `Start(createdAt)`，`defer Close()`；`bridgeStats(conn, edge, ...)` 的 `onOut`（embed→external）调用 `AddSelf(1,n)`，`onIn`（external→embed）调用 `AddExternal(1,n)`。
 - TCP CONNECT：`bridgeStats(stream, conn, ...)` 的 `onOut`（写到 stream，目标→embed）调用 `AddExternal(1,n)`，`onIn`（写到 conn，embed→目标）调用 `AddSelf(1,n)`；只有 `Connect`/桥接成功后才 `Start(req.CreatedAt)`，并在两个方向都结束后 `Close()`。
-- UDP：`udpFlow` 增加 `session *sessionstats.Session`；首个数据报成功 `WriteFrame(TypeDatagram)` 后才 `Start` 并计入首个 external 包，首包写失败不创建 session。`forwardUDP` 的后续数据报计入 external，`readUDPFlow` 读 embed 的每个数据报计入 self，`readUDPFlow` 的 defer 中 `Close()`（lease release/drain 关闭 stream 时也覆盖）。`serveDatagramStream(stream, conn)` 读 stream→写 conn 计 self，读 conn→写 stream 计 external；桥接结束也同步等待两个方向后再 Close。
+- UDP ingress：`udpFlow` 增加 `session *sessionstats.Session`；首个数据报成功 `WriteFrame(TypeDatagram)` 后才 `Start` 并计入首个 external 包，首包写失败不创建 session。`forwardUDP` 的后续数据报计入 external，`readUDPFlow` 读 embed 的每个数据报计入 self，`readUDPFlow` 的 defer 中 `Close()`（lease release/drain 关闭 stream 时也覆盖）。
+- UDP CONNECT：`ControlConnect` 成功（`resp.OK && conn != nil` 且已写控制响应）后，用 `req.CreatedAt` 调用 `SessionStats.Start`；把会话传入改造后的 `serveDatagramStream(stream, conn, session)`，该函数读 stream→conn 成功写 UDP 后 `AddSelf`，读 conn→stream 成功写帧后 `AddExternal`（回调对 nil session 保护）。函数必须等待两个方向都退出后由调用方 `Close()`，不能在 `serveDatagramStream` 返回前留下尾部 goroutine；`e.cfg.SessionStats == nil` 时传 nil。补 `TestUDPConnectSessionStats` 覆盖成功建立、双向计数和关闭。
 - 会话归创建桶，不按关闭时间滚桶；失败/未建立数据通道的尝试不创建 session。
 - 保留现有 `Traffic` (5 分钟本地入站/出站) 统计，不合并两套数据。
 
@@ -525,7 +529,7 @@ Expected: FAIL，`SetStat`/`stat` handler 不存在。
 - [ ] **Step 3: 实现**
 
 - `Server` 增加 `statKV configstore.KV`、`statPrefix string`、`SetStat(kv,prefix)`；`internal/app/mgr/command.go` 调用 `SetStat(be.Config(), types.DefaultPrefix)`。
-- 新增 `GET /api/v1/stat`（登录后可读）；解析 `{prefix}/stat/{bucket}/{nodeID}/{type}` 和 JSON，`type` 只能是 session/self/external；支持 `from`/`to`/`day`/`hour`/`node`。**服务端按 `(bucket,nodeID)` 合并三类记录**，响应 `rows` 每项含 `bucket`、`time`、`node_id`、`session_created`、`session_closed`、`self_packets`、`self_bytes`、`external_packets`、`external_bytes`；同时返回 `timezone`。不要返回三类分离记录让页面自行 pivot；按 UTC 桶计算，按请求时区归入 `day`/`hour`，并为时区边界写测试。
+- 新增 `GET /api/v1/stat`（登录后可读）；解析 `{prefix}/stat/{bucket}/{nodeID}/{type}` 和 JSON，`type` 只能是 session/self/external；支持 `from`/`to`/`day`/`hour`/`node`/`type`。**服务端按 `(bucket,nodeID)` 合并三类记录**，响应 `rows` 每项含 `bucket`、`time`、`node_id`、`session_created`、`session_closed`、`self_packets`、`self_bytes`、`external_packets`、`external_bytes`；同时返回 `timezone`。不要返回三类分离记录让页面自行 pivot；按 UTC 桶计算，按请求时区归入 `day`/`hour`，并为时区边界写测试。`type` 过滤规则：指定时只返回该类型非空的 bucket/node 行，并把其他类型的字段置零/省略（session 行保留 session 字段、self 行保留 self 字段等），非法 type 返回 400；不指定时返回完整合并行。
 - `sessionsUI` 改用新页面：日期/小时筛选（沿用流量页时区交互）、节点过滤、5 分钟桶表格；列显示时间、endpoint、session created/closed、self packets/bytes、external packets/bytes。无数据时显示空状态。保留旧 `/api/v1/sessions` 和旧 SQLite API，不删除。
 - 页面中的 endpoint 显示用 `endpoint-<id>`；节点过滤可从 `/api/v1/nodes` 获取。
 
@@ -586,9 +590,9 @@ Expected: FAIL，没有 config watcher。
 - [ ] **Step 3: 实现**
 
 - 不要只改 `leaseTTL` 字段：现有 Reporter 只在申请时 Grant，KeepAliveOnce 只会把 TTL 重置为**原租约 TTL**，间隔从 5s 升到 60s 会让旧 15s 租约过期；字段还会与 watcher 竞态。给 `matrix.Reporter` 加 `mu sync.Mutex`、`wake chan struct{}`、`grantedTTL time.Duration`；`SetInterval(d)` 只更新由锁保护的 `interval= d`、`leaseTTL=3*d` 并关闭/重建 wake。`Run` 用可唤醒 timer，Wake 后立即执行一次 `publish` 再 reset 到当前间隔。`publish` 发现 `lease != nil && grantedTTL != leaseTTL` 时先 `Revoke` 旧 lease，再用新 TTL `Grant`；Grant→KeepAlive→Put 与 `SetInterval` 并发安全。保留 `NewReporter` 签名，调用方初始 `interval` 传当前探测间隔；测试必须覆盖 5s→60s 增长及 race。
-- `endpoint.New` 不能把 `ProbeInterval<=0` 留给 `probe.NewInterval`：New 内归一化为 `5*time.Second`，`Prefix` 为空归一化为 `types.DefaultPrefix`。`Endpoint` 持有 `probeInt *probe.Interval`（或等价的可唤醒间隔）；`runEdges` 的固定 ticker 改成 `select` interval `Duration()` 和 `Wake()`，默认保持 5s，不能用 `Raw()` 构造 timer。`Endpoint` 创建 reporter 时传初始间隔，`config.WatchSeconds(ctx, store, types.ConfigProbeIntervalSecond, localDefault, func(d){ probeInt.Set(d); reporter.SetInterval(d) }, warn)` 监听；删除 key 恢复 `localDefault`（5s），非法值忽略并限频警告。
-- `pkg/embed`：Node 持有 `probeInt *probe.Interval` 和一个 **Node 级** `reporter *matrix.Reporter`。New 后（有 `KV` 且 `SelfNodeID!=0`）启动一个 reporter 到 `runCtx`；`ensureLink` 每次成功只启动一个绑定当前 link 的 `probe.NewDynamic(link,...,probeInt)`，用 link 子 ctx（link 替换/关闭时 cancel 并等待 probe 退出），**不要每次重连都 new 一个 reporter**。`probeInt` 和 reporter 的 `SetInterval` 都由同一个 `config.WatchSeconds` 观察器更新；删除恢复 cfg 初始本地探测间隔、非法值忽略并限频警告；`Close` 取消 runCtx 并等待 reporter/probe/watcher 全退出。reporter 不能只在 HelloAck 后创建，否则断链重连会重复租约和 goroutine。
-- proxy 也使用同一 `config.WatchSeconds`：把 `internal/proxy/proxy.go` 现有 `watchSeconds` 的 `strconv.Atoi` 解析改为 `config.Parse`（schema 校验），channel 关闭后重订阅；删除恢复 proxy 初始本地间隔；`Proxy` 持有 reporter 引用，配置变更同时调用 `reporter.SetInterval`，并保证 `Run` 内先创建 reporter 再启动 watcher，避免竞态。非法存量和非法更新都要限频警告，且不能生效。
+- `endpoint.New` 不能把 `ProbeInterval<=0` 留给 `probe.NewInterval`：New 内归一化为 `5*time.Second`，`Prefix` 为空归一化为 `types.DefaultPrefix`。`Endpoint` 持有 `probeInt *probe.Interval`（或等价的可唤醒间隔）；`runEdges` 的固定 ticker 改成 `select` interval `Duration()` 和 `Wake()`，默认保持 5s，不能用 `Raw()` 构造 timer。`Endpoint` 创建 reporter 时传初始间隔；仅当 `cfg.KV != nil` 时用 `store := config.New(cfg.KV, cfg.Prefix)` 启动 `config.WatchSeconds(ctx, store, types.ConfigProbeIntervalSecond, localDefault, func(d){ probeInt.Set(d); if reporter != nil { reporter.SetInterval(d) } }, warn)`；删除恢复 `localDefault`（5s），非法值忽略并限频警告。当 `Matrix==nil` 时 reporter 为 nil，watcher 仍只更新 probe，不能解引用。
+- `pkg/embed`：Node 持有 `probeInt *probe.Interval` 和一个 **Node 级** `reporter *matrix.Reporter`。仅当 `KV != nil && SelfNodeID != 0 && Matrix != nil` 时 New 后启动一个 reporter 到 `runCtx`；无 `Matrix` 时 reporter 为 nil，watcher 仍可更新 probe 间隔但不能解引用。仅当 `cfg.KV != nil` 时用 `store := config.New(cfg.KV, cfg.Prefix)` 启动 `config.WatchSeconds(runCtx, store, types.ConfigProbeIntervalSecond, localDefault, func(d){ probeInt.Set(d); if reporter != nil { reporter.SetInterval(d) } }, warn)`。`ensureLink` 每次成功只启动一个绑定当前 link 的 `probe.NewDynamic(link,...,probeInt)`，用 link 子 ctx（link 替换/关闭时 cancel 并等待 probe 退出），**不要每次重连都 new 一个 reporter**。删除恢复 cfg 初始本地探测间隔、非法值忽略并限频警告；`Close` 取消 runCtx 并等待 reporter/probe/watcher 全退出。reporter 不能只在 HelloAck 后创建，否则断链重连会重复租约和 goroutine。
+- proxy 也使用同一 `config.WatchSeconds`：把 `internal/proxy/proxy.go` 现有 `watchSeconds` 的 `strconv.Atoi` 解析改为 `config.Parse`（schema 校验），channel 关闭后重订阅；删除恢复 proxy 初始本地间隔；`Proxy` 持有 reporter 引用，**仅 `probe_interval_second` 的变更**同时调用 `reporter.SetInterval`，并保证 `Run` 内先创建 reporter 再启动 watcher，避免竞态。`path_probe_interval_second` 只更新 path 探测定时器，绝不能改变 reporter/leaseTTL。**reporter 为 nil 时**（现有 `ConfigStore!=nil && KV==nil` 测试场景）只更新 `probe.Interval`，不能解引用 nil；endpoint/embed watcher 同样只在 KV 存在时启动。非法存量和非法更新都要限频警告，且不能生效。
 - `matrix.NewReporter` 的调用方保持兼容，新增加 `SetInterval` 方法用于热更新；所有 reporter 调用方（proxy、endpoint、embed）都使用它，不能只更新 `probe.Interval` 而让租约 TTL 留在旧值。
 
 - [ ] **Step 4: 运行测试**
@@ -643,7 +647,7 @@ Expected: 全部 PASS。若 `make verify` 受当前运行中的本地栈端口�
 - [ ] **Step 5: 提交**
 
 ```bash
-git add internal/app/proxy/command.go internal/proxy/proxy.go docs/configuration.md docs/mgr-operations.md docs/mgr-topology.md README.md configs/mgr.yaml
+git add internal/app/proxy/command.go internal/proxy/proxy.go internal/proxy/proxy_test.go docs/configuration.md docs/mgr-operations.md docs/mgr-topology.md docs/session-metrics.md README.md configs/mgr.yaml
 git commit -m "chore: stop proxy session sink and document new telemetry"
 ```
 
