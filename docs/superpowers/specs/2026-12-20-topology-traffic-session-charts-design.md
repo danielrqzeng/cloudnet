@@ -69,6 +69,8 @@
 - 无节点注册记录、无法判断外网模式的合成 embed 节点不显示；proxy 节点仍需有注册记录或已有拓扑链路信息时才显示。
 - 一条边只有在 `From` 和 `To` 都在可见节点集合中时才保留；指向 mgr、普通 embed 或不可见合成节点的边被过滤。
 - 服务端使用统一角色判定函数（`capability` / `proxy` / `gateway` / `hidden`）过滤节点和生成 Mermaid；前端按注册节点的 `service` 模式计算列角色，不再仅按 ID 段猜测 embed 列。保留现有 `NodeRegistration` JSON 结构，不新增额外角色字段；`capability` 徽标根据服务模式计算。
+- 前端必须新增只按 `service[].effective mode` 判定的角色函数，不能直接复用当前 `isGatewayNode`（它把 `access` 也算作网关，且 `isCapabilityNode` 在网关节点上为 false，会错误隐藏 Access-only embed 和双标记节点）。`topology_ui.go` 的 `layerOf`/计数、`topology.js` 的列布局和 `pair.same` 都必须改用该角色函数。
+- 同时有监听和能力标记的节点在节点右上角使用一行标签 `网关·能力`（或等价的不重叠排布），不得把两个标签画在同一坐标；普通网关只显示 `网关`，纯能力节点只显示 `能力`。
 - API 的 `edges` 保留可见节点之间的全部原始边（包括失败方向和同列边）；页面标题计数和右侧明细表继续沿用现有规则，只显示成功的跨列边，同列边通过点击节点的邻居卡片展示。`linkStyle` 颜色仍按节点 `type`（embed/proxy），不因列角色改变。
 - `Version`、`GeneratedAt`、`Edges` JSON 结构和排序保持稳定，便于现有表格和测试复用。
 
@@ -97,18 +99,18 @@
 
 ### 数据与图表
 
-- 使用现有 `GET /api/v1/traffic?tz=...&day=...&hour=...` 返回的 `buckets`，客户端按 `bucket` 过滤当前桶，按 `Node` 汇总 `Direction=in/out` 的 `Packets` 和 `Bytes`。
+- 使用现有 `GET /api/v1/traffic?tz=...&day=...&hour=...` 返回的 `buckets`，复用 `loadHour` 已按本地分钟归入的 `slots`；选中桶的点集合取 `slots[selSlot].points`（每个点自带 bucket），再按 `Node` 汇总 `Direction=in/out` 的 `Packets` 和 `Bytes`。日期、小时边界继续由现有 API 按请求时区解释，跨夏令时日期/小时的处理沿用现有行为，不在本次扩大范围。
 - 面板并排两张横向柱图：
   - 左图：字节数（`Bytes`）。
   - 右图：包数（`Packets`）。
 - 每张图每个节点一行，包含入站和出站两组横向柱；入站使用现有 teal，出站使用现有 amber，图例明确标注。
 - 每根柱末端显示格式化后的数值（字节使用现有 `fmtBytes`，包数显示整数）；保留 `<title>` 或等价 tooltip 提供完整数值。
-- 节点显示名使用注册表 `NodeRegistration.ID`（按 `index` 映射）；流量页在加载时请求 `/api/v1/nodes` 取得该映射，取不到注册表或节点未注册时回退数值 ID。该映射只用于新增的节点流量图，现有 5 分钟明细表的 `node_label` 保持不变；同一节点在两张图中保持相同顺序。会话节点柱图使用同一规则，由 `/api/v1/session-nodes` 的 `node_label` 返回注册表 ID，未注册或节点名缺失时回退数值 ID。
+- 节点显示名使用注册表 `NodeRegistration.ID`（按 `index` 映射）；流量页在加载时请求 `/api/v1/nodes` 取得该映射，只使用 `registered === true` 的节点（忽略 `synthetic` 合成节点），取不到注册表、节点未注册或名字为空时回退数值 ID。该映射只用于新增的节点流量图，现有 5 分钟明细表的 `node_label` 保持不变；同一节点在两张图中保持相同顺序。会话节点柱图使用同一规则，由 `/api/v1/session-nodes` 的 `node_label` 返回注册表 ID，未注册或节点名缺失时回退数值 ID。
 - 过滤规则：`inBytes + outBytes === 0 && inPackets + outPackets === 0` 的节点不显示。
 - 图表按总字节数从高到低排序，相同值按节点 ID 升序；桶内没有节点流量时显示空状态“该 5 分钟桶没有节点流量”，不绘制空坐标轴。
 - 两图独立缩放（字节图按最大字节数、包图按最大包数），不共享纵轴数值。
 - 在 768px 以下两张图纵向堆叠；1440px 保持并排；图表内部使用响应式宽度，不引入页面级横向滚动。
-- 加载与错误状态：加载选中小时或切换桶时，先在“节点流量”小节显示加载中；当前桶没有节点流量时显示空状态；`/api/v1/traffic` 请求失败时清空旧柱图，并在该小节显示本地化加载失败信息，不能让上一桶的柱子残留。它不影响热力图/5 分钟明细各自已有的错误展示。
+- 加载与错误状态：仅在 `/api/v1/traffic?hour=...` 请求在途时显示“节点流量”加载中；点击 5 分钟桶是从已加载的 `hourData` 同步重绘，不伪造加载态或闪烁。当前桶没有节点流量时显示空状态；`/api/v1/traffic` 请求失败时清空旧柱图，并在该小节显示本地化加载失败信息，不能让上一桶的柱子残留。它不影响热力图/5 分钟明细各自已有的错误展示。
 
 ## 会话页设计
 
@@ -119,9 +121,10 @@
 - 顶部“节点”下拉框继续只筛选下方的会话桶表，不传入节点柱图 API；柱图始终展示该时间窗所有产生/处理节点，保证 `embed-201` 这类目标节点也能显示。
 - 刷新契约：
   - 页面首次加载：初始化顶部日期/小时/节点筛选，加载会话桶表和节点会话柱图；逐会话明细按自身筛选条件独立加载。
-  - 点击顶部“查询”或页头“刷新”、以及切换时区：用当前顶部日期/小时重新请求会话桶表和节点会话柱图；不得重置或重新加载逐会话明细自身的搜索、起止时间和结果。
+  - 点击顶部“查询”或页头“刷新”：用当前顶部日期/小时重新请求会话桶表和节点会话柱图；不得重置或重新加载逐会话明细自身的搜索、起止时间和结果。
   - 点击逐会话明细自己的“查询”或“刷新”：只刷新逐会话明细表，不改变顶部筛选、会话桶表或节点会话柱图。
   - 节点会话柱图不依赖逐会话明细请求是否成功；会话桶表和柱图各自显示错误，不清空明细，也不让明细错误遮住柱图。
+  - 时区切换沿用共享导航的现有行为：`mgrSetTZ` 写入时区 cookie 后整页 `location.reload()`，会话页重新初始化顶部筛选、并按 URL/默认值重新加载会话桶表、节点会话柱图和逐会话明细；本次不修改共享 nav widget，也不要求跨 reload 保留明细筛选或结果。
 
 ### 统计口径
 
@@ -151,7 +154,7 @@ type NodeSessionCount struct {
 func (s *Store) AggregateNodes(ctx context.Context, since, until int64) ([]NodeSessionCount, error)
 ```
 
-- 查询 `session_details` 中 `Start` 落在 `[since, until)` 的 JSON 记录；可用 SQLite `json_extract` 过滤后解码，最终结果在 Go 侧按节点聚合。当前 telemetry 表没有 `Start` 索引，预期日数据量在数千到数万条内可接受整日扫描；实现不修改表结构，若后续数据规模明显增长再单独评估索引或预聚合，不在本次范围内。
+- 查询 `session_details` 中 `Start` 落在 `[since, until)` 的 JSON 记录；SQL 过滤必须同时保护 `json_valid(record)`（例如 `json_valid(record) AND CAST(json_extract(record,'$.start') AS INTEGER) >= ?`），并在 Go 侧跳过解码失败或非法记录，避免一条坏 JSON 让整次聚合报错。当前 telemetry 表没有 `Start` 索引，预期日数据量在数千到数万条内可接受整日扫描；实现不修改表结构，若后续数据规模明显增长再单独评估索引或预聚合，不在本次范围内。
 - 返回按 `NodeID` 升序的结果；无记录返回空切片。
 - 不改变现有表结构、写入逻辑和 `List`/`Find` 契约。
 - 新增 mgr API（与现有 API 相同鉴权）：
@@ -194,13 +197,14 @@ GET /api/v1/session-nodes?tz=Asia%2FShanghai&day=2026-12-20&hour=12
 - 新增文案必须同时提供中文和英文映射：三列标题、能力/网关标记、节点流量标题与图例、节点会话标题与图例、空状态、完成会话口径说明、加载失败提示。
 - 静态 HTML 页面文案通过 `internal/mgr/i18n.go` 的 `localizeHTML` 文案对提供中英文；JS 动态生成的图表标签/空状态/错误文案沿用现有 `window.__MGR_LANG__ === 'en' ? ... : ...` 三元方式（与 `topology.js`/`traffic_ui.go` 一致）。
 - 继续使用现有 framed-sheet/浅色表格视觉 token（`--accent`/`--chart-1` 等）和原生 SVG/HTML/CSS，不引入新依赖。
-- Go 和 JS 的角色判定分别实现，但必须共享同一组表驱动用例（省略 mode、listen、capability、listen+capability、仅 internalTraffic、mgr、未知节点），防止两端漂移。
+- Go 和 JS 的角色判定分别实现；Go 使用表驱动测试覆盖省略 mode、listen、capability、listen+capability、仅 internalTraffic、mgr、未知节点，JS 使用页面/浏览器断言覆盖 Access-only embed、双标记节点和隐藏 mgr 等关键分支，防止两端漂移；不新增 JS 测试运行器。
 - 图表元素加入稳定的 `id`/class，便于页面测试和无障碍标签（`aria-label` 或标题）。
 
 ## 涉及文件（实现计划参考）
 
 - `internal/mgr/topology.go`：可见节点/角色过滤、边过滤、Mermaid 三组、节点响应字段。
 - `internal/mgr/assets/topology.js`：三列顺序、隐藏 mgr、角色着色/标记、同层/跨层交互与计数。
+- `internal/mgr/topology_ui.go`：角色驱动的 `layerOf`/摘要计数与同层边过滤（不能再按 ID 段 `topologyType` 计算）。
 - `internal/mgr/traffic_ui.go`：节点流量小节、当前桶状态、双指标横向柱图、响应式布局和 i18n 文案。
 - `internal/mgr/pages.go`：会话页节点会话小节、筛选联动、查询与错误/空状态。
 - `internal/mgr/session_nodes.go`（或同包等价文件）与 `internal/mgr/server.go`：新增 `/api/v1/session-nodes` 路由及 handler。
