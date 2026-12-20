@@ -2,7 +2,7 @@
 
 日期：2026-12-20
 
-状态：用户已确认设计（2026-12-20），待 spec review。
+状态：用户已确认设计（2026-12-20）；spec review 通过（2026-12-20）。
 
 ## 目标
 
@@ -22,7 +22,7 @@
 
 ### 节点角色
 
-- 所有模式判断使用 effective mode：`ServiceCapability.EffectiveMode()` 为空时等同于 `listen`，与 `internal/types/config.go`、`pkg/embed` 的网关启动逻辑及 `internal/mgr/assets/topology.js` 的 `isGatewayNode` 保持一致。
+- 所有模式判断使用 effective mode：`ServiceCapability.EffectiveMode()` 为空时等同于 `listen`，与 `internal/types/config.go`、`pkg/embed` 的网关启动逻辑一致。现有 `internal/mgr/assets/topology.js` 的 `isGatewayNode` 只共享“空 mode 视为 listen”的默认语义；它的 Access 逻辑和角色分类不能复用，必须按下面的外网角色规则重新实现。
 - `embed-能力`：声明了 `externalTraffic`，且所有 `externalTraffic` 服务的 effective mode 都是 `capability` 的 embed。
 - `embed-外网`：声明了 `externalTraffic`，且至少有一个 `externalTraffic` 服务的 effective mode 是 `listen`（包括省略 `mode`）的 embed 网关。
 - 没有 `externalTraffic` 的普通 embed 不出现在拓扑中。
@@ -48,7 +48,7 @@
 3. `embed-外网`：网关节点，节点标记“网关”；同时具备能力的节点额外带“能力”标记。
 
 - 节点仍只显示数值 ID；完整名称由 `title`、点击后的详情和右侧明细表提供。
-- 三列始终按上述顺序布局；没有节点的列仍保留列标题和空槽位。
+- 三列始终按上述顺序布局；没有节点的列仍保留列标题和空槽位。所有可见节点都为空时仍保留三列空槽，并在图表区域显示本地化“暂无可见节点”提示，不绘制边。
 - 移除 mgr 分组、图例中的 mgr 颜色/项、mgr 节点和 mgr 相关合成节点。
 - 顶部“节点数 / 可用边数 / 图中条数”和行详情只统计过滤后的可见节点与可见边。
 - 保留现有同层连接不画线、点击节点后显示邻居卡片、RTT 数字贴边和按源类型着色的规则。新的列分组不等同于节点 type，连线分组按列角色计算。
@@ -77,7 +77,7 @@
 ### Mermaid Markdown
 
 - 使用三个分组：`g_capability`（`embed-能力`）、`g_proxy`（`proxy`）、`g_gateway`（`embed-外网`）。
-- 节点标签仍是 ID；gateway 同时具备能力时在标签或 Mermaid class 中表达能力标记。
+- 节点基础标签仍是数字 ID；gateway 同时具备能力时通过 Mermaid `classDef`/`class` 附加 `gateway` 与 `capability` 样式，不把角色文字拼进节点 ID，避免标签歧义。
 - 不生成 mgr 分组、mgr 节点、mgr 边或普通 embed 分组。
 - 保留每条有向边的 RTT 标签、`linkStyle` 源类型颜色和失败方向不标耗时的现有规则。
 
@@ -163,7 +163,7 @@ func (s *Store) AggregateNodes(ctx context.Context, since, until int64) ([]NodeS
 GET /api/v1/session-nodes?tz=Asia%2FShanghai&day=2026-12-20&hour=12
 ```
 
-- `tz` 缺省使用页面默认时区；`day` 必须为 `YYYY-MM-DD`；`hour` 可省略或为 `0..23`，非法值返回 400。
+- `tz` 缺省使用页面默认时区；`day` 必填且必须为 `YYYY-MM-DD`，缺失或非法返回 400；`hour` 可省略或为空字符串（视为全天，响应省略 `hour`），非空时必须为 `0..23`，非法值返回 400。
 - 响应示例：
 
 ```json
@@ -197,7 +197,7 @@ GET /api/v1/session-nodes?tz=Asia%2FShanghai&day=2026-12-20&hour=12
 - 新增文案必须同时提供中文和英文映射：三列标题、能力/网关标记、节点流量标题与图例、节点会话标题与图例、空状态、完成会话口径说明、加载失败提示。
 - 静态 HTML 页面文案通过 `internal/mgr/i18n.go` 的 `localizeHTML` 文案对提供中英文；JS 动态生成的图表标签/空状态/错误文案沿用现有 `window.__MGR_LANG__ === 'en' ? ... : ...` 三元方式（与 `topology.js`/`traffic_ui.go` 一致）。
 - 继续使用现有 framed-sheet/浅色表格视觉 token（`--accent`/`--chart-1` 等）和原生 SVG/HTML/CSS，不引入新依赖。
-- Go 和 JS 的角色判定分别实现；Go 使用表驱动测试覆盖省略 mode、listen、capability、listen+capability、仅 internalTraffic、mgr、未知节点，JS 使用页面/浏览器断言覆盖 Access-only embed、双标记节点和隐藏 mgr 等关键分支，防止两端漂移；不新增 JS 测试运行器。
+- Go 和 JS 的角色判定分别实现；Go 使用表驱动测试覆盖省略 mode、listen、capability、listen+capability、仅 internalTraffic、mgr、未知节点；JS 关键分支（Access-only embed、双标记节点、隐藏 mgr、为空的三列）使用无头 Chrome 脚本化验收并在截图中检查，不新增 JS 测试运行器；`node --check` 只作为语法检查。
 - 图表元素加入稳定的 `id`/class，便于页面测试和无障碍标签（`aria-label` 或标题）。
 
 ## 涉及文件（实现计划参考）
