@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -155,9 +156,26 @@ func TestDecodeRequestAllowsEmptyObjectData(t *testing.T) {
 	}
 }
 
-func TestDecodeRequestAllowsNilDestination(t *testing.T) {
-	if _, err := DecodeRequest([]byte(`{"request_id":"req-1","time":1,"data":{}}`), nil); err != nil {
-		t.Fatalf("DecodeRequest() with nil destination error = %v", err)
+func TestDecodeRequestRejectsInvalidDestination(t *testing.T) {
+	var nilPointer *testPayload
+	tests := []struct {
+		name string
+		dst  any
+	}{
+		{name: "nil destination", dst: nil},
+		{name: "non-pointer destination", dst: testPayload{}},
+		{name: "typed nil pointer destination", dst: nilPointer},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := DecodeRequest([]byte(validRequestBody), tt.dst)
+			if err == nil {
+				t.Fatal("DecodeRequest() = nil error, want invalid destination error")
+			}
+			if !strings.Contains(err.Error(), "destination") {
+				t.Fatalf("DecodeRequest() error = %v, want error mentioning destination", err)
+			}
+		})
 	}
 }
 
@@ -248,6 +266,30 @@ func TestDecodeResponseFailure(t *testing.T) {
 	}
 	if apiErr.Error() == "" {
 		t.Fatal("Error() = empty string")
+	}
+}
+
+func TestDecodeResponseRejectsInvalidDestination(t *testing.T) {
+	body := []byte(`{"code":0,"msg":"","request_id":"req-2","time":1766500000123,"data":{"name":"alpha","count":2}}`)
+	var nilPointer *testPayload
+	tests := []struct {
+		name string
+		dst  any
+	}{
+		{name: "nil destination", dst: nil},
+		{name: "non-pointer destination", dst: testPayload{}},
+		{name: "typed nil pointer destination", dst: nilPointer},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := DecodeResponse(body, tt.dst)
+			if err == nil {
+				t.Fatal("DecodeResponse() = nil error, want invalid destination error")
+			}
+			if !strings.Contains(err.Error(), "destination") {
+				t.Fatalf("DecodeResponse() error = %v, want error mentioning destination", err)
+			}
+		})
 	}
 }
 

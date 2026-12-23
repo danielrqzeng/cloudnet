@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -91,9 +92,9 @@ func EncodeRequest(data any) ([]byte, error) {
 }
 
 // DecodeRequest validates a request envelope and decodes its data object into
-// dst. A nil dst validates the envelope without decoding data. On validation
-// errors the partially decoded Request is returned alongside the error so
-// callers can echo its request_id.
+// dst, which must be a non-nil pointer. On validation errors the partially
+// decoded Request is returned alongside the error so callers can echo its
+// request_id.
 func DecodeRequest(body []byte, dst any) (Request, error) {
 	var req Request
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -108,18 +109,16 @@ func DecodeRequest(body []byte, dst any) (Request, error) {
 	if err := validateDataObject(req.Data); err != nil {
 		return req, fmt.Errorf("api: decode request: %w", err)
 	}
-	if dst != nil {
-		if err := json.Unmarshal(req.Data, dst); err != nil {
-			return req, fmt.Errorf("api: decode request data: %w", err)
-		}
+	if err := decodeData(req.Data, dst); err != nil {
+		return req, fmt.Errorf("api: decode request data: %w", err)
 	}
 	return req, nil
 }
 
 // DecodeResponse validates a response envelope and decodes its data object into
-// dst. A nil dst validates the envelope without decoding data. A non-zero code
-// returns an *Error and leaves dst untouched; callers remain responsible for
-// comparing the HTTP status with the envelope code.
+// dst, which must be a non-nil pointer. A non-zero code returns an *Error and
+// leaves dst untouched; callers remain responsible for comparing the HTTP
+// status with the envelope code.
 func DecodeResponse(body []byte, dst any) error {
 	var resp Response
 	if err := json.Unmarshal(body, &resp); err != nil {
@@ -131,10 +130,29 @@ func DecodeResponse(body []byte, dst any) error {
 	if err := validateDataObject(resp.Data); err != nil {
 		return fmt.Errorf("api: decode response: %w", err)
 	}
-	if dst != nil {
-		if err := json.Unmarshal(resp.Data, dst); err != nil {
-			return fmt.Errorf("api: decode response data: %w", err)
-		}
+	if err := decodeData(resp.Data, dst); err != nil {
+		return fmt.Errorf("api: decode response data: %w", err)
+	}
+	return nil
+}
+
+func decodeData(raw json.RawMessage, dst any) error {
+	if err := validateDestination(dst); err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, dst)
+}
+
+func validateDestination(dst any) error {
+	v := reflect.ValueOf(dst)
+	if !v.IsValid() {
+		return fmt.Errorf("destination must be a non-nil pointer, got nil")
+	}
+	if v.Kind() != reflect.Pointer {
+		return fmt.Errorf("destination must be a pointer, got %s", v.Type())
+	}
+	if v.IsNil() {
+		return fmt.Errorf("destination must be a non-nil pointer, got nil %s", v.Type())
 	}
 	return nil
 }
