@@ -45,6 +45,7 @@
 | `/cloudnet/mgr/assets/topology.js` | 拓扑前端脚本 |
 | `/cloudnet/mgr/assets/traffic.js` | 流量前端脚本 |
 | `/cloudnet/mgr/assets/sessions.js` | 会话前端脚本 |
+| `/cloudnet/mgr/assets/api.js` | 共享的 POST 信封/认证/错误处理前端 helper |
 
 页面页面内链接、脚本内的 fetch 地址、登录跳转和 `mgr_next` 都必须使用新前缀。`/` 不再提供页面，
 访问 `/cloudnet/mgr` 时按现有方式跳转到登录页或概览页。
