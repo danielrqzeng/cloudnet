@@ -71,7 +71,7 @@ func fetchCRL(ctx context.Context, url, token string) ([]byte, error) {
 		if errors.As(decodeErr, &apiErr) && apiErr.Msg != "" {
 			return nil, fmt.Errorf("crl status %s: %s", resp.Status, apiErr.Msg)
 		}
-		return nil, fmt.Errorf("crl status %s: %s", resp.Status, strings.TrimSpace(string(raw)))
+		return nil, fmt.Errorf("crl status %s: %s", resp.Status, clipCRLDiagnostic(raw))
 	}
 	if decodeErr != nil {
 		return nil, fmt.Errorf("crl response: %w", decodeErr)
@@ -439,4 +439,14 @@ func clearWildcard(addr string) string {
 		return ""
 	}
 	return addr
+}
+
+const maxCRLDiagnosticBody = 4096
+
+func clipCRLDiagnostic(body []byte) string {
+	text := strings.TrimSpace(string(body))
+	if len(text) > maxCRLDiagnosticBody {
+		text = text[:maxCRLDiagnosticBody] + "..."
+	}
+	return text
 }

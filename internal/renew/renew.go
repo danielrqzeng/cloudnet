@@ -141,7 +141,7 @@ func Once(ctx context.Context, cfg Config) (bool, error) {
 		if errors.As(decodeErr, &apiErr) && apiErr.Msg != "" {
 			return false, fmt.Errorf("renew failed: %s: %s", resp.Status, apiErr.Msg)
 		}
-		return false, fmt.Errorf("renew failed: %s: %s", resp.Status, strings.TrimSpace(string(raw)))
+		return false, fmt.Errorf("renew failed: %s: %s", resp.Status, clipDiagnostic(raw))
 	}
 	if decodeErr != nil {
 		return false, fmt.Errorf("renew response: %w", decodeErr)
@@ -194,4 +194,14 @@ func writeAtomic(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+const maxDiagnosticBody = 4096
+
+func clipDiagnostic(body []byte) string {
+	text := strings.TrimSpace(string(body))
+	if len(text) > maxDiagnosticBody {
+		text = text[:maxDiagnosticBody] + "..."
+	}
+	return text
 }

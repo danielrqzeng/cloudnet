@@ -188,7 +188,7 @@ func (s *Server) reportTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var rec sessiontelemetry.Record
-	if !s.readAPI(w, r, &rec) {
+	if !s.readAPIWithLimit(w, r, &rec, 4<<20) {
 		return
 	}
 	if rec.NodeID != node.Registration.Index {

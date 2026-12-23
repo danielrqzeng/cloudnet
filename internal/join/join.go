@@ -128,7 +128,7 @@ func Run(ctx context.Context, cfg Config) error {
 		if errors.As(decodeErr, &apiErr) && apiErr.Msg != "" {
 			return fmt.Errorf("join failed: %s: %s", resp.Status, apiErr.Msg)
 		}
-		return fmt.Errorf("join failed: %s: %s", resp.Status, strings.TrimSpace(string(raw)))
+		return fmt.Errorf("join failed: %s: %s", resp.Status, clipDiagnostic(raw))
 	}
 	if decodeErr != nil {
 		return fmt.Errorf("join response: %w", decodeErr)
@@ -170,4 +170,14 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	}
 	return os.WriteFile(filepath.Join(cfg.StateDir, "node-key.pem"), keyPEM, 0o600)
+}
+
+const maxDiagnosticBody = 4096
+
+func clipDiagnostic(body []byte) string {
+	text := strings.TrimSpace(string(body))
+	if len(text) > maxDiagnosticBody {
+		text = text[:maxDiagnosticBody] + "..."
+	}
+	return text
 }

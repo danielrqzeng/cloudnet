@@ -469,6 +469,10 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) crl(w http.ResponseWriter, r *http.Request) {
+	var req struct{}
+	if !s.readAPI(w, r, &req) {
+		return
+	}
 	if s.revocations == nil {
 		s.apiError(w, r, http.StatusNotImplemented, "revocation store not configured")
 		return

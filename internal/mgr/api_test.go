@@ -380,3 +380,35 @@ func TestDependencyNotReadyReturns503(t *testing.T) {
 		}
 	}
 }
+
+func TestCRLRequiresEnvelopeAndEchoesRequestID(t *testing.T) {
+	s, ts := testServer(t)
+	s.SetRevocations(pki.NewMemoryRevocations())
+	defer ts.Close()
+
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/cloudnet/node/api/v1/crl", bytes.NewReader([]byte("{bad")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := readAPIEnvelope(t, resp)
+	if resp.StatusCode != http.StatusBadRequest || env.Code != http.StatusBadRequest {
+		t.Fatalf("invalid CRL envelope = %d code=%d, want 400", resp.StatusCode, env.Code)
+	}
+	if string(env.Data) != "{}" {
+		t.Fatalf("invalid CRL envelope data = %s, want {}", env.Data)
+	}
+
+	resp = doAPIWithRequestID(t, ts.URL+"/cloudnet/node/api/v1/crl", "", "rid-crl-echo", map[string]any{})
+	env = readAPIEnvelope(t, resp)
+	if resp.StatusCode != http.StatusOK || env.Code != 0 {
+		t.Fatalf("CRL success = %d code=%d msg=%s", resp.StatusCode, env.Code, env.Msg)
+	}
+	if env.RequestID != "rid-crl-echo" {
+		t.Fatalf("CRL request_id = %q, want rid-crl-echo", env.RequestID)
+	}
+}

@@ -80,9 +80,16 @@ func carryRequestID(r *http.Request) *http.Request {
 // error envelope (echoing request_id when the body provided one) and returns
 // false. Destination validation failures are server errors, not client errors.
 func (s *Server) readAPI(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return s.readAPIWithLimit(w, r, dst, 1<<20)
+}
+
+// readAPIWithLimit is readAPI with an explicit request body limit. Node routes
+// that historically accepted larger payloads use their original limits instead
+// of the 1 MiB default.
+func (s *Server) readAPIWithLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	rctx, state := ensureRequestIDState(r)
 	*r = *rctx
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {

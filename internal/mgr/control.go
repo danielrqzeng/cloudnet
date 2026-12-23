@@ -216,7 +216,7 @@ func edgeAny(in []controlproto.Edge) []any {
 
 func (s *Server) nodeSync(w http.ResponseWriter, r *http.Request) {
 	var req controlproto.SyncRequest
-	if !s.readAPI(w, r, &req) {
+	if !s.readAPIWithLimit(w, r, &req, 4<<20) {
 		return
 	}
 	node := controlNode(r)
@@ -315,7 +315,7 @@ func (s *Server) nodeSync(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) nodeStats(w http.ResponseWriter, r *http.Request) {
 	var req controlproto.StatsRequest
-	if !s.readAPI(w, r, &req) {
+	if !s.readAPIWithLimit(w, r, &req, 8<<20) {
 		return
 	}
 	node := controlNode(r)

@@ -182,7 +182,12 @@ func TestCredentialIsolationBetweenMgrAndNodeAPIs(t *testing.T) {
 	}
 	// A node API key is not a manager login; the manager page redirects to login.
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	pageResp, err := noRedirect.Get(ts.URL + "/cloudnet/mgr/")
+	pageReq, err := http.NewRequest(http.MethodGet, ts.URL+"/cloudnet/mgr/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageReq.Header.Set("Authorization", "Bearer "+nodeToken)
+	pageResp, err := noRedirect.Do(pageReq)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,5 +200,38 @@ func TestCredentialIsolationBetweenMgrAndNodeAPIs(t *testing.T) {
 	env = readAPIEnvelope(t, resp)
 	if resp.StatusCode != http.StatusUnauthorized || env.Code != http.StatusUnauthorized {
 		t.Fatalf("mgr key on node API = %d code=%d, want 401 envelope", resp.StatusCode, env.Code)
+	}
+}
+
+func TestNodeStatsBodyLimitPreservesLargePayloads(t *testing.T) {
+	_, cs, _, ts := controlTestServer(t)
+	reg := model.NodeRegistration{ID: "embed-202", Index: 202, Type: "embed"}
+	if err := cs.UpsertNode(t.Context(), reg, "cc"); err != nil {
+		t.Fatal(err)
+	}
+	token, err := cs.IssueToken(t.Context(), reg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket := time.Now().Unix()
+	body := controlproto.StatsRequest{Rows: []controlproto.StatRow{{
+		ID: strings.Repeat("x", 1<<20), Kind: "traffic", Bucket: bucket, Direction: "in",
+		FromNode: 202, ToNode: 300, Packets: 1, Bytes: 2,
+	}}}
+	resp := doAPI(t, ts.URL+"/cloudnet/node/api/v1/stats", token, body)
+	var out controlproto.StatsResponse
+	decodeAPIData(t, resp, &out)
+	if out.Accepted != 1 {
+		t.Fatalf("large stats accepted = %d, want 1", out.Accepted)
+	}
+
+	tooBig := controlproto.StatsRequest{Rows: []controlproto.StatRow{{
+		ID: strings.Repeat("x", 9<<20), Kind: "traffic", Bucket: bucket,
+		Direction: "in", FromNode: 202, ToNode: 300, Packets: 1, Bytes: 2,
+	}}}
+	resp = doAPI(t, ts.URL+"/cloudnet/node/api/v1/stats", token, tooBig)
+	env := readAPIEnvelope(t, resp)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || env.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize stats = %d code=%d, want 413", resp.StatusCode, env.Code)
 	}
 }

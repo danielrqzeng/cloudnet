@@ -239,12 +239,22 @@ func (c *Client) post(ctx context.Context, path string, payload, dst any, limit 
 		if decodeErr := api.DecodeResponse(body, nil); errors.As(decodeErr, &apiErr) && apiErr.Msg != "" {
 			return httpError{status: resp.StatusCode, msg: apiErr.Msg}
 		}
-		return httpError{status: resp.StatusCode, msg: strings.TrimSpace(string(body))}
+		return httpError{status: resp.StatusCode, msg: clipDiagnostic(body)}
 	}
 	if err := api.DecodeResponse(body, dst); err != nil {
 		return fmt.Errorf("decode control API response: %w", err)
 	}
 	return nil
+}
+
+const maxDiagnosticBody = 4096
+
+func clipDiagnostic(body []byte) string {
+	text := strings.TrimSpace(string(body))
+	if len(text) > maxDiagnosticBody {
+		text = text[:maxDiagnosticBody] + "..."
+	}
+	return text
 }
 
 func (c *Client) Snapshot() controlproto.TopologySnapshot {
