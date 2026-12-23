@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 )
@@ -169,13 +168,34 @@ func TestDecodeRequestRejectsInvalidDestination(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := DecodeRequest([]byte(validRequestBody), tt.dst)
-			if err == nil {
-				t.Fatal("DecodeRequest() = nil error, want invalid destination error")
-			}
-			if !strings.Contains(err.Error(), "destination") {
-				t.Fatalf("DecodeRequest() error = %v, want error mentioning destination", err)
+			if !errors.Is(err, ErrInvalidDestination) {
+				t.Fatalf("DecodeRequest() error = %v, want ErrInvalidDestination", err)
 			}
 		})
+	}
+}
+
+func TestDecodeRequestKeepsRequestIDAfterUnmarshalError(t *testing.T) {
+	body := []byte(`{"request_id":"req-partial","time":"not-a-number","data":{}}`)
+	var dst testPayload
+	req, err := DecodeRequest(body, &dst)
+	if err == nil {
+		t.Fatal("DecodeRequest() = nil error, want unmarshal error")
+	}
+	if req.RequestID != "req-partial" {
+		t.Fatalf("RequestID = %q, want %q after unmarshal error", req.RequestID, "req-partial")
+	}
+}
+
+func TestDecodeRequestDataErrorLeavesDestinationUnchanged(t *testing.T) {
+	original := testPayload{Name: "original", Count: 1}
+	dst := original
+	_, err := DecodeRequest([]byte(`{"request_id":"req-1","time":1,"data":{"name":"changed","count":"bad"}}`), &dst)
+	if err == nil {
+		t.Fatal("DecodeRequest() = nil error, want data decode error")
+	}
+	if dst != original {
+		t.Fatalf("destination after failed decode = %+v, want unchanged %+v", dst, original)
 	}
 }
 
@@ -269,6 +289,33 @@ func TestDecodeResponseFailure(t *testing.T) {
 	}
 }
 
+func TestDecodeResponseFailureIgnoresDestination(t *testing.T) {
+	body := []byte(`{"code":401,"msg":"unauthorized","request_id":"req-5","time":1766500000999,"data":{}}`)
+	tests := []struct {
+		name string
+		dst  any
+	}{
+		{name: "nil destination", dst: nil},
+		{name: "non-pointer destination", dst: testPayload{}},
+		{name: "typed nil pointer destination", dst: (*testPayload)(nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := DecodeResponse(body, tt.dst)
+			var apiErr *Error
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("DecodeResponse() error = %v, want *Error", err)
+			}
+			if apiErr.Code != 401 || apiErr.Msg != "unauthorized" {
+				t.Fatalf("Error = %+v, want {Code:401 Msg:\"unauthorized\"}", apiErr)
+			}
+			if errors.Is(err, ErrInvalidDestination) {
+				t.Fatalf("DecodeResponse() error = %v, want destination ignored for failure envelope", err)
+			}
+		})
+	}
+}
+
 func TestDecodeResponseRejectsInvalidDestination(t *testing.T) {
 	body := []byte(`{"code":0,"msg":"","request_id":"req-2","time":1766500000123,"data":{"name":"alpha","count":2}}`)
 	var nilPointer *testPayload
@@ -283,11 +330,57 @@ func TestDecodeResponseRejectsInvalidDestination(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := DecodeResponse(body, tt.dst)
-			if err == nil {
-				t.Fatal("DecodeResponse() = nil error, want invalid destination error")
+			if !errors.Is(err, ErrInvalidDestination) {
+				t.Fatalf("DecodeResponse() error = %v, want ErrInvalidDestination", err)
 			}
-			if !strings.Contains(err.Error(), "destination") {
-				t.Fatalf("DecodeResponse() error = %v, want error mentioning destination", err)
+		})
+	}
+}
+
+func TestDecodeResponseDataErrorLeavesDestinationUnchanged(t *testing.T) {
+	body := []byte(`{"code":0,"msg":"","request_id":"req-2","time":1766500000123,"data":{"name":"changed","count":"bad"}}`)
+	original := testPayload{Name: "original", Count: 1}
+	dst := original
+	if err := DecodeResponse(body, &dst); err == nil {
+		t.Fatal("DecodeResponse() = nil error, want data decode error")
+	}
+	if dst != original {
+		t.Fatalf("destination after failed decode = %+v, want unchanged %+v", dst, original)
+	}
+}
+
+func TestDecodeResponseRejectsInvalidMetadata(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "success missing request_id", body: `{"code":0,"msg":"","time":1766500000123,"data":{}}`},
+		{name: "success blank request_id", body: `{"code":0,"msg":"","request_id":"  ","time":1766500000123,"data":{}}`},
+		{name: "success missing time", body: `{"code":0,"msg":"","request_id":"req-1","data":{}}`},
+		{name: "success zero time", body: `{"code":0,"msg":"","request_id":"req-1","time":0,"data":{}}`},
+		{name: "success negative time", body: `{"code":0,"msg":"","request_id":"req-1","time":-1,"data":{}}`},
+		{name: "success missing data", body: `{"code":0,"msg":"","request_id":"req-1","time":1}`},
+		{name: "success null data", body: `{"code":0,"msg":"","request_id":"req-1","time":1,"data":null}`},
+		{name: "success array data", body: `{"code":0,"msg":"","request_id":"req-1","time":1,"data":[]}`},
+		{name: "failure missing request_id", body: `{"code":409,"msg":"conflict","time":1766500000456,"data":{}}`},
+		{name: "failure blank request_id", body: `{"code":409,"msg":"conflict","request_id":"","time":1766500000456,"data":{}}`},
+		{name: "failure missing time", body: `{"code":409,"msg":"conflict","request_id":"req-4","data":{}}`},
+		{name: "failure zero time", body: `{"code":409,"msg":"conflict","request_id":"req-4","time":0,"data":{}}`},
+		{name: "failure negative time", body: `{"code":409,"msg":"conflict","request_id":"req-4","time":-1,"data":{}}`},
+		{name: "failure missing data", body: `{"code":409,"msg":"conflict","request_id":"req-4","time":1766500000456}`},
+		{name: "failure null data", body: `{"code":409,"msg":"conflict","request_id":"req-4","time":1766500000456,"data":null}`},
+		{name: "failure array data", body: `{"code":409,"msg":"conflict","request_id":"req-4","time":1766500000456,"data":[]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var dst testPayload
+			err := DecodeResponse([]byte(tt.body), &dst)
+			if err == nil {
+				t.Fatal("DecodeResponse() = nil error, want metadata validation error")
+			}
+			var apiErr *Error
+			if errors.As(err, &apiErr) {
+				t.Fatalf("DecodeResponse() error = %v, want metadata validation error, not *Error", err)
 			}
 		})
 	}
