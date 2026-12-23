@@ -1,15 +1,19 @@
 package renew
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/pem"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/danielrqzeng/cloudnet/internal/api"
 	"github.com/danielrqzeng/cloudnet/internal/mgr"
 	"github.com/danielrqzeng/cloudnet/internal/pki"
 	"github.com/danielrqzeng/cloudnet/internal/registry"
@@ -21,7 +25,23 @@ func TestOnceRenews(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := mgr.NewServer(registry.NewMemory(), "admin", ca, pki.NewTokenStore([]byte("s")))
-	ts := httptest.NewServer(srv.Handler())
+	handler := srv.Handler()
+	var gotPath string
+	var gotReq request
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read renew request: %v", err)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		var decoded request
+		if _, err := api.DecodeRequest(raw, &decoded); err != nil {
+			t.Errorf("renew request is not a valid envelope: %v", err)
+		}
+		gotReq = decoded
+		handler.ServeHTTP(w, r)
+	}))
 	defer ts.Close()
 
 	key, csr, err := pki.NewCSR("node-a")
@@ -64,6 +84,12 @@ func TestOnceRenews(t *testing.T) {
 	}
 	if !renewed {
 		t.Fatal("expected renewal")
+	}
+	if gotPath != "/cloudnet/node/api/v1/renew" {
+		t.Fatalf("renew path = %q", gotPath)
+	}
+	if len(gotReq.Cert) == 0 || len(gotReq.CSR) == 0 || len(gotReq.Nonce) == 0 || len(gotReq.Signature) == 0 {
+		t.Fatalf("renew envelope request = %+v", gotReq)
 	}
 	newPEM, _ := os.ReadFile(filepath.Join(dir, "node.pem"))
 	block, _ := pem.Decode(newPEM)

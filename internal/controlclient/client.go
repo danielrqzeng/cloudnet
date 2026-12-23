@@ -7,7 +7,6 @@ package controlclient
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/danielrqzeng/cloudnet/internal/api"
 	"github.com/danielrqzeng/cloudnet/internal/controlproto"
 	"github.com/danielrqzeng/cloudnet/internal/controlstore"
 	"github.com/danielrqzeng/cloudnet/internal/model"
@@ -141,17 +141,9 @@ func (c *Client) syncOnce(ctx context.Context) (time.Duration, error) {
 	}
 	c.mu.Unlock()
 
-	body, err := c.post(ctx, "/api/v1/node/sync", req, 16<<20)
-	if err != nil {
-		var he httpError
-		if errors.As(err, &he) && he.status == http.StatusUnauthorized {
-			return 0, err
-		}
-		return 0, err
-	}
 	var resp controlproto.SyncResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return 0, fmt.Errorf("decode sync response: %w", err)
+	if err := c.post(ctx, "/cloudnet/node/api/v1/sync", req, &resp, 16<<20); err != nil {
+		return 0, err
 	}
 	c.mu.Lock()
 	c.nodeSent = true
@@ -194,16 +186,8 @@ func (c *Client) uploadStats(ctx context.Context) error {
 	if err != nil || len(rows) == 0 {
 		return err
 	}
-	body, err := json.Marshal(controlproto.StatsRequest{Rows: rows})
-	if err != nil {
-		return err
-	}
-	resp, err := c.post(ctx, "/api/v1/node/stats", json.RawMessage(body), 8<<20)
-	if err != nil {
-		return err
-	}
 	var accepted controlproto.StatsResponse
-	if err := json.Unmarshal(resp, &accepted); err != nil {
+	if err := c.post(ctx, "/cloudnet/node/api/v1/stats", controlproto.StatsRequest{Rows: rows}, &accepted, 8<<20); err != nil {
 		return err
 	}
 	ids := make([]string, 0, len(rows))
@@ -215,26 +199,27 @@ func (c *Client) uploadStats(ctx context.Context) error {
 
 type httpError struct {
 	status int
-	body   string
+	msg    string
 }
 
-func (e httpError) Error() string { return fmt.Sprintf("control API %d: %s", e.status, e.body) }
-
-func (c *Client) post(ctx context.Context, path string, payload any, limit int64) ([]byte, error) {
-	var reader io.Reader
-	switch v := payload.(type) {
-	case json.RawMessage:
-		reader = bytes.NewReader(v)
-	default:
-		b, err := json.Marshal(payload)
-		if err != nil {
-			return nil, err
-		}
-		reader = bytes.NewReader(b)
+func (e httpError) Error() string {
+	if e.msg != "" {
+		return fmt.Sprintf("control API %d: %s", e.status, e.msg)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.BaseURL+path, reader)
+	return fmt.Sprintf("control API %d", e.status)
+}
+
+// post sends payload as an API request envelope to path and decodes the
+// response envelope's data into dst. Non-2xx responses preserve the HTTP
+// status and the server's envelope msg (falling back to the raw body).
+func (c *Client) post(ctx context.Context, path string, payload, dst any, limit int64) error {
+	encoded, err := api.EncodeRequest(payload)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.BaseURL+path, bytes.NewReader(encoded))
+	if err != nil {
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.cfg.Token != "" {
@@ -242,17 +227,24 @@ func (c *Client) post(ctx context.Context, path string, payload any, limit int64
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, httpError{status: resp.StatusCode, body: strings.TrimSpace(string(body))}
+		var apiErr *api.Error
+		if decodeErr := api.DecodeResponse(body, nil); errors.As(decodeErr, &apiErr) && apiErr.Msg != "" {
+			return httpError{status: resp.StatusCode, msg: apiErr.Msg}
+		}
+		return httpError{status: resp.StatusCode, msg: strings.TrimSpace(string(body))}
 	}
-	return body, nil
+	if err := api.DecodeResponse(body, dst); err != nil {
+		return fmt.Errorf("decode control API response: %w", err)
+	}
+	return nil
 }
 
 func (c *Client) Snapshot() controlproto.TopologySnapshot {

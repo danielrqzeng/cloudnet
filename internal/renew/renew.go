@@ -7,15 +7,17 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/danielrqzeng/cloudnet/internal/api"
 	"github.com/danielrqzeng/cloudnet/internal/pki"
 )
 
@@ -94,13 +96,16 @@ func Once(ctx context.Context, cfg Config) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	body, _ := json.Marshal(request{
+	body, err := api.EncodeRequest(request{
 		Cert:      certPEM,
 		CSR:       csr,
 		Nonce:     nonce,
 		Signature: sig,
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.MgrURL+"/api/v1/renew", bytes.NewReader(body))
+	if err != nil {
+		return false, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.MgrURL+"/cloudnet/node/api/v1/renew", bytes.NewReader(body))
 	if err != nil {
 		return false, err
 	}
@@ -125,13 +130,21 @@ func Once(ctx context.Context, cfg Config) (bool, error) {
 		return false, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return false, fmt.Errorf("renew failed: %s: %s", resp.Status, msg)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return false, err
 	}
 	var out response
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return false, err
+	decodeErr := api.DecodeResponse(raw, &out)
+	if resp.StatusCode != http.StatusOK {
+		var apiErr *api.Error
+		if errors.As(decodeErr, &apiErr) && apiErr.Msg != "" {
+			return false, fmt.Errorf("renew failed: %s: %s", resp.Status, apiErr.Msg)
+		}
+		return false, fmt.Errorf("renew failed: %s: %s", resp.Status, strings.TrimSpace(string(raw)))
+	}
+	if decodeErr != nil {
+		return false, fmt.Errorf("renew response: %w", decodeErr)
 	}
 	if len(out.Cert) == 0 {
 		return false, fmt.Errorf("renew response is missing cert")

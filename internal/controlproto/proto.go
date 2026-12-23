@@ -31,7 +31,7 @@ type State struct {
 	Draining bool `json:"draining"`
 }
 
-// SyncRequest is POST /api/v1/node/sync.
+// SyncRequest is the data object for POST /cloudnet/node/api/v1/sync.
 // Node is optional after first registration. Edges is the complete set of
 // directed edges currently measured by this node (empty deletes old edges).
 type SyncRequest struct {
@@ -72,7 +72,7 @@ type Command struct {
 	Params json.RawMessage `json:"params"`
 }
 
-// SyncResponse is returned by POST /api/v1/node/sync.
+// SyncResponse is the data object for POST /cloudnet/node/api/v1/sync.
 type SyncResponse struct {
 	ServerTime       int64             `json:"server_time"`
 	SyncAfterSeconds int               `json:"sync_after_seconds"`
@@ -97,7 +97,7 @@ type StatRow struct {
 	Bytes     uint64 `json:"bytes,omitempty"`
 }
 
-// StatsRequest is POST /api/v1/node/stats.
+// StatsRequest is the data object for POST /cloudnet/node/api/v1/stats.
 type StatsRequest struct {
 	Rows []StatRow `json:"rows"`
 }

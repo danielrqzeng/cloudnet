@@ -2,12 +2,14 @@ package embed
 
 import (
 	"bytes"
-	"encoding/json"
+	"context"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/danielrqzeng/cloudnet/internal/api"
 	"github.com/danielrqzeng/cloudnet/internal/gateway"
 	"github.com/danielrqzeng/cloudnet/internal/sessiontelemetry"
 	"github.com/danielrqzeng/cloudnet/internal/transport"
@@ -181,9 +183,13 @@ func (n *Node) closeGateway() {
 
 // publishTelemetry forwards finished per-session records to the manager. The
 // node-side SQLite store remains authoritative; this is a best-effort index.
+func telemetryReportURL(managerURL string) string {
+	return strings.TrimRight(managerURL, "/") + "/cloudnet/node/api/v1/session-telemetry/report"
+}
+
 func (n *Node) publishTelemetry() {
 	client := &http.Client{Timeout: 3 * time.Second}
-	url := strings.TrimRight(n.cfg.ManagerURL, "/") + "/api/v1/session-telemetry"
+	url := telemetryReportURL(n.cfg.ManagerURL)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -197,26 +203,47 @@ func (n *Node) publishTelemetry() {
 			continue
 		}
 		for _, rec := range recs {
-			body, err := json.Marshal(rec)
-			if err != nil {
-				continue
-			}
-			req, err := http.NewRequestWithContext(n.runCtx, http.MethodPost, url, bytes.NewReader(body))
-			if err != nil {
-				continue
-			}
-			req.Header.Set("Content-Type", "application/json")
-			if n.controlToken != "" {
-				req.Header.Set("Authorization", "Bearer "+n.controlToken)
-			}
-			resp, err := client.Do(req)
-			if err != nil {
-				continue
-			}
-			_ = resp.Body.Close()
-			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			if n.uploadTelemetryRecord(n.runCtx, client, url, rec) {
 				_ = n.cfg.Telemetry.MarkPublished(n.runCtx, rec)
 			}
 		}
 	}
+}
+
+// uploadTelemetryRecord posts one finished record as an API request envelope
+// using the node API key. The response must be a valid success envelope before
+// the record is considered published.
+func (n *Node) uploadTelemetryRecord(ctx context.Context, client *http.Client, url string, rec sessiontelemetry.Record) bool {
+	body, err := api.EncodeRequest(rec)
+	if err != nil {
+		return false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if n.controlToken != "" {
+		req.Header.Set("Authorization", "Bearer "+n.controlToken)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return false
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return false
+	}
+	var ack struct {
+		OK bool `json:"ok"`
+	}
+	if err := api.DecodeResponse(raw, &ack); err != nil {
+		return false
+	}
+	return true
 }

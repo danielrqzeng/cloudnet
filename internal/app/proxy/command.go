@@ -1,7 +1,9 @@
 package appproxy
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -16,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/danielrqzeng/cloudnet/internal/api"
 	"github.com/danielrqzeng/cloudnet/internal/clock"
 	"github.com/danielrqzeng/cloudnet/internal/config"
 	"github.com/danielrqzeng/cloudnet/internal/configfile"
@@ -36,21 +39,47 @@ import (
 	"github.com/spf13/viper"
 )
 
-// fetchCRL 下载 CRL，并限制响应体大小。
-func fetchCRL(ctx context.Context, url string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// fetchCRL 通过节点 API 下载 CRL（POST 请求信封），并限制响应体大小。
+func fetchCRL(ctx context.Context, url, token string) ([]byte, error) {
+	body, err := api.EncodeRequest(map[string]any{})
 	if err != nil {
 		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("crl status %s", resp.Status)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	var data struct {
+		CRLPEM string `json:"crl_pem"`
+	}
+	decodeErr := api.DecodeResponse(raw, &data)
+	if resp.StatusCode != http.StatusOK {
+		var apiErr *api.Error
+		if errors.As(decodeErr, &apiErr) && apiErr.Msg != "" {
+			return nil, fmt.Errorf("crl status %s: %s", resp.Status, apiErr.Msg)
+		}
+		return nil, fmt.Errorf("crl status %s: %s", resp.Status, strings.TrimSpace(string(raw)))
+	}
+	if decodeErr != nil {
+		return nil, fmt.Errorf("crl response: %w", decodeErr)
+	}
+	if data.CRLPEM == "" {
+		return nil, fmt.Errorf("crl response is missing crl_pem")
+	}
+	return []byte(data.CRLPEM), nil
 }
 
 // Run 是 cloudnet-proxy 的进程入口，按两个阶段启动：
@@ -160,10 +189,20 @@ func runProxy() error {
 		clientTLS.VerifyPeerCertificate = verify
 	}
 
+	tokenPath := viper.GetString("controlTokenFile")
+	if tokenPath == "" {
+		tokenPath = filepath.Join(filepath.Dir(certFile), "control-token")
+	}
+	tokenBytes, err := os.ReadFile(tokenPath)
+	if err != nil {
+		return fmt.Errorf("control token: %w", err)
+	}
+	token := strings.TrimSpace(string(tokenBytes))
+
 	// 2.1 CRL：先同步拉取一次，失败则拒绝启动；成功后启动周期刷新。
 	if crlURL := viper.GetString("crlURL"); crlURL != "" {
 		set := pki.NewCRLSet()
-		pemBytes, err := fetchCRL(ctx, crlURL)
+		pemBytes, err := fetchCRL(ctx, crlURL, token)
 		if err != nil {
 			return fmt.Errorf("initial crl fetch: %w", err)
 		}
@@ -185,7 +224,7 @@ func runProxy() error {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					if pemBytes, err := fetchCRL(ctx, crlURL); err == nil {
+					if pemBytes, err := fetchCRL(ctx, crlURL, token); err == nil {
 						_ = set.Update(pemBytes)
 					}
 				}
@@ -233,14 +272,6 @@ func runProxy() error {
 	if mgrURL == "" {
 		return fmt.Errorf("mgr is required")
 	}
-	tokenPath := viper.GetString("controlTokenFile")
-	if tokenPath == "" {
-		tokenPath = filepath.Join(filepath.Dir(certFile), "control-token")
-	}
-	token, err := os.ReadFile(tokenPath)
-	if err != nil {
-		return fmt.Errorf("control token: %w", err)
-	}
 	dbPath := viper.GetString("stateDB")
 	if dbPath == "" {
 		dbPath = filepath.Join(filepath.Dir(certFile), "node-state.db")
@@ -252,7 +283,7 @@ func runProxy() error {
 	defer outbox.Close()
 	control := controlclient.New(controlclient.Config{
 		BaseURL:      mgrURL,
-		Token:        strings.TrimSpace(string(token)),
+		Token:        token,
 		Node:         reg,
 		SyncInterval: secondsOr(viper.GetInt64("controlIntervalSecond"), 10*time.Second),
 		EdgeTTL:      3 * probe.DefaultInterval,

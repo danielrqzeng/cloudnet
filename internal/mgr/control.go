@@ -76,18 +76,19 @@ func (s *Server) SetControl(store *controlstore.Store, redis controlredis.Store,
 
 func (s *Server) nodeAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		r = carryRequestID(r)
 		if s.control == nil {
-			writeError(w, http.StatusServiceUnavailable, "control store not configured")
+			s.apiError(w, r, http.StatusServiceUnavailable, "control store not configured")
 			return
 		}
 		token := bearerToken(r)
 		if token == "" {
-			writeError(w, http.StatusUnauthorized, "missing node token")
+			s.apiError(w, r, http.StatusUnauthorized, "missing node token")
 			return
 		}
 		node, err := s.control.AuthenticateToken(r.Context(), token)
 		if err != nil {
-			writeError(w, http.StatusUnauthorized, "invalid node token")
+			s.apiError(w, r, http.StatusUnauthorized, "invalid node token")
 			return
 		}
 		ctx := context.WithValue(r.Context(), controlNodeKey{}, node)
@@ -215,38 +216,37 @@ func edgeAny(in []controlproto.Edge) []any {
 
 func (s *Server) nodeSync(w http.ResponseWriter, r *http.Request) {
 	var req controlproto.SyncRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+	if !s.readAPI(w, r, &req) {
 		return
 	}
 	node := controlNode(r)
 	if req.Node != nil {
 		reg := *req.Node
 		if reg.ID != node.Registration.ID || reg.Index != node.Registration.Index || reg.Type != node.Registration.Type {
-			writeError(w, http.StatusConflict, "node identity does not match token")
+			s.apiError(w, r, http.StatusConflict, "node identity does not match token")
 			return
 		}
 		if err := reg.Validate(); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.apiError(w, r, http.StatusBadRequest, err.Error())
 			return
 		}
 		if err := s.control.UpsertNode(r.Context(), reg, ""); err != nil {
 			if errors.Is(err, controlstore.ErrNodeClaimed) {
-				writeError(w, http.StatusConflict, err.Error())
+				s.apiError(w, r, http.StatusConflict, err.Error())
 				return
 			}
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.apiError(w, r, http.StatusInternalServerError, err.Error())
 			return
 		}
 		updated, err := s.control.Node(r.Context(), reg.ID)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.apiError(w, r, http.StatusInternalServerError, err.Error())
 			return
 		}
 		node = updated
 	}
 	if s.controlRedis == nil {
-		writeError(w, http.StatusServiceUnavailable, "redis control store not configured")
+		s.apiError(w, r, http.StatusServiceUnavailable, "redis control store not configured")
 		return
 	}
 	edgeTTL := 90 * time.Second
@@ -260,7 +260,7 @@ func (s *Server) nodeSync(w http.ResponseWriter, r *http.Request) {
 		edgeTTL = 10 * time.Minute
 	}
 	if err := s.controlRedis.TouchPresence(r.Context(), node.Registration.Index, controlNodeTTL); err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+		s.apiError(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	edges := make([]controlredis.Edge, 0, len(req.Edges))
@@ -271,12 +271,12 @@ func (s *Server) nodeSync(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if err := s.controlRedis.ReplaceEdges(r.Context(), node.Registration.Index, edges, edgeTTL); err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+		s.apiError(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	for _, ack := range req.Acks {
 		if err := s.control.AckCommand(r.Context(), node.Registration.ID, ack.CommandID, ack.OK, ack.Result); err != nil && !errors.Is(err, controlstore.ErrNotFound) {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.apiError(w, r, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
@@ -288,7 +288,7 @@ func (s *Server) nodeSync(w http.ResponseWriter, r *http.Request) {
 	}
 	configValues, configRev, err := s.control.Config(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if configRev != req.ConfigRevision {
@@ -296,13 +296,13 @@ func (s *Server) nodeSync(w http.ResponseWriter, r *http.Request) {
 	}
 	topology, err := s.controlTopology(r.Context(), req.TopologyVersion)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+		s.apiError(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	resp.Topology = topology
 	commands, err := s.control.ListCommands(r.Context(), node.Registration.ID, true)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	for _, c := range commands {
@@ -310,13 +310,12 @@ func (s *Server) nodeSync(w http.ResponseWriter, r *http.Request) {
 			ID: c.ID, Seq: c.Seq, Kind: c.Kind, Params: c.Params,
 		})
 	}
-	writeJSON(w, http.StatusOK, resp)
+	s.apiData(w, r, resp)
 }
 
 func (s *Server) nodeStats(w http.ResponseWriter, r *http.Request) {
 	var req controlproto.StatsRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+	if !s.readAPI(w, r, &req) {
 		return
 	}
 	node := controlNode(r)
@@ -337,38 +336,21 @@ func (s *Server) nodeStats(w http.ResponseWriter, r *http.Request) {
 				Packets: row.Packets, Bytes: row.Bytes,
 			})
 		default:
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown stat kind %q", row.Kind))
+			s.apiError(w, r, http.StatusBadRequest, fmt.Sprintf("unknown stat kind %q", row.Kind))
 			return
 		}
 	}
 	if len(traffic) > 0 {
 		if err := s.control.IngestTraffic(r.Context(), node.Registration.ID, traffic); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.apiError(w, r, http.StatusBadRequest, err.Error())
 			return
 		}
 	}
 	if len(stats) > 0 {
 		if err := s.control.IngestSessionStats(r.Context(), node.Registration.ID, stats); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			s.apiError(w, r, http.StatusBadRequest, err.Error())
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, controlproto.StatsResponse{Accepted: len(req.Rows)})
-}
-
-// controlNodeID returns the token-authenticated node identity for telemetry
-// ingestion, or ok=false when control plane auth is not enabled.
-func (s *Server) controlNodeID(r *http.Request) (identity string, index uint32, ok bool) {
-	if s.control == nil {
-		return "", 0, false
-	}
-	token := bearerToken(r)
-	if token == "" {
-		return "", 0, true
-	}
-	node, err := s.control.AuthenticateToken(r.Context(), token)
-	if err != nil {
-		return "", 0, true
-	}
-	return node.Registration.ID, node.Registration.Index, false
+	s.apiData(w, r, controlproto.StatsResponse{Accepted: len(req.Rows)})
 }

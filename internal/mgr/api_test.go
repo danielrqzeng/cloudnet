@@ -150,8 +150,7 @@ func TestPutAndListNodes(t *testing.T) {
 }
 
 func TestJoinIssuesCertAndBurnsToken(t *testing.T) {
-	s, ts := testServer(t)
-	defer ts.Close()
+	s, _, _, ts := controlTestServer(t)
 
 	resp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/join-tokens/create", "admin-token", issueTokenRequest{
 		NodeID:     "node-a",
@@ -176,20 +175,43 @@ func TestJoinIssuesCertAndBurnsToken(t *testing.T) {
 		Token: tok.Token,
 		CSR:   csr,
 		Node: model.NodeRegistration{
-			ID: "node-a",
+			ID:    "node-a",
+			Index: 201,
+			Type:  "embed",
 			Inner: model.Inner{
 				Scheme:       "quic",
 				ExternalAddr: "1.2.3.4:4433",
 			},
 		},
 	}
-	resp = doJSON(t, http.MethodPost, ts.URL+"/api/v1/join", "", req)
+	resp = doAPI(t, ts.URL+"/cloudnet/node/api/v1/join", "", req)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("join status %d", resp.StatusCode)
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("join status %d: %s", resp.StatusCode, body)
+	}
+	env := readAPIEnvelope(t, resp)
+	if env.Code != 0 {
+		t.Fatalf("join code %d: %s", env.Code, env.Msg)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(env.Data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["control_token"]; ok {
+		t.Fatalf("join response still has control_token: %s", env.Data)
+	}
+	if _, ok := raw["api_key"]; !ok {
+		t.Fatalf("join response missing api_key: %s", env.Data)
 	}
 	var jr joinResponse
-	if err := json.NewDecoder(resp.Body).Decode(&jr); err != nil {
+	if err := json.Unmarshal(env.Data, &jr); err != nil {
 		t.Fatal(err)
+	}
+	if jr.APIKey == "" {
+		t.Fatal("empty api_key")
+	}
+	if jr.ControlURL != s.controlURL || jr.ControlIntervalSeconds != int(s.controlSync/time.Second) {
+		t.Fatalf("join control fields = %q/%d", jr.ControlURL, jr.ControlIntervalSeconds)
 	}
 	block, _ := pem.Decode(jr.Cert)
 	if block == nil {
@@ -208,9 +230,14 @@ func TestJoinIssuesCertAndBurnsToken(t *testing.T) {
 	}
 
 	// 重放必须失败。
-	resp = doJSON(t, http.MethodPost, ts.URL+"/api/v1/join", "", req)
+	resp = doAPI(t, ts.URL+"/cloudnet/node/api/v1/join", "", req)
 	if resp.StatusCode != http.StatusUnauthorized {
+		resp.Body.Close()
 		t.Fatalf("replay status %d, want 401", resp.StatusCode)
+	}
+	replayEnv := readAPIEnvelope(t, resp)
+	if replayEnv.Code != http.StatusUnauthorized {
+		t.Fatalf("replay code %d, want 401", replayEnv.Code)
 	}
 }
 
@@ -276,12 +303,29 @@ func TestRevokeAndCRL(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("revoke status %d", resp.StatusCode)
 	}
-	crlResp, err := http.Get(ts.URL + "/api/v1/crl")
+	crlResp := doAPI(t, ts.URL+"/cloudnet/node/api/v1/crl", "", map[string]any{})
+	crlEnv := readAPIEnvelope(t, crlResp)
+	if crlResp.StatusCode != http.StatusOK || crlEnv.Code != 0 {
+		t.Fatalf("crl = %d code=%d msg=%s", crlResp.StatusCode, crlEnv.Code, crlEnv.Msg)
+	}
+	var crlOut struct {
+		CRLPEM string `json:"crl_pem"`
+	}
+	if err := json.Unmarshal(crlEnv.Data, &crlOut); err != nil {
+		t.Fatal(err)
+	}
+	crlPEM := []byte(crlOut.CRLPEM)
+	if block, _ := pem.Decode(crlPEM); block == nil || block.Type != "X509 CRL" {
+		t.Fatalf("crl_pem is not a PEM CRL: %q", crlOut.CRLPEM)
+	}
+	oldCredResp, err := http.Get(ts.URL + "/api/v1/crl")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer crlResp.Body.Close()
-	crlPEM, _ := io.ReadAll(crlResp.Body)
+	oldCredResp.Body.Close()
+	if oldCredResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("old GET crl = %d, want 404", oldCredResp.StatusCode)
+	}
 	list, err := pki.ParseCRL(crlPEM)
 	if err != nil {
 		t.Fatal(err)

@@ -137,24 +137,50 @@ func runCtl(args []string) error {
 		if err := cfs.Parse(rest[1:]); err != nil {
 			return err
 		}
-		resp, err := http.Get(*mgrURL + "/api/v1/crl")
+		body, err := api.EncodeRequest(map[string]any{})
+		if err != nil {
+			return err
+		}
+		// CRL 是公开的节点 API，不携带 mgr 管理令牌。
+		req, err := http.NewRequest(http.MethodPost, *mgrURL+"/cloudnet/node/api/v1/crl", bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			return err
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-			return fmt.Errorf("%s: %s", resp.Status, msg)
-		}
-		if *out == "" {
-			_, err = io.Copy(os.Stdout, resp.Body)
-			return err
-		}
-		data, err := io.ReadAll(resp.Body)
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(*out, data, 0o644)
+		var data struct {
+			CRLPEM string `json:"crl_pem"`
+		}
+		decodeErr := api.DecodeResponse(raw, &data)
+		if decodeErr != nil || resp.StatusCode != http.StatusOK {
+			var apiErr *api.Error
+			if errors.As(decodeErr, &apiErr) {
+				return fmt.Errorf("%s: %s", resp.Status, apiErr.Msg)
+			}
+			if resp.StatusCode != http.StatusOK {
+				if len(raw) > 4096 {
+					raw = raw[:4096]
+				}
+				return fmt.Errorf("%s: %s", resp.Status, raw)
+			}
+			return fmt.Errorf("crl response: %w", decodeErr)
+		}
+		if data.CRLPEM == "" {
+			return fmt.Errorf("crl response is missing crl_pem")
+		}
+		if *out == "" {
+			_, err = io.WriteString(os.Stdout, data.CRLPEM)
+			return err
+		}
+		return os.WriteFile(*out, []byte(data.CRLPEM), 0o644)
 	default:
 		return fmt.Errorf("unknown ctl command %q", rest[0])
 	}

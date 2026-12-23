@@ -1,7 +1,6 @@
 package mgr
 
 import (
-	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,8 +12,7 @@ import (
 )
 
 func TestTelemetryIngestListAndDetail(t *testing.T) {
-	s, ts := testServer(t)
-	defer ts.Close()
+	s, cs, _, ts := controlTestServer(t)
 	st, err := sessiontelemetry.OpenStore(filepath.Join(t.TempDir(), "telemetry.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -26,14 +24,14 @@ func TestTelemetryIngestListAndDetail(t *testing.T) {
 		{SessionID: 42, NodeID: 201, Direction: sessiontelemetry.DirectionIn, GatewayNodeID: 200, TargetNodeID: 201, Protocol: "tcp", CapabilityID: "web", Port: 8445, Remote: "127.0.0.1:5555", Start: 100, End: 110, Nodes: []uint32{200, 300, 201}, Packets: 2, Bytes: 20, Latency: sessiontelemetry.NewHistogram(), Samples: []sessiontelemetry.TrafficSample{{At: 105, Packets: 2, Bytes: 20}}},
 		{SessionID: 42, NodeID: 200, Direction: sessiontelemetry.DirectionOut, GatewayNodeID: 200, TargetNodeID: 201, Protocol: "tcp", CapabilityID: "web", Port: 8445, Remote: "127.0.0.1:5555", Start: 100, End: 112, Nodes: []uint32{201, 300, 200}, Packets: 1, Bytes: 10, Latency: sessiontelemetry.NewHistogram()},
 	} {
-		body, _ := json.Marshal(rec)
-		resp, err := http.Post(ts.URL+"/api/v1/session-telemetry", "application/json", bytes.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
+		resp := doAPI(t, ts.URL+"/cloudnet/node/api/v1/session-telemetry/report", telemetryNodeToken(t, cs, rec.NodeID), rec)
 		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
 			t.Fatalf("ingest status %d", resp.StatusCode)
+		}
+		env := readAPIEnvelope(t, resp)
+		if env.Code != 0 {
+			t.Fatalf("ingest code %d: %s", env.Code, env.Msg)
 		}
 	}
 
@@ -103,27 +101,27 @@ func TestTelemetryIngestListAndDetail(t *testing.T) {
 }
 
 func TestTelemetryRejectsInvalidDirectionRecord(t *testing.T) {
-	s, ts := testServer(t)
-	defer ts.Close()
+	s, cs, _, ts := controlTestServer(t)
 	st, err := sessiontelemetry.OpenStore(filepath.Join(t.TempDir(), "telemetry.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	s.SetTelemetry(st)
+	token := telemetryNodeToken(t, cs, 200)
 
 	for _, rec := range []sessiontelemetry.Record{
 		{SessionID: 1, NodeID: 200, Direction: "", End: 5},
 		{SessionID: 1, NodeID: 200, Direction: "in", End: 0},
 	} {
-		body, _ := json.Marshal(rec)
-		resp, err := http.Post(ts.URL+"/api/v1/session-telemetry", "application/json", bytes.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
+		resp := doAPI(t, ts.URL+"/cloudnet/node/api/v1/session-telemetry/report", token, rec)
 		if resp.StatusCode != http.StatusBadRequest {
+			resp.Body.Close()
 			t.Fatalf("status = %d, want 400", resp.StatusCode)
+		}
+		env := readAPIEnvelope(t, resp)
+		if env.Code != http.StatusBadRequest {
+			t.Fatalf("code = %d, want 400", env.Code)
 		}
 	}
 }

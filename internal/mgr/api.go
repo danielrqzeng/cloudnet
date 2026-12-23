@@ -195,31 +195,30 @@ type joinResponse struct {
 	Cert                   []byte `json:"cert"`
 	CA                     []byte `json:"ca"`
 	ControlURL             string `json:"control_url,omitempty"`
-	ControlToken           string `json:"control_token,omitempty"`
+	APIKey                 string `json:"api_key,omitempty"`
 	ControlIntervalSeconds int    `json:"control_interval_seconds,omitempty"`
 }
 
 func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 	var req joinRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+	if !s.readAPI(w, r, &req) {
 		return
 	}
 	if req.Node.ID == "" || len(req.CSR) == 0 {
-		writeError(w, http.StatusBadRequest, "node.id and csr are required")
+		s.apiError(w, r, http.StatusBadRequest, "node.id and csr are required")
 		return
 	}
 	if err := req.Node.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.apiError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := s.tokens.Consume(req.Token, req.Node.ID); err != nil {
-		writeError(w, http.StatusUnauthorized, err.Error())
+		s.apiError(w, r, http.StatusUnauthorized, err.Error())
 		return
 	}
 	certPEM, err := s.ca.Issue(req.CSR, req.Node.ID, 7*24*time.Hour)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.apiError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	resp := joinResponse{
@@ -229,23 +228,23 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 	if s.control != nil {
 		cert, err := pki.ParseCertificate(certPEM)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.apiError(w, r, http.StatusInternalServerError, err.Error())
 			return
 		}
 		if err := s.control.UpsertNode(r.Context(), req.Node, cert.SerialNumber.Text(16)); err != nil {
 			if errors.Is(err, controlstore.ErrNodeClaimed) {
-				writeError(w, http.StatusConflict, err.Error())
+				s.apiError(w, r, http.StatusConflict, err.Error())
 				return
 			}
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.apiError(w, r, http.StatusInternalServerError, err.Error())
 			return
 		}
 		token, err := s.control.IssueToken(r.Context(), req.Node.ID)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.apiError(w, r, http.StatusInternalServerError, err.Error())
 			return
 		}
-		resp.ControlToken = token
+		resp.APIKey = token
 		resp.ControlURL = s.controlURL
 		if resp.ControlURL == "" {
 			scheme := "http"
@@ -256,7 +255,7 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		}
 		resp.ControlIntervalSeconds = int(s.controlSync / time.Second)
 	}
-	writeJSON(w, http.StatusOK, resp)
+	s.apiData(w, r, resp)
 }
 
 type configValue struct {
@@ -367,68 +366,67 @@ type renewResponse struct {
 
 func (s *Server) renew(w http.ResponseWriter, r *http.Request) {
 	var req renewRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+	if !s.readAPI(w, r, &req) {
 		return
 	}
 	cert, err := pki.ParseCertificate(req.Cert)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.apiError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := cert.CheckSignatureFrom(s.ca.Cert); err != nil {
-		writeError(w, http.StatusUnauthorized, "certificate is not signed by this CA")
+		s.apiError(w, r, http.StatusUnauthorized, "certificate is not signed by this CA")
 		return
 	}
 	if time.Now().After(cert.NotAfter) {
-		writeError(w, http.StatusUnauthorized, "certificate expired")
+		s.apiError(w, r, http.StatusUnauthorized, "certificate expired")
 		return
 	}
 	nodeID, err := pki.NodeIDFromCert(cert)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, err.Error())
+		s.apiError(w, r, http.StatusUnauthorized, err.Error())
 		return
 	}
 	if s.revocations != nil {
 		serials, _ := s.revocations.List(r.Context())
 		for _, serial := range serials {
 			if serial == cert.SerialNumber.Text(16) {
-				writeError(w, http.StatusUnauthorized, "certificate revoked")
+				s.apiError(w, r, http.StatusUnauthorized, "certificate revoked")
 				return
 			}
 		}
 	}
 	csr, err := x509.ParseCertificateRequest(req.CSR)
 	if err != nil || csr.CheckSignature() != nil {
-		writeError(w, http.StatusBadRequest, "invalid csr")
+		s.apiError(w, r, http.StatusBadRequest, "invalid csr")
 		return
 	}
 	if csr.Subject.CommonName != nodeID {
-		writeError(w, http.StatusBadRequest, "csr subject does not match certificate")
+		s.apiError(w, r, http.StatusBadRequest, "csr subject does not match certificate")
 		return
 	}
 	pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
 	if !ok || !pki.Verify(pub, append(append([]byte{}, req.CSR...), req.Nonce...), req.Signature) {
-		writeError(w, http.StatusUnauthorized, "renewal proof is invalid")
+		s.apiError(w, r, http.StatusUnauthorized, "renewal proof is invalid")
 		return
 	}
 	newCert, err := s.ca.Issue(req.CSR, nodeID, 7*24*time.Hour)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if s.control != nil {
 		newParsed, parseErr := pki.ParseCertificate(newCert)
 		if parseErr != nil {
-			writeError(w, http.StatusInternalServerError, parseErr.Error())
+			s.apiError(w, r, http.StatusInternalServerError, parseErr.Error())
 			return
 		}
 		if err := s.control.RenewCertSerial(r.Context(), nodeID, cert.SerialNumber.Text(16), newParsed.SerialNumber.Text(16)); err != nil {
-			writeError(w, http.StatusUnauthorized, err.Error())
+			s.apiError(w, r, http.StatusUnauthorized, err.Error())
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, renewResponse{
+	s.apiData(w, r, renewResponse{
 		Cert: newCert,
 		CA:   s.ca.CertPEM,
 	})
@@ -472,21 +470,20 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) crl(w http.ResponseWriter, r *http.Request) {
 	if s.revocations == nil {
-		writeError(w, http.StatusNotImplemented, "revocation store not configured")
+		s.apiError(w, r, http.StatusNotImplemented, "revocation store not configured")
 		return
 	}
 	serials, err := s.revocations.List(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	pemBytes, err := s.ca.CRL(serials, 24*time.Hour)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	w.Header().Set("Content-Type", "application/pkix-crl")
-	_, _ = w.Write(pemBytes)
+	s.apiData(w, r, map[string]string{"crl_pem": string(pemBytes)})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

@@ -5,15 +5,17 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/danielrqzeng/cloudnet/internal/api"
 	"github.com/danielrqzeng/cloudnet/internal/model"
 	"github.com/danielrqzeng/cloudnet/internal/pki"
 	"github.com/danielrqzeng/cloudnet/internal/types"
@@ -51,7 +53,7 @@ type response struct {
 	Cert                   []byte `json:"cert"`
 	CA                     []byte `json:"ca"`
 	ControlURL             string `json:"control_url,omitempty"`
-	ControlToken           string `json:"control_token,omitempty"`
+	APIKey                 string `json:"api_key,omitempty"`
 	ControlIntervalSeconds int    `json:"control_interval_seconds,omitempty"`
 }
 
@@ -94,11 +96,11 @@ func Run(ctx context.Context, cfg Config) error {
 			Inner: cfg.Inner,
 		},
 	}
-	b, err := json.Marshal(body)
+	payload, err := api.EncodeRequest(body)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.MgrURL+"/api/v1/join", bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.MgrURL+"/cloudnet/node/api/v1/join", bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -115,13 +117,21 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("join failed: %s: %s", resp.Status, msg)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return err
 	}
 	var out response
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return err
+	decodeErr := api.DecodeResponse(raw, &out)
+	if resp.StatusCode != http.StatusOK {
+		var apiErr *api.Error
+		if errors.As(decodeErr, &apiErr) && apiErr.Msg != "" {
+			return fmt.Errorf("join failed: %s: %s", resp.Status, apiErr.Msg)
+		}
+		return fmt.Errorf("join failed: %s: %s", resp.Status, strings.TrimSpace(string(raw)))
+	}
+	if decodeErr != nil {
+		return fmt.Errorf("join response: %w", decodeErr)
 	}
 	if len(out.Cert) == 0 || len(out.CA) == 0 {
 		return fmt.Errorf("join response is missing cert/ca")
@@ -143,8 +153,8 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := os.WriteFile(filepath.Join(cfg.StateDir, "node.pem"), out.Cert, 0o644); err != nil {
 		return err
 	}
-	if out.ControlToken != "" {
-		if err := os.WriteFile(filepath.Join(cfg.StateDir, "control-token"), []byte(out.ControlToken), 0o600); err != nil {
+	if out.APIKey != "" {
+		if err := os.WriteFile(filepath.Join(cfg.StateDir, "control-token"), []byte(out.APIKey), 0o600); err != nil {
 			return err
 		}
 	}

@@ -1,7 +1,7 @@
 package mgr
 
 import (
-	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -178,25 +178,32 @@ func mergeSessionRecords(recs []sessiontelemetry.Record) (sessionSummary, bool) 
 	return s, true
 }
 
-func (s *Server) ingestTelemetry(w http.ResponseWriter, r *http.Request) {
+// reportTelemetry ingests one session direction record from an authenticated
+// node. The record's node_id must match the node that owns the API key; it is
+// never trusted from the body.
+func (s *Server) reportTelemetry(w http.ResponseWriter, r *http.Request) {
+	node := controlNode(r)
 	if s.telemetryStore == nil {
-		writeError(w, http.StatusServiceUnavailable, "telemetry store is not configured")
+		s.apiError(w, r, http.StatusServiceUnavailable, "telemetry store is not configured")
 		return
 	}
 	var rec sessiontelemetry.Record
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&rec); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid session telemetry")
+	if !s.readAPI(w, r, &rec) {
+		return
+	}
+	if rec.NodeID != node.Registration.Index {
+		s.apiError(w, r, http.StatusBadRequest, fmt.Sprintf("node_id %d does not match authenticated node %d", rec.NodeID, node.Registration.Index))
 		return
 	}
 	if rec.SessionID == 0 || rec.NodeID == 0 || !sessiontelemetry.ValidDirection(rec.Direction) || rec.End <= 0 {
-		writeError(w, http.StatusBadRequest, "session_id, node_id, direction and finished end are required")
+		s.apiError(w, r, http.StatusBadRequest, "session_id, node_id, direction and finished end are required")
 		return
 	}
 	if err := s.telemetryStore.Put(r.Context(), rec); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	s.apiData(w, r, map[string]any{"ok": true})
 }
 
 type telemetryQuery struct {

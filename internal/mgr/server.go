@@ -137,12 +137,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+api+"sessions/get", s.apiAuth(s.telemetryDetail))
 	mux.HandleFunc("POST "+api+"certificates/revoke", s.requireRole(RoleAdmin, s.revoke))
 
-	// Task 3 之前，节点面接口保持原有路径与直连 JSON 协议。
-	mux.HandleFunc("POST /api/v1/node/sync", s.nodeAuth(s.nodeSync))
-	mux.HandleFunc("POST /api/v1/node/stats", s.nodeAuth(s.nodeStats))
-	mux.HandleFunc("POST /api/v1/session-telemetry", s.ingestTelemetry)
-	mux.HandleFunc("POST /api/v1/join", s.join)
-	mux.HandleFunc("GET /api/v1/crl", s.crl)
-	mux.HandleFunc("POST /api/v1/renew", s.renew)
+	// 节点 API：全部 POST 且使用统一 JSON 信封。节点控制与上报使用节点 API Key；
+	// join/renew 使用各自的一次性引导凭据，crl 公开。
+	node := "/cloudnet/node/api/v1/"
+	mux.HandleFunc("POST "+node+"sync", s.nodeAuth(s.nodeSync))
+	mux.HandleFunc("POST "+node+"stats", s.nodeAuth(s.nodeStats))
+	mux.HandleFunc("POST "+node+"session-telemetry/report", s.nodeAuth(s.reportTelemetry))
+	mux.HandleFunc("POST "+node+"join", s.join)
+	mux.HandleFunc("POST "+node+"renew", s.renew)
+	mux.HandleFunc("POST "+node+"crl", s.crl)
 	return mux
 }

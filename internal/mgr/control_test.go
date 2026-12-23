@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,15 +109,13 @@ func TestControlNodeSyncAndAck(t *testing.T) {
 		Edges:          []controlproto.Edge{{From: 200, To: 300, RTTms: 1.2}},
 		Acks:           []controlproto.Ack{{CommandID: cmd.ID, OK: true}},
 	}
-	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/node/sync", token, body)
-	defer resp.Body.Close()
+	resp := doAPI(t, ts.URL+"/cloudnet/node/api/v1/sync", token, body)
 	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
 		t.Fatalf("sync status %d", resp.StatusCode)
 	}
 	var out controlproto.SyncResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		t.Fatal(err)
-	}
+	decodeAPIData(t, resp, &out)
 	if len(out.Commands) != 0 {
 		t.Fatalf("commands after ack = %+v", out.Commands)
 	}
@@ -127,6 +126,41 @@ func TestControlNodeSyncAndAck(t *testing.T) {
 	edges, err := rs.ListEdges(t.Context())
 	if err != nil || len(edges) != 1 || edges[0].From != 200 || edges[0].To != 300 {
 		t.Fatalf("edges = %+v, err %v", edges, err)
+	}
+}
+
+func TestNodeAPIStatsEnvelope(t *testing.T) {
+	_, cs, _, ts := controlTestServer(t)
+	reg := model.NodeRegistration{ID: "embed-201", Index: 201, Type: "embed"}
+	if err := cs.UpsertNode(t.Context(), reg, "cc"); err != nil {
+		t.Fatal(err)
+	}
+	token, err := cs.IssueToken(t.Context(), reg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket := time.Now().Unix()
+	body := controlproto.StatsRequest{Rows: []controlproto.StatRow{
+		{ID: "traffic-1", Kind: "traffic", Bucket: bucket, Direction: "in", FromNode: 201, ToNode: 300, Packets: 5, Bytes: 500},
+		{ID: "session-1", Kind: "session", Bucket: bucket, Type: "session", Created: 1, Closed: 2, Packets: 1, Bytes: 10},
+	}}
+	resp := doAPI(t, ts.URL+"/cloudnet/node/api/v1/stats", token, body)
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		t.Fatalf("stats status %d", resp.StatusCode)
+	}
+	var out controlproto.StatsResponse
+	decodeAPIData(t, resp, &out)
+	if out.Accepted != 2 {
+		t.Fatalf("accepted = %d, want 2", out.Accepted)
+	}
+	traffic, err := cs.TrafficSince(t.Context(), 0)
+	if err != nil || len(traffic) != 1 || traffic[0].NodeID != reg.ID || traffic[0].Bytes != 500 {
+		t.Fatalf("traffic = %+v, err = %v", traffic, err)
+	}
+	stats, err := cs.SessionStatsSince(t.Context(), 0)
+	if err != nil || len(stats) != 1 || stats[0].NodeID != reg.ID || stats[0].Bytes != 10 {
+		t.Fatalf("session stats = %+v, err = %v", stats, err)
 	}
 }
 
@@ -146,10 +180,20 @@ func TestCredentialIsolationBetweenMgrAndNodeAPIs(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized || env.Code != http.StatusUnauthorized {
 		t.Fatalf("node token on mgr API = %d code=%d, want 401", resp.StatusCode, env.Code)
 	}
-	// The mgr API key is not accepted by the old node API.
-	resp = doJSON(t, http.MethodPost, ts.URL+"/api/v1/node/sync", "admin-token", map[string]any{})
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("mgr key on node API = %d, want 401", resp.StatusCode)
+	// A node API key is not a manager login; the manager page redirects to login.
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	pageResp, err := noRedirect.Get(ts.URL + "/cloudnet/mgr/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageResp.Body.Close()
+	if pageResp.StatusCode != http.StatusFound || !strings.HasPrefix(pageResp.Header.Get("Location"), "/cloudnet/mgr/login?next=") {
+		t.Fatalf("node token on mgr page = %d %q, want 302 login", pageResp.StatusCode, pageResp.Header.Get("Location"))
+	}
+	// The mgr API key is not accepted by the new node API.
+	resp = doAPI(t, ts.URL+"/cloudnet/node/api/v1/sync", "admin-token", map[string]any{})
+	env = readAPIEnvelope(t, resp)
+	if resp.StatusCode != http.StatusUnauthorized || env.Code != http.StatusUnauthorized {
+		t.Fatalf("mgr key on node API = %d code=%d, want 401 envelope", resp.StatusCode, env.Code)
 	}
 }

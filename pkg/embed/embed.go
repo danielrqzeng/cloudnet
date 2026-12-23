@@ -94,7 +94,7 @@ type Config struct {
 	// gateway 节点使用它，并在后台定期落 SQLite。
 	Telemetry *sessiontelemetry.Recorder
 	// ManagerURL 是管理服务地址；设置后已结束的逐会话详情会推送到
-	// POST {ManagerURL}/api/v1/session-telemetry。为空时只保留节点本地库。
+	// POST {ManagerURL}/cloudnet/node/api/v1/session-telemetry/report 的请求信封。为空时只保留节点本地库。
 	ManagerURL string
 	// TelemetryDB 是节点本地逐会话 SQLite 路径；设置且 Telemetry 为空时
 	// SDK 会自行打开它。

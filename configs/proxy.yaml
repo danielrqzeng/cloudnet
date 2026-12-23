@@ -48,7 +48,7 @@ stateDB: "/var/lib/cloudnet/node-state.db" # 节点本地控制/统计 outbox SQ
 controlIntervalSecond: 10 # 同步控制面快照的间隔，单位为整数秒；mgr 下发的间隔会在连接后覆盖。
 autoRenew: false # 启用后每次握手重新加载证书。
 crl: "" # 本地 CRL PEM（可选）。
-crlURL: "" # 定期拉取的 mgr CRL URL（可选）。
+crlURL: "" # 定期 POST 拉取 CRL 的节点 API URL（如 {mgr}/cloudnet/node/api/v1/crl，可选）。
 crlRefreshSecond: 3600 # CRL 刷新间隔，单位为整数秒。
 
 ntpServer: "${CLOUDNET_NTP_SERVER}" # NTP 服务器；必填，首次对时失败进程退出。
