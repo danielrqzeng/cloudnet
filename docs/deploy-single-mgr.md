@@ -54,7 +54,7 @@ redisDB: 0
 redisTLS: false
 ```
 
-`redisAddr` 是控制面的必填配置；Redis 已配置但暂时不可用时 mgr 仍启动 HTTP/SQLite，`/readyz` 报告降级，节点同步返回 503 并使用缓存。不要把 Redis 暴露到公网。节点不需要也不应该收到 Redis 地址或密码。
+`redisAddr` 是控制面的必填配置；Redis 已配置但暂时不可用时 mgr 仍启动 HTTP/SQLite，`/cloudnet/system/readyz` 报告降级，节点同步返回 503 并使用缓存。不要把 Redis 暴露到公网。节点不需要也不应该收到 Redis 地址或密码。
 
 ---
 
@@ -178,17 +178,17 @@ node, _ := embed.New(embed.Config{
 ## 8. 验证
 
 ```bash
-curl -k https://127.0.0.1:8443/healthz
-curl -k https://127.0.0.1:8443/readyz
+curl -k https://127.0.0.1:8443/cloudnet/system/healthz
+curl -k https://127.0.0.1:8443/cloudnet/system/readyz
 cloudnet-mgr ctl --mgr https://127.0.0.1:8443 --token "$ADMIN" nodes
 ```
 
 数据面：启动 proxy 与 embed 网关后，使用 `curl`/应用连接 `externalTraffic` 声明的端口；在 mgr 页面确认：
 
-- `/nodes`：节点 `ONLINE/OFFLINE` 与服务/网关标签；
-- `/topology`：只有在线节点的有向边；
-- `/traffic`：节点级流量桶；
-- `/sessions`：逐会话方向记录和统计。
+- `/cloudnet/mgr/nodes`：节点 `ONLINE/OFFLINE` 与服务/网关标签；
+- `/cloudnet/mgr/topology`：只有在线节点的有向边；
+- `/cloudnet/mgr/traffic`：节点级流量桶；
+- `/cloudnet/mgr/sessions`：逐会话方向记录和统计。
 
 ---
 

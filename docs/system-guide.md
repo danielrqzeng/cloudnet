@@ -274,7 +274,7 @@ draining 的节点会被排除。当前普通业务流的后续路径由首跳 p
 - 页面读取 mgr 控制面中的在线节点与 per-edge 拓扑，并不是所有节点都显示。当前只画 **embed 服务（capability-only）→ proxy → embed 网关（listen）** 三列中的节点，按列分组；没有外部能力声明的普通 embed，以及 mgr 自身，不在这个图里显示。节点上只显示数值 ID，完整信息在节点表和右侧链路明细里。
 - 每对节点之间**只画一条线**；每个方向有一个 RTT 数字，靠近发出方向的一端，数字颜色跟随发出节点的类型（embed/服务/网关为暖色系，proxy 为蓝色系，mgr 为紫色系）。图上不画箭头；`100%` 丢包的失败方向不显示 RTT，但 API 仍返回该边。
 - 点击节点会高亮与它相连的连线；同组/其它邻居在节点下方的小框显示，便于看局部的入/出关系。
-- 右侧“链路明细”列出图中的每条有向边：from、to、RTT、丢包；`/api/v1/topology` 返回 JSON，`/api/v1/topology/markdown`（以及页面的复制/下载按钮）返回同一图的 Mermaid Markdown。失败边在 JSON 中保留，在默认图上过滤。
+- 右侧“链路明细”列出图中的每条有向边：from、to、RTT、丢包；`POST /cloudnet/mgr/api/v1/topology/get` 返回 JSON，`POST /cloudnet/mgr/api/v1/topology/markdown`（以及页面的复制/下载按钮）返回同一图的 Mermaid Markdown。两个接口都使用统一 JSON 信封。失败边在 JSON 中保留，在默认图上过滤。
 - 节点有注册记录时使用注册的类型；只有边没有注册记录时，按 ID 区间推断类型（1–299 embed、300–399 proxy、400–499 mgr）并生成合成节点。
 - 节点离线（presence 过期）后，其拓扑节点和关联边不再出现在拓扑图和选路中。
 
@@ -328,7 +328,7 @@ draining 的节点会被排除。当前普通业务流的后续路径由首跳 p
 
 ## 3. 流量页怎么读
 
-`/traffic` 的层级：
+`/cloudnet/mgr/traffic` 的层级：
 
 1. **最近 7 天 × 24 小时热力图**：每格是一天中的一个小时，可切换 总量/入站/出站；
 2. 点击某个小时，进入该小时的 **12 个 5 分钟桶**；高亮当前选中的桶；
@@ -414,7 +414,7 @@ SessionID = (nodeID << 48) | random48
 
 - **节点本地**：SQLite 表 `session_directions`，主键 `(node_id, session_id, direction)`；旧 `session_details` 不读不写。本地保留约 7 天。
 - **管理面**：网关完成后定期把已完成记录上报到 mgr，mgr 用自己的 SQLite 建立索引并保留约 7 天；上报失败会重试，记录在节点本地至少保留到上报确认。查询数据来自管理面索引，不直接跨节点读取 SQLite。
-- **接口**：`GET /api/v1/session-telemetry` 支持筛选；`GET /api/v1/session-nodes` 是节点统计；详情按 SessionID 获取方向记录。`/sessions` 页面同时显示：
+- **接口**：`POST /cloudnet/mgr/api/v1/sessions/list` 支持筛选；`POST /cloudnet/mgr/api/v1/sessions/nodes` 是节点统计；`POST /cloudnet/mgr/api/v1/sessions/get` 按 SessionID 获取方向记录。查询参数放在请求信封的 `data` 对象中。`/cloudnet/mgr/sessions` 页面同时显示：
   1. 5 分钟桶会话统计（见下）；
   2. 节点会话柱图（产生/处理）；
   3. 已完成会话列表（入向/出向包与字节、路径、服务/端口等）；
@@ -436,7 +436,7 @@ SessionID = (nodeID << 48) | random48
 - `external`：外部网络产生并进入会话的包/字节（网外流量）；每个字节只归入 self 或 external 之一，不按上下行重复；
 - 归桶时间是**会话创建时间**：长会话后续流量和关闭也会回写创建时间的那个 5 分钟桶；
 - 这些统计由入口网关/服务节点生成，经节点 outbox 上传到 mgr；proxy 不写；mgr 保存并按保留策略清理；
-- `/sessions` 页面的节点会话柱图“产生”按入口网关，“处理”按目标 embed 统计，且只统计已完成会话；图表按 SessionID 去重，避免同一会话的两条方向记录被算两次。
+- `/cloudnet/mgr/sessions` 页面的节点会话柱图“产生”按入口网关，“处理”按目标 embed 统计，且只统计已完成会话；图表按 SessionID 去重，避免同一会话的两条方向记录被算两次。
 
 ## 7. 会话生命周期
 
@@ -496,12 +496,19 @@ sequenceDiagram
 
 ---
 
+## 附：HTTP API 约定
+
+- 所有 mgr 用户 API 都位于 `/cloudnet/mgr/api/v1/` 下且只接受 `POST`；节点控制/上报 API 位于 `/cloudnet/node/api/v1/` 下且只接受 `POST`。仅页面、静态资源、`/cloudnet/system/healthz` 和 `/cloudnet/system/readyz` 使用 `GET`。
+- 请求体是 JSON 信封：`{"request_id":"...","time":<Unix毫秒>,"data":{...}}`。响应体是 `{"code":0,"msg":"","request_id":"...","time":<Unix毫秒>,"data":{...}}`；业务失败时 `code` 等于 HTTP 状态码、`msg` 给出原因、`data` 为 `{}`，并回显请求的 `request_id`。
+- 页面使用 `/cloudnet/mgr/login` 登录；管理 API 可用登录 Cookie 或 `Authorization: Bearer <adminToken>`；节点用每个节点自己的 API Key；`join`/`renew` 使用各自的引导凭据，CRL 是公开的 `POST /cloudnet/node/api/v1/crl`，返回 `data.crl_pem`。
+- 旧的 `/api/v1/...`、`/login`、`/`、`/assets/...`、`/healthz`、`/readyz` 路径已删除；不存在兼容路由。
+
 ## 附：相关入口
 
-- 节点/配置页面：`/nodes`、`/config`（查看注册信息、drain、集群参数）
-- 拓扑页面：`/topology`，JSON：`GET /api/v1/topology`，Markdown：`GET /api/v1/topology/markdown`
-- 流量页面：`/traffic`，数据接口：`GET /api/v1/traffic`、`GET /api/v1/traffic/flow`
-- 会话页面：`/sessions`，节点统计：`GET /api/v1/session-nodes`，逐会话：`GET /api/v1/session-telemetry`（仅读）
+- 左侧导航：`/cloudnet/mgr/` 概况、`/cloudnet/mgr/config` 配置、`/cloudnet/mgr/nodes` 节点、`/cloudnet/mgr/topology` 拓扑、`/cloudnet/mgr/traffic` 流量、`/cloudnet/mgr/sessions` 会话
+- 拓扑页面：`/cloudnet/mgr/topology`，JSON：`POST /cloudnet/mgr/api/v1/topology/get`，Markdown：`POST /cloudnet/mgr/api/v1/topology/markdown`
+- 流量页面：`/cloudnet/mgr/traffic`，数据接口：`POST /cloudnet/mgr/api/v1/traffic/query`、`POST /cloudnet/mgr/api/v1/traffic/flow`
+- 会话页面：`/cloudnet/mgr/sessions`，节点统计：`POST /cloudnet/mgr/api/v1/sessions/nodes`，逐会话：`POST /cloudnet/mgr/api/v1/sessions/list` 与 `sessions/get`
 - 配置字段权威说明：[configuration.md](configuration.md)
 - 下线与流量统计：[mgr-operations.md](mgr-operations.md)
 - 逐会话字段/API：[session-telemetry.md](session-telemetry.md)

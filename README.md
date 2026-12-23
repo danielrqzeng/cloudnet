@@ -265,7 +265,7 @@ mgr 和 proxy 都必须在 YAML 中配置 `ntpServer`，并按 `ntpIntervalSecon
 embed 网关按会话创建时间汇总到 UTC 5 分钟桶，经节点 outbox 上传 mgr，记录为
 `{prefix}/stat/{bucket}/{nodeID}/session|self|external`；`session` 记录创建/关闭
 次数，`self`/`external` 按字节来源区分 embed 与外部网络流量。mgr
-`/sessions` 读取 `/api/v1/stat` 与 `/api/v1/session-telemetry`。见
+`/cloudnet/mgr/sessions` 读取 `/cloudnet/mgr/api/v1/sessions/stat` 与 `/cloudnet/mgr/api/v1/sessions/list`。见
 [会话统计](docs/session-metrics.md)，逐会话 TP/路径/包量/5 秒流量稳定性明细见
 [逐会话遥测](docs/session-telemetry.md)。
 

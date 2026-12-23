@@ -1,6 +1,6 @@
 # 逐会话遥测、方向记录与会话 ID
 
-`/sessions` 页面同时展示两类数据：按创建时间归入 5 分钟桶的聚合计数，以及
+`/cloudnet/mgr/sessions` 页面同时展示两类数据：按创建时间归入 5 分钟桶的聚合计数，以及
 按方向记录的逐会话明细。本文说明方向记录、SessionID、采样和查询链路。
 
 ## SessionID
@@ -82,7 +82,7 @@
 - 上报接口：
 
 ```text
-POST /api/v1/session-telemetry
+POST /cloudnet/node/api/v1/session-telemetry/report
 ```
 
 mgr 失败不会阻塞数据面；没有配置 `sessionTelemetryDB` 或 `stateDir` 时
@@ -91,26 +91,28 @@ mgr 返回 503，页面保留已有内容并显示错误。
 ## 查询 API
 
 ```text
-GET /api/v1/session-telemetry?q=<session-id>&limit=10&node=201&protocol=tcp&since=<unix>&until=<unix>
+POST /cloudnet/mgr/api/v1/sessions/list
+{"request_id":"q1","time":1766000000000,"data":{"q":"","limit":"10","node":"201","protocol":"tcp","since":"1766000000","until":"1766000100"}}
 ```
 
 - 按 SessionID 合并 `in`/`out`，只返回已结束记录；一行对应一个会话。
 - `limit` 默认 10，最大 200；`q` 匹配 SessionID 前缀或协议子串（不区分大小写）。
-- 返回 `{"timezone":"Asia/Shanghai","sessions":[...]}`，每项包含
+- 返回统一信封，`data` 形如 `{"timezone":"Asia/Shanghai","sessions":[...]}`，每项包含
   `in_present` / `out_present`、方向各自包量/字节、路径、入口/目标节点、
   服务/端口、远端地址等。
 
 ```text
-GET /api/v1/session-telemetry/{session-id}
+POST /cloudnet/mgr/api/v1/sessions/get
+{"request_id":"q2","time":1766000000000,"data":{"session_id":"9001"}}
 ```
 
-- 返回 `{"session": {...}, "records": [...]}`，`records` 是按方向拆开的
+- 返回统一信封，`data` 为 `{"session": {...}, "records": [...]}`，`records` 是按方向拆开的
   完整记录（含 `samples` 和延迟直方图/分位值）。缺失的方向不会出现在
   `records` 中，页面必须显示“缺失方向”。
 
 ## 节点会话统计
 
-`/api/v1/session-nodes?tz=Asia%2FShanghai&day=2026-12-20&hour=12` 只统计已完成
+`POST /cloudnet/mgr/api/v1/sessions/nodes`（`data:{"tz":"Asia/Shanghai","day":"2026-12-20","hour":12}`）只统计已完成
 会话并按 SessionID 去重（优先入向记录），用方向记录里的：
 
 - `gateway_node_id`：产生一次（入口网关）

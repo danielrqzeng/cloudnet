@@ -127,7 +127,7 @@ ntpIntervalSecond: 60
 节点本地 YAML 负责节点独有内容：节点 ID、名称、类型、区域、地址、流量能力、
 TLS、日志、NTP、mgr 地址和节点本地状态路径等。这些内容不上传到 mgr。
 
-mgr 的集群配置（浏览器/API 中显示为 `/config`，数据库中按 `{prefix}/config/<key>` 记录版本）只接受三个固定
+mgr 的集群配置（浏览器/API 中显示为 `/cloudnet/mgr/config`，数据库中按 `{prefix}/config/<key>` 记录版本）只接受三个固定
 集群配置 key，值为整数字符串（例如 `10`，不是 `"10s"`）：
 
 | key | 消费者 | 含义 | 默认 | 校验 |

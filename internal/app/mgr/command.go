@@ -158,7 +158,7 @@ func serve() error {
 	defer controlStore.Close()
 
 	// 4. 临时状态：管理节点是唯一 Redis 客户端；Redis 暂时不可用时
-	// 仍启动 HTTP/SQLite，通过 /readyz 报告控制面降级。
+	// 仍启动 HTTP/SQLite，通过 /cloudnet/system/readyz 报告控制面降级。
 	redisAddr := strings.TrimSpace(viper.GetString("redisAddr"))
 	if redisAddr == "" {
 		return fmt.Errorf("redisAddr is required for the control plane")

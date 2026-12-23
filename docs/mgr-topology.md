@@ -55,7 +55,7 @@ proxy 使用同一蓝色系：每个 ID 映射到一个稳定的蓝色深浅，�
 空白处恢复默认视图。也可以直接用 `?node=1` 打开时选中节点，方便分享定位。
 
 点击拓扑节点只保留图内高亮和同层邻居小框，不再展开节点流量面板。节点流量
-面板已迁到 `/traffic` 页面：在流量页点击节点柱或选择节点后，左侧显示流入
+面板已迁到 `/cloudnet/mgr/traffic` 页面：在流量页点击节点柱或选择节点后，左侧显示流入
 该节点的邻居，右侧显示从该节点流出的邻居，连线和箭头表示方向，宽度表示
 字节数。它按节点本地的流量桶聚合，不把入站和出站拼成端到端守恒量；默认
 显示最近 1 小时，可切换最近 5 分钟、当前小时或当天。窗口按浏览器/页面选择
@@ -73,7 +73,9 @@ proxy 使用同一蓝色系：每个 ID 映射到一个稳定的蓝色深浅，�
 
 ## API
 
-### `GET /api/v1/topology`
+### `POST /cloudnet/mgr/api/v1/topology/get`
+
+请求体是统一 JSON 信封（`data` 为空对象）：`{"request_id":"topo-1","time":1765620000000,"data":{}}`。响应外层也是统一信封，`data` 示例：
 
 ```json
 {
@@ -100,18 +102,19 @@ proxy 使用同一蓝色系：每个 ID 映射到一个稳定的蓝色深浅，�
 JSON 的 `edges` 包含全部方向（含 100% 丢包的诊断数据）；`markdown` 只输出
 有成功方向的数据，不包含 100% 丢包的边。
 
-### `GET /api/v1/topology/markdown`
+### `POST /cloudnet/mgr/api/v1/topology/markdown`
 
-直接返回 `text/markdown`，内容是 Mermaid 源码，适合：
+同样使用统一 JSON 信封，响应 `data.markdown` 是 Mermaid 源码字符串，适合：
 
 - `curl` 定时保存成 `.md`；
 - 交给支持 Mermaid 的 Markdown 渲染器；
 - 轮播系统读取后重新渲染。
 
 ```bash
-curl -fsS http://127.0.0.1:8443/api/v1/topology/markdown \
+curl -fsS -X POST http://127.0.0.1:8443/cloudnet/mgr/api/v1/topology/markdown \
   -H "Authorization: Bearer $CLOUDNET_ADMIN_TOKEN" \
-  -o /var/lib/cloudnet/topology.md
+  -H "Content-Type: application/json" \
+  -d '{"request_id":"topo-1","time":1765620000000,"data":{}}'
 
 ```
 
@@ -157,9 +160,7 @@ graph LR
 是不可见连线，只约束 Mermaid 的层顺序，不会在图上画箭头。Mermaid 的自动布局
 在双向边成环时可能调整分组位置；页面本身使用固定坐标，不受这个影响。
 
-embed 默认以 30 秒 lease 注册到 `/cloudnet/nodes/<Name>`（未配置 `Name` 时为
-`embed-<SelfNodeID>`）。mgr 会把注册节点和只有链路数据的合成节点合并，避免
-重复显示；但只有边、没有注册角色的节点无法判断角色，不会显示在拓扑中。
+embed 通过控制面向 mgr 注册（未配置 `Name` 时为 `embed-<SelfNodeID>`）；节点在线状态由 mgr 的 Redis presence 决定，拓扑只显示在线节点。mgr 会把注册节点和只有链路数据的合成节点合并，避免重复显示；但只有边、没有注册角色的节点无法判断角色，不会显示在拓扑中。
 节点 ID 区间为 embed 1–299、proxy 300–399、mgr 400–499。注册节点的 embed 类型表示“提供服务的节点”，`service[]` 中 `listen` 模式表示同时具备网关能力；节点可同时显示“服务·网关”。
 
 ## 认证与暴露面
@@ -169,18 +170,20 @@ embed 默认以 30 秒 lease 注册到 `/cloudnet/nodes/<Name>`（未配置 `Nam
 拓扑页会暴露节点 ID、类型和链路指标。生产环境应把 mgr 的 HTTP(S) 监听放在
 内网或反向代理认证之后，不要直接暴露到公网。
 
-## `GET /api/v1/traffic/flow`
+## `POST /cloudnet/mgr/api/v1/traffic/flow`
 
 流量页使用本接口绘制节点中心流量面板；拓扑页不再调用它。查询某个节点的
 本地入/出流量邻居：
 
 ```bash
-curl -fsS 'http://127.0.0.1:8443/api/v1/traffic/flow?node=300&window=1h&tz=Asia/Shanghai' \
-  -H "Authorization: Bearer $CLOUDNET_ADMIN_TOKEN"
+curl -fsS -X POST http://127.0.0.1:8443/cloudnet/mgr/api/v1/traffic/flow \
+  -H "Authorization: Bearer $CLOUDNET_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"request_id":"flow-1","time":1765620000000,"data":{"node":"300","window":"1h","timezone":"Asia/Shanghai"}}'
 ```
 
-参数：`node` 必填，节点 ID；`window` 可选 `5m`、`1h`（默认）、`hour`、`day`；
-`tz` 可选 IANA 时区，缺省沿用 cookie/默认 `Asia/Shanghai`。返回的 `in` 只
+`data` 参数：`node` 必填，节点 ID；`window` 可选 `5m`、`1h`（默认）、`hour`、`day`；
+`timezone` 可选 IANA 时区，缺省沿用 cookie/默认 `Asia/Shanghai`。返回 `data` 的 `in` 只
 聚合 `traffic/{node}/.../in/{from}/{node}`，`out` 只聚合
 `traffic/{node}/.../out/{node}/{to}`，并按字节数从大到小排列；`from`/`to`
 行不会重复出现在同一个节点视图里。`in_bytes`/`out_bytes` 是两个方向的
