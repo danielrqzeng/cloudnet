@@ -91,9 +91,7 @@ document.getElementById('form').addEventListener('submit',async(e)=>{
   const b=document.getElementById('submit'); b.disabled=true;
   document.getElementById('err').textContent='';
   try{
-    const next=new URLSearchParams(location.search).get('next');
-    const url='/cloudnet/mgr/api/v1/auth/login'+(next?'?next='+encodeURIComponent(next):'');
-    const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:loginRequestID(),time:Date.now(),data:{username:document.getElementById('username').value,password:document.getElementById('password').value}})});
+    const r=await fetch('/cloudnet/mgr/api/v1/auth/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:loginRequestID(),time:Date.now(),data:{username:document.getElementById('username').value,password:document.getElementById('password').value}})});
     let d=null; try{d=await r.json();}catch(_){}
     const data=(d&&d.data)||{};
     if(!r.ok||!d||d.code!==0){const raw=d&&(d.msg||d.error);const msg=raw==='invalid username or password'?t('invalid_credentials'):(raw||t('invalid_credentials'));document.getElementById('err').textContent=msg;b.disabled=false;return;}

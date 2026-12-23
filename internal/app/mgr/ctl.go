@@ -93,13 +93,19 @@ func runCtl(args []string) error {
 		}
 		return call("sessions/list", map[string]int{"limit": *limit}, os.Stdout)
 	case types.CommandConfig:
-		if len(rest) < 3 {
+		if len(rest) < 2 {
 			return fmt.Errorf("config requires: get KEY | set KEY VALUE")
 		}
 		switch rest[1] {
 		case types.CommandGet:
+			if len(rest) != 3 {
+				return fmt.Errorf("config get requires exactly KEY")
+			}
 			return call("config/get", map[string]string{"key": rest[2]}, os.Stdout)
 		case types.CommandSet:
+			if len(rest) != 4 {
+				return fmt.Errorf("config set requires KEY VALUE")
+			}
 			return call("config/set", map[string]string{"key": rest[2], "value": rest[3]}, os.Stdout)
 		default:
 			return fmt.Errorf("unknown config command %q", rest[1])

@@ -28,12 +28,60 @@ func requestIDOf(r *http.Request) string {
 	return ""
 }
 
+// ensureRequestIDState returns the request with a mutable request-id holder in
+// its context, creating the holder when it is not there yet.
+func ensureRequestIDState(r *http.Request) (*http.Request, *requestIDState) {
+	if state, ok := r.Context().Value(requestIDKey{}).(*requestIDState); ok {
+		return r, state
+	}
+	state := &requestIDState{}
+	return r.WithContext(context.WithValue(r.Context(), requestIDKey{}, state)), state
+}
+
+// maxRequestIDPeekBytes bounds how much of a request body is read when an
+// early auth/origin/role rejection needs to echo the caller's request_id.
+const maxRequestIDPeekBytes = 1 << 20
+
+func requestIDFromBody(body []byte) string {
+	var probe struct {
+		RequestID string `json:"request_id"`
+	}
+	if json.NewDecoder(bytes.NewReader(body)).Decode(&probe) != nil {
+		return ""
+	}
+	return strings.TrimSpace(probe.RequestID)
+}
+
+// carryRequestID recovers the caller's request_id from the envelope before a
+// rejection that happens before readAPI (missing credentials, a cookie request
+// from another origin, or an insufficient role). At most 1 MiB is read and the
+// body is restored so the request bytes are not consumed by the peek.
+func carryRequestID(r *http.Request) *http.Request {
+	r, state := ensureRequestIDState(r)
+	if state.id != "" || r.Body == nil {
+		return r
+	}
+	orig := r.Body
+	body, err := io.ReadAll(io.LimitReader(orig, maxRequestIDPeekBytes))
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(body), orig), orig}
+	if err != nil {
+		return r
+	}
+	if id := requestIDFromBody(body); id != "" {
+		state.id = id
+	}
+	return r
+}
+
 // readAPI decodes a request envelope into dst. On failure it writes a complete
 // error envelope (echoing request_id when the body provided one) and returns
 // false. Destination validation failures are server errors, not client errors.
 func (s *Server) readAPI(w http.ResponseWriter, r *http.Request, dst any) bool {
-	state := &requestIDState{}
-	*r = *r.WithContext(context.WithValue(r.Context(), requestIDKey{}, state))
+	rctx, state := ensureRequestIDState(r)
+	*r = *rctx
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -46,11 +94,8 @@ func (s *Server) readAPI(w http.ResponseWriter, r *http.Request, dst any) bool {
 	}
 	// Recover the caller's request_id before validation so every failure can
 	// echo it. A body that is not valid JSON at all gets a generated id.
-	var probe struct {
-		RequestID string `json:"request_id"`
-	}
-	if json.NewDecoder(bytes.NewReader(body)).Decode(&probe) == nil && strings.TrimSpace(probe.RequestID) != "" {
-		state.id = probe.RequestID
+	if id := requestIDFromBody(body); id != "" {
+		state.id = id
 	}
 	if _, err := api.DecodeRequest(body, dst); err != nil {
 		if errors.Is(err, api.ErrInvalidDestination) {

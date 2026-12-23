@@ -312,3 +312,27 @@ func TestReadyz(t *testing.T) {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 }
+
+func TestDependencyNotReadyReturns503(t *testing.T) {
+	_, ts := testServer(t)
+	defer ts.Close()
+	base := ts.URL + "/cloudnet/mgr/api/v1/"
+	for _, tc := range []struct {
+		path string
+		data any
+	}{
+		{"config/get", map[string]string{"key": "log.level"}},
+		{"config/set", map[string]string{"key": "log.level", "value": "debug"}},
+		{"config/delete", map[string]string{"key": "log.level"}},
+		{"certificates/revoke", map[string]string{"serial": "01ab"}},
+	} {
+		resp := doAPI(t, base+tc.path, "admin-token", tc.data)
+		env := readAPIEnvelope(t, resp)
+		if resp.StatusCode != http.StatusServiceUnavailable || env.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s = %d code=%d, want 503", tc.path, resp.StatusCode, env.Code)
+		}
+		if string(env.Data) != "{}" {
+			t.Fatalf("%s data = %q, want {}", tc.path, env.Data)
+		}
+	}
+}

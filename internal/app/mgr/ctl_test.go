@@ -34,6 +34,7 @@ func TestCtlUserAPIsUseEnvelopes(t *testing.T) {
 		{"nodes", []string{"nodes"}, "nodes/list", map[string]any{}},
 		{"topology", []string{"topology"}, "topology/get", map[string]any{}},
 		{"sessions", []string{"sessions", "--limit", "5"}, "sessions/list", map[string]any{"limit": float64(5)}},
+		{"config get", []string{"config", "get", "log.level"}, "config/get", map[string]any{"key": "log.level"}},
 		{"config set", []string{"config", "set", "log.level", "debug"}, "config/set", map[string]any{"key": "log.level", "value": "debug"}},
 		{"issue token", []string{"issue-token", "--ttl", "120", "node-1"}, "join-tokens/create", map[string]any{"node_id": "node-1", "ttl_seconds": float64(120)}},
 		{"revoke", []string{"revoke", "01ab"}, "certificates/revoke", map[string]any{"serial": "01ab"}},
@@ -86,6 +87,39 @@ func TestCtlUserAPIsUseEnvelopes(t *testing.T) {
 				t.Fatalf("stdout = %q, want response data only", out)
 			}
 		})
+	}
+}
+
+func TestCtlConfigArgValidation(t *testing.T) {
+	hits := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer ts.Close()
+
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"set missing value", []string{"config", "set", "log.level"}, "config set requires KEY VALUE"},
+		{"set missing key and value", []string{"config", "set"}, "config set requires KEY VALUE"},
+		{"get missing key", []string{"config", "get"}, "config get requires exactly KEY"},
+		{"get extra arg", []string{"config", "get", "log.level", "extra"}, "config get requires exactly KEY"},
+		{"set extra arg", []string{"config", "set", "log.level", "debug", "extra"}, "config set requires KEY VALUE"},
+		{"no subcommand", []string{"config"}, "config requires: get KEY | set KEY VALUE"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := runCtl(append([]string{"--mgr", ts.URL}, tc.args...))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	if hits != 0 {
+		t.Fatalf("invalid config args reached the server %d times", hits)
 	}
 }
 

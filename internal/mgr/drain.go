@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/danielrqzeng/cloudnet/internal/configstore"
@@ -28,6 +29,10 @@ type drainRequest struct {
 func (s *Server) drainNode(w http.ResponseWriter, r *http.Request) {
 	var req drainRequest
 	if !s.readAPI(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Node) == "" {
+		s.apiError(w, r, http.StatusBadRequest, "node is required")
 		return
 	}
 	if s.drainKV == nil && s.control == nil {
@@ -85,6 +90,10 @@ func (s *Server) undrainNode(w http.ResponseWriter, r *http.Request) {
 	if !s.readAPI(w, r, &in) {
 		return
 	}
+	if strings.TrimSpace(in.Node) == "" {
+		s.apiError(w, r, http.StatusBadRequest, "node is required")
+		return
+	}
 	if s.drainKV == nil && s.control == nil {
 		s.apiError(w, r, http.StatusServiceUnavailable, "drain store is not configured")
 		return
@@ -126,6 +135,10 @@ func (s *Server) undrainNode(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getDrain(w http.ResponseWriter, r *http.Request) {
 	var in nodeRequest
 	if !s.readAPI(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Node) == "" {
+		s.apiError(w, r, http.StatusBadRequest, "node is required")
 		return
 	}
 	if s.drainKV == nil && s.control == nil {

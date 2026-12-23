@@ -146,13 +146,3 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/renew", s.renew)
 	return mux
 }
-
-func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.adminToken == "" || r.Header.Get("Authorization") != "Bearer "+s.adminToken {
-			writeError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		next(w, r)
-	}
-}

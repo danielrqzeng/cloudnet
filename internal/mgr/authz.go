@@ -107,11 +107,11 @@ func (s *Server) apiAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sess, mode, ok := s.apiPrincipal(r)
 		if !ok {
-			s.apiError(w, r, http.StatusUnauthorized, "authentication required")
+			s.apiError(w, carryRequestID(r), http.StatusUnauthorized, "authentication required")
 			return
 		}
 		if mode == authModeCookie && !sameOrigin(r) {
-			s.apiError(w, r, http.StatusForbidden, "origin not allowed")
+			s.apiError(w, carryRequestID(r), http.StatusForbidden, "origin not allowed")
 			return
 		}
 		next(w, s.withSession(r, sess))
@@ -122,7 +122,7 @@ func (s *Server) requireRole(min Role, next http.HandlerFunc) http.HandlerFunc {
 	return s.apiAuth(func(w http.ResponseWriter, r *http.Request) {
 		sess, _ := sessionOf(r)
 		if roleRank(sess.Role) < roleRank(min) {
-			s.apiError(w, r, http.StatusForbidden, "forbidden")
+			s.apiError(w, carryRequestID(r), http.StatusForbidden, "forbidden")
 			return
 		}
 		next(w, r)
@@ -131,7 +131,7 @@ func (s *Server) requireRole(min Role, next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !sameOrigin(r) {
-		s.apiError(w, r, http.StatusForbidden, "origin not allowed")
+		s.apiError(w, carryRequestID(r), http.StatusForbidden, "origin not allowed")
 		return
 	}
 	var in struct {
@@ -161,9 +161,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	next := "/cloudnet/mgr/"
 	if c, err := r.Cookie("mgr_next"); err == nil {
 		next = safeNext(c.Value)
-	}
-	if raw := r.URL.Query().Get("next"); raw != "" {
-		next = safeNext(raw)
 	}
 	http.SetCookie(w, &http.Cookie{Name: "mgr_next", Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 	s.apiData(w, r, map[string]any{"user": map[string]any{"username": sess.Username, "role": sess.Role}, "redirect": next})

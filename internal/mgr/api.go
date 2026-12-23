@@ -276,7 +276,7 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.config == nil {
-		s.apiError(w, r, http.StatusNotImplemented, "config store not configured")
+		s.apiError(w, r, http.StatusServiceUnavailable, "config store not configured")
 		return
 	}
 	key := in.Key
@@ -315,7 +315,7 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.config == nil {
-		s.apiError(w, r, http.StatusNotImplemented, "config store not configured")
+		s.apiError(w, r, http.StatusServiceUnavailable, "config store not configured")
 		return
 	}
 	key := req.Key
@@ -337,7 +337,7 @@ func (s *Server) deleteConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.config == nil {
-		s.apiError(w, r, http.StatusNotImplemented, "config store not configured")
+		s.apiError(w, r, http.StatusServiceUnavailable, "config store not configured")
 		return
 	}
 	key := in.Key
@@ -442,7 +442,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.revocations == nil && s.control == nil {
-		s.apiError(w, r, http.StatusNotImplemented, "revocation store not configured")
+		s.apiError(w, r, http.StatusServiceUnavailable, "revocation store not configured")
 		return
 	}
 	if req.Serial == "" {

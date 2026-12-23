@@ -129,3 +129,27 @@ func TestControlNodeSyncAndAck(t *testing.T) {
 		t.Fatalf("edges = %+v, err %v", edges, err)
 	}
 }
+
+func TestCredentialIsolationBetweenMgrAndNodeAPIs(t *testing.T) {
+	s, cs, _, ts := controlTestServer(t)
+	s.testBypassAuth = false
+	if err := cs.UpsertNode(t.Context(), model.NodeRegistration{ID: "embed-200", Index: 200, Type: "embed"}, "cc"); err != nil {
+		t.Fatal(err)
+	}
+	nodeToken, err := cs.IssueToken(t.Context(), "embed-200")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A valid node control token is not accepted by the mgr user API.
+	resp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/nodes/list", nodeToken, map[string]any{})
+	env := readAPIEnvelope(t, resp)
+	if resp.StatusCode != http.StatusUnauthorized || env.Code != http.StatusUnauthorized {
+		t.Fatalf("node token on mgr API = %d code=%d, want 401", resp.StatusCode, env.Code)
+	}
+	// The mgr API key is not accepted by the old node API.
+	resp = doJSON(t, http.MethodPost, ts.URL+"/api/v1/node/sync", "admin-token", map[string]any{})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("mgr key on node API = %d, want 401", resp.StatusCode)
+	}
+}
