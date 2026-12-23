@@ -1,0 +1,131 @@
+package mgr
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/danielrqzeng/cloudnet/internal/controlproto"
+	"github.com/danielrqzeng/cloudnet/internal/controlredis"
+	"github.com/danielrqzeng/cloudnet/internal/controlstore"
+	"github.com/danielrqzeng/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/pki"
+)
+
+func controlTestServer(t *testing.T) (*Server, *controlstore.Store, *controlredis.RedisStore, *httptest.Server) {
+	t.Helper()
+	ca, err := pki.NewCA("cloudnet-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := controlstore.Open(filepath.Join(t.TempDir(), "control.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mr.Close)
+	rs, err := controlredis.New(mr.Addr(), "", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(NewControlRegistry(cs), "admin-token", ca, NewControlJoinTokens(cs, []byte("secret")))
+	s.testBypassAuth = true
+	s.SetControl(cs, rs, "http://127.0.0.1:18443", 10*time.Second)
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	return s, cs, rs, ts
+}
+
+func TestControlNodeOnlineAndNotifier(t *testing.T) {
+	s, cs, rs, ts := controlTestServer(t)
+	reg := model.NodeRegistration{ID: "proxy-300", Index: 300, Type: "proxy"}
+	if err := cs.UpsertNode(t.Context(), reg, "aa"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.TouchPresence(t.Context(), 300, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	mgrReg := model.NodeRegistration{ID: "mgr-400", Index: 400, Type: "mgr"}
+	if err := cs.UpsertNode(t.Context(), mgrReg, "bb"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.TouchPresence(t.Context(), 400, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/nodes/list", "admin-token", nil)
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		t.Fatalf("list status %d", resp.StatusCode)
+	}
+	var list struct {
+		Nodes []nodeView `json:"nodes"`
+	}
+	decodeAPIData(t, resp, &list)
+	seen := map[uint32]nodeView{}
+	for _, n := range list.Nodes {
+		seen[n.Index] = n
+	}
+	if seen[300].Online == nil || !*seen[300].Online {
+		t.Fatalf("proxy online = %+v", seen[300])
+	}
+	if seen[400].Online == nil || !*seen[400].Online {
+		t.Fatalf("mgr online = %+v", seen[400])
+	}
+
+	got := []uint32{}
+	s.SetNodeNotifier(func(target uint32, _ string) { got = append(got, target) })
+	s.notifyOnline(t.Context(), "config")
+	if len(got) != 1 || got[0] != 300 {
+		t.Fatalf("notice targets = %v, want [300]", got)
+	}
+}
+
+func TestControlNodeSyncAndAck(t *testing.T) {
+	_, cs, rs, ts := controlTestServer(t)
+	reg := model.NodeRegistration{ID: "embed-200", Index: 200, Type: "embed"}
+	if err := cs.UpsertNode(t.Context(), reg, "cc"); err != nil {
+		t.Fatal(err)
+	}
+	token, err := cs.IssueToken(t.Context(), "embed-200")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := cs.CreateCommand(t.Context(), "embed-200", "drain", json.RawMessage(`{}`), time.Now().Add(time.Hour).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := controlproto.SyncRequest{
+		EdgeTTLSeconds: 90,
+		Edges:          []controlproto.Edge{{From: 200, To: 300, RTTms: 1.2}},
+		Acks:           []controlproto.Ack{{CommandID: cmd.ID, OK: true}},
+	}
+	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/node/sync", token, body)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("sync status %d", resp.StatusCode)
+	}
+	var out controlproto.SyncResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Commands) != 0 {
+		t.Fatalf("commands after ack = %+v", out.Commands)
+	}
+	presence, err := rs.ListPresence(t.Context())
+	if err != nil || !presence[200] {
+		t.Fatalf("presence 200 = %v, err %v", presence, err)
+	}
+	edges, err := rs.ListEdges(t.Context())
+	if err != nil || len(edges) != 1 || edges[0].From != 200 || edges[0].To != 300 {
+		t.Fatalf("edges = %+v, err %v", edges, err)
+	}
+}

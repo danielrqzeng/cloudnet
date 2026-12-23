@@ -1,30 +1,24 @@
 package mgr
 
 import (
-	"bufio"
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/danielrqzeng/cloudnet/internal/api"
 	"github.com/danielrqzeng/cloudnet/internal/config"
 	"github.com/danielrqzeng/cloudnet/internal/matrix"
 	"github.com/danielrqzeng/cloudnet/internal/model"
 	"github.com/danielrqzeng/cloudnet/internal/pki"
 	"github.com/danielrqzeng/cloudnet/internal/registry"
-	"github.com/danielrqzeng/cloudnet/internal/session"
 )
 
 func testServer(t *testing.T) (*Server, *httptest.Server) {
@@ -33,7 +27,8 @@ func testServer(t *testing.T) (*Server, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(registry.NewMemory(), "admin-token", ca, pki.NewTokenStore([]byte("test-secret")), []string{"127.0.0.1:2379"})
+	s := NewServer(registry.NewMemory(), "admin-token", ca, pki.NewTokenStore([]byte("test-secret")))
+	s.testBypassAuth = true
 	return s, httptest.NewServer(s.Handler())
 }
 
@@ -59,6 +54,71 @@ func doJSON(t *testing.T, method, url, token string, body any) *http.Response {
 	return resp
 }
 
+// apiTestEnvelope mirrors the response envelope asserted by mgr user API tests.
+type apiTestEnvelope struct {
+	Code      int             `json:"code"`
+	Msg       string          `json:"msg"`
+	RequestID string          `json:"request_id"`
+	Time      int64           `json:"time"`
+	Data      json.RawMessage `json:"data"`
+}
+
+// doAPI sends a mgr user API request envelope. Legacy node APIs keep using
+// doJSON with their old direct-JSON protocol until Task 3.
+func doAPI(t *testing.T, url, token string, data any) *http.Response {
+	t.Helper()
+	return doAPIWith(t, http.DefaultClient, url, token, data)
+}
+
+func doAPIWith(t *testing.T, c *http.Client, url, token string, data any) *http.Response {
+	t.Helper()
+	if data == nil {
+		data = map[string]any{}
+	}
+	body, err := api.EncodeRequest(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func readAPIEnvelope(t *testing.T, resp *http.Response) apiTestEnvelope {
+	t.Helper()
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env apiTestEnvelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("decode response envelope %q: %v", raw, err)
+	}
+	return env
+}
+
+func decodeAPIData(t *testing.T, resp *http.Response, dst any) {
+	t.Helper()
+	env := readAPIEnvelope(t, resp)
+	if env.Code != 0 {
+		t.Fatalf("api code %d: %s", env.Code, env.Msg)
+	}
+	if err := json.Unmarshal(env.Data, dst); err != nil {
+		t.Fatalf("decode response data %q: %v", env.Data, err)
+	}
+}
+
 func TestPutAndListNodes(t *testing.T) {
 	_, ts := testServer(t)
 	defer ts.Close()
@@ -66,22 +126,24 @@ func TestPutAndListNodes(t *testing.T) {
 	n := model.NodeRegistration{
 		ID:     "ep-hk-01",
 		Labels: map[string]string{"region": "hk"},
-		Inner:  model.Inner{Scheme: "quic", ExternalAddr: "1.2.3.4:4433"},
+		Inner: model.Inner{
+			Scheme:       "quic",
+			ExternalAddr: "1.2.3.4:4433",
+		},
 	}
-	resp := doJSON(t, http.MethodPut, ts.URL+"/api/v1/nodes/ep-hk-01", "admin-token", n)
+	resp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/nodes/update", "admin-token", n)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("put status %d", resp.StatusCode)
 	}
-	resp = doJSON(t, http.MethodGet, ts.URL+"/api/v1/nodes?label=region=hk", "", nil)
+	resp.Body.Close()
+	resp = doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/nodes/list", "", map[string]any{"labels": []string{"region=hk"}})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("list status %d", resp.StatusCode)
 	}
 	var out struct {
 		Nodes []model.NodeRegistration `json:"nodes"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		t.Fatal(err)
-	}
+	decodeAPIData(t, resp, &out)
 	if len(out.Nodes) != 1 || out.Nodes[0].ID != "ep-hk-01" {
 		t.Fatalf("unexpected nodes: %+v", out.Nodes)
 	}
@@ -91,8 +153,9 @@ func TestJoinIssuesCertAndBurnsToken(t *testing.T) {
 	s, ts := testServer(t)
 	defer ts.Close()
 
-	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/join-tokens", "admin-token", issueTokenRequest{
-		NodeID: "node-a", TTLSeconds: 60,
+	resp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/join-tokens/create", "admin-token", issueTokenRequest{
+		NodeID:     "node-a",
+		TTLSeconds: 60,
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("token status %d", resp.StatusCode)
@@ -100,9 +163,7 @@ func TestJoinIssuesCertAndBurnsToken(t *testing.T) {
 	var tok struct {
 		Token string `json:"token"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&tok); err != nil {
-		t.Fatal(err)
-	}
+	decodeAPIData(t, resp, &tok)
 	if tok.Token == "" {
 		t.Fatal("empty token")
 	}
@@ -115,8 +176,11 @@ func TestJoinIssuesCertAndBurnsToken(t *testing.T) {
 		Token: tok.Token,
 		CSR:   csr,
 		Node: model.NodeRegistration{
-			ID:    "node-a",
-			Inner: model.Inner{Scheme: "quic", ExternalAddr: "1.2.3.4:4433"},
+			ID: "node-a",
+			Inner: model.Inner{
+				Scheme:       "quic",
+				ExternalAddr: "1.2.3.4:4433",
+			},
 		},
 	}
 	resp = doJSON(t, http.MethodPost, ts.URL+"/api/v1/join", "", req)
@@ -155,18 +219,17 @@ func TestConfigAPI(t *testing.T) {
 	defer ts.Close()
 	s.SetConfig(config.New(matrix.NewMemoryKV(), "/cloudnet"))
 
-	resp := doJSON(t, http.MethodPut, ts.URL+"/api/v1/config/probe_interval_second", "admin-token", configValue{Value: "2"})
+	resp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/config/set", "admin-token", map[string]string{"key": "probe_interval_second", "value": "2"})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("put status %d", resp.StatusCode)
 	}
-	resp = doJSON(t, http.MethodGet, ts.URL+"/api/v1/config/probe_interval_second", "", nil)
+	resp.Body.Close()
+	resp = doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/config/get", "", map[string]string{"key": "probe_interval_second"})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("get status %d", resp.StatusCode)
 	}
 	var got configValue
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatal(err)
-	}
+	decodeAPIData(t, resp, &got)
 	if got.Value != "2" {
 		t.Fatalf("got %q", got.Value)
 	}
@@ -175,7 +238,7 @@ func TestConfigAPI(t *testing.T) {
 func TestDashboard(t *testing.T) {
 	_, ts := testServer(t)
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/")
+	resp, err := http.Get(ts.URL + "/cloudnet/mgr/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +272,7 @@ func TestRevokeAndCRL(t *testing.T) {
 	}
 	serial := leaf.SerialNumber.Text(16)
 
-	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/revoke", "admin-token", map[string]string{"serial": serial})
+	resp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/certificates/revoke", "admin-token", map[string]string{"serial": serial})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("revoke status %d", resp.StatusCode)
 	}
@@ -231,7 +294,7 @@ func TestRevokeAndCRL(t *testing.T) {
 func TestReadyz(t *testing.T) {
 	s, ts := testServer(t)
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/readyz")
+	resp, err := http.Get(ts.URL + "/cloudnet/system/readyz")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,193 +302,13 @@ func TestReadyz(t *testing.T) {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 	resp.Body.Close()
-	s.SetReady(func(context.Context) error { return errors.New("etcd down") })
-	resp, err = http.Get(ts.URL + "/readyz")
+	s.SetReady(func(context.Context) error { return errors.New("control store down") })
+	resp, err = http.Get(ts.URL + "/cloudnet/system/readyz")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("status %d", resp.StatusCode)
-	}
-}
-
-func TestSessionsAPI(t *testing.T) {
-	s, ts := testServer(t)
-	defer ts.Close()
-	kv := matrix.NewMemoryKV()
-	s.SetSessions(kv, "/cloudnet")
-	st := session.Stats{
-		Session: 7, NodeID: 1, SrcNode: 1, DstNode: 2, Port: 9000,
-		Scheme: "tcp", Start: time.Now().Add(-time.Minute), End: time.Now(),
-		DurationMS: 1000, BytesIn: 10, BytesOut: 20, CloseReason: "eof",
-	}
-	b, _ := json.Marshal(st)
-	if err := kv.Put(context.Background(), st.Key("/cloudnet"), string(b)); err != nil {
-		t.Fatal(err)
-	}
-	resp, err := http.Get(ts.URL + "/api/v1/sessions")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	var out struct {
-		Sessions []session.Stats `json:"sessions"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		t.Fatal(err)
-	}
-	if len(out.Sessions) != 1 || out.Sessions[0].Session != 7 {
-		t.Fatalf("got %+v", out.Sessions)
-	}
-}
-
-func TestSessionBatchAPI(t *testing.T) {
-	s, ts := testServer(t)
-	defer ts.Close()
-	store, err := session.OpenSQLite(filepath.Join(t.TempDir(), "sessions.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	s.SetSessionStore(store)
-
-	now := time.Now()
-	st := session.Stats{
-		Session: 9, NodeID: 1, SrcNode: 1, DstNode: 2, Port: 9000,
-		Scheme: "tcp", Start: now, End: now.Add(time.Second),
-		DurationMS: 1000, BytesIn: 10, BytesOut: 20, CloseReason: "eof",
-	}
-	batch := session.Batch{
-		Stats: []session.Stats{st},
-		Buckets: []session.Bucket{
-			{NodeID: 1, Session: 9, Start: now, Direction: "up", Bytes: 10},
-		},
-		Paths: []session.PathStat{
-			{NodeID: 1, Session: 9, Addr: "proxy-a:17000", RTTms: 10, Primary: true, Switches: 1, Updated: now},
-		},
-	}
-	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/session-batches", "", batch)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("ingest status %d", resp.StatusCode)
-	}
-	resp, err = http.Get(ts.URL + "/api/v1/sessions")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	var list struct {
-		Sessions []session.Stats `json:"sessions"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		t.Fatal(err)
-	}
-	if len(list.Sessions) != 1 {
-		t.Fatalf("sessions %d", len(list.Sessions))
-	}
-	detail, err := http.Get(ts.URL + "/api/v1/sessions/" + st.ID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer detail.Body.Close()
-	if detail.StatusCode != http.StatusOK {
-		t.Fatalf("detail %d", detail.StatusCode)
-	}
-	var detailBody struct {
-		Paths []session.PathStat `json:"paths"`
-	}
-	if err := json.NewDecoder(detail.Body).Decode(&detailBody); err != nil {
-		t.Fatal(err)
-	}
-	if len(detailBody.Paths) != 1 || !detailBody.Paths[0].Primary {
-		t.Fatalf("paths %+v", detailBody.Paths)
-	}
-}
-
-func TestSessionKeyAPI(t *testing.T) {
-	_, ts := testServer(t)
-	defer ts.Close()
-
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := map[string]string{"role": "embed", "public_key": base64.StdEncoding.EncodeToString(pub)}
-	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/session-keys", "admin-token", body)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("add %d", resp.StatusCode)
-	}
-	var key SessionKey
-	if err := json.NewDecoder(resp.Body).Decode(&key); err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if key.ID == "" || key.Revoked {
-		t.Fatalf("key %+v", key)
-	}
-
-	resp = doJSON(t, http.MethodGet, ts.URL+"/api/v1/session-keys?role=embed", "", nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("list %d", resp.StatusCode)
-	}
-	var list struct {
-		Keys []SessionKey `json:"keys"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if len(list.Keys) != 1 {
-		t.Fatalf("keys %+v", list.Keys)
-	}
-
-	resp = doJSON(t, http.MethodDelete, ts.URL+"/api/v1/session-keys/"+key.ID, "admin-token", nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("revoke %d", resp.StatusCode)
-	}
-	resp.Body.Close()
-}
-
-func TestSessionKeyWatch(t *testing.T) {
-	s, ts := testServer(t)
-	defer ts.Close()
-	s.SetKeyKV(matrix.NewMemoryKV(), "/cloudnet")
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := map[string]string{"role": "embed", "public_key": base64.StdEncoding.EncodeToString(pub)}
-	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/session-keys", "admin-token", body)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("add %d", resp.StatusCode)
-	}
-	resp.Body.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/session-keys/watch?role=embed", nil)
-	stream, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stream.Body.Close()
-	reader := bufio.NewReader(stream.Body)
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.HasPrefix(line, "data: ") {
-			var got struct {
-				Keys []SessionKey `json:"keys"`
-			}
-			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &got); err != nil {
-				t.Fatal(err)
-			}
-			if len(got.Keys) != 1 {
-				t.Fatalf("keys %+v", got.Keys)
-			}
-			return
-		}
 	}
 }

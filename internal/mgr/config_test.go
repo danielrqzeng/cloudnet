@@ -2,7 +2,6 @@ package mgr
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -22,34 +21,31 @@ func TestConfigAPIRejectsUnknownAndInvalid(t *testing.T) {
 	store := config.New(matrix.NewMemoryKV(), "/cloudnet")
 	s.SetConfig(store)
 
-	if resp := doJSON(t, http.MethodPut, ts.URL+"/api/v1/config/unknown", "admin-token", configValue{Value: "1"}); resp.StatusCode != http.StatusBadRequest {
+	base := ts.URL + "/cloudnet/mgr/api/v1/"
+	if resp := doAPI(t, base+"config/set", "admin-token", map[string]string{"key": "unknown", "value": "1"}); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("unknown put status %d", resp.StatusCode)
 	}
-	if resp := doJSON(t, http.MethodPut, ts.URL+"/api/v1/config/"+types.ConfigProbeIntervalSecond, "admin-token", configValue{Value: "0"}); resp.StatusCode != http.StatusBadRequest {
+	if resp := doAPI(t, base+"config/set", "admin-token", map[string]string{"key": types.ConfigProbeIntervalSecond, "value": "0"}); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("invalid put status %d", resp.StatusCode)
 	}
-	if resp := doJSON(t, http.MethodPut, ts.URL+"/api/v1/config/"+types.ConfigProbeIntervalSecond, "admin-token", configValue{Value: "30"}); resp.StatusCode != http.StatusOK {
+	if resp := doAPI(t, base+"config/set", "admin-token", map[string]string{"key": types.ConfigProbeIntervalSecond, "value": "30"}); resp.StatusCode != http.StatusOK {
 		t.Fatalf("put status %d", resp.StatusCode)
 	}
-	resp := doJSON(t, http.MethodGet, ts.URL+"/api/v1/config/"+types.ConfigProbeIntervalSecond, "", nil)
+	resp := doAPI(t, base+"config/get", "", map[string]string{"key": types.ConfigProbeIntervalSecond})
 	var got configValue
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatal(err)
-	}
+	decodeAPIData(t, resp, &got)
 	if got.Value != "30" || got.Source != "cluster" {
 		t.Fatalf("get %+v", got)
 	}
-	if resp := doJSON(t, http.MethodDelete, ts.URL+"/api/v1/config/"+types.ConfigProbeIntervalSecond, "admin-token", nil); resp.StatusCode != http.StatusOK {
+	if resp := doAPI(t, base+"config/delete", "admin-token", map[string]string{"key": types.ConfigProbeIntervalSecond}); resp.StatusCode != http.StatusOK {
 		t.Fatalf("delete status %d", resp.StatusCode)
 	}
-	resp = doJSON(t, http.MethodGet, ts.URL+"/api/v1/config/"+types.ConfigProbeIntervalSecond, "", nil)
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatal(err)
-	}
+	resp = doAPI(t, base+"config/get", "", map[string]string{"key": types.ConfigProbeIntervalSecond})
+	decodeAPIData(t, resp, &got)
 	if got.Source != "unset" || got.Value != "" {
 		t.Fatalf("after delete %+v", got)
 	}
-	if resp := doJSON(t, http.MethodDelete, ts.URL+"/api/v1/config/unknown", "admin-token", nil); resp.StatusCode != http.StatusBadRequest {
+	if resp := doAPI(t, base+"config/delete", "admin-token", map[string]string{"key": "unknown"}); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("unknown delete status %d", resp.StatusCode)
 	}
 }
@@ -62,17 +58,15 @@ func TestDrainDefaultFromConfig(t *testing.T) {
 	if err := s.config.Put(context.Background(), types.ConfigDrainDefaultSecond, "600"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.PutNode(context.Background(), model.NodeRegistration{ID: "endpoint-3", Index: 3, Type: types.NodeTypeEndpoint}); err != nil {
+	if err := s.store.PutNode(context.Background(), model.NodeRegistration{ID: "proxy-300", Index: 300, Type: types.NodeTypeProxy}); err != nil {
 		t.Fatal(err)
 	}
-	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/nodes/3/drain", "admin-token", map[string]any{})
+	resp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/nodes/drain", "admin-token", map[string]any{"node": "300"})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("drain status %d", resp.StatusCode)
 	}
 	var state drain.State
-	if err := json.NewDecoder(resp.Body).Decode(&state); err != nil {
-		t.Fatal(err)
-	}
+	decodeAPIData(t, resp, &state)
 	if state.GraceSeconds != 600 {
 		t.Fatalf("grace %d", state.GraceSeconds)
 	}
@@ -85,7 +79,7 @@ func TestNodesPageUsesDrainDefaultFromConfig(t *testing.T) {
 	if err := s.config.Put(context.Background(), types.ConfigDrainDefaultSecond, "600"); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.Get(ts.URL + "/nodes")
+	resp, err := http.Get(ts.URL + "/cloudnet/mgr/nodes")
 	if err != nil {
 		t.Fatal(err)
 	}

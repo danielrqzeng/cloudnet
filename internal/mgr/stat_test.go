@@ -30,29 +30,25 @@ func TestStatAPIReadsBucketsAndFilters(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	get := func(query string) statResponse {
+	get := func(query map[string]any) statResponse {
 		t.Helper()
-		resp, err := http.Get(ts.URL + "/api/v1/stat?" + query)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			body, _ := io.ReadAll(resp.Body)
-			t.Fatalf("%s status %d: %s", query, resp.StatusCode, body)
+		resp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/sessions/stat", "", query)
+		env := readAPIEnvelope(t, resp)
+		if resp.StatusCode != http.StatusOK || env.Code != 0 {
+			t.Fatalf("%v status %d: code=%d msg=%s", query, resp.StatusCode, env.Code, env.Msg)
 		}
 		var out statResponse
-		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		if err := json.Unmarshal(env.Data, &out); err != nil {
 			t.Fatal(err)
 		}
 		return out
 	}
-	got := get("day=1970-01-01&tz=UTC")
+	got := get(map[string]any{"day": "1970-01-01", "timezone": "UTC"})
 	if len(got.Rows) != 3 {
 		t.Fatalf("rows = %+v", got.Rows)
 	}
 	first := got.Rows[0]
-	if first.Bucket != 300 || first.NodeID != 1 || first.NodeLabel != "endpoint-1" {
+	if first.Bucket != 300 || first.NodeID != 1 || first.NodeLabel != "embed-1" {
 		t.Fatalf("first = %+v", first)
 	}
 	if first.SessionCreated != 2 || first.SessionClosed != 1 || first.SelfPackets != 3 || first.SelfBytes != 30 || first.ExternalPackets != 4 || first.ExternalBytes != 40 {
@@ -61,30 +57,27 @@ func TestStatAPIReadsBucketsAndFilters(t *testing.T) {
 	if got.Rows[1].NodeID != 2 || got.Rows[2].NodeID != 1 || got.Rows[2].Bucket != 600 {
 		t.Fatalf("ordering = %+v", got.Rows)
 	}
-	node := get("day=1970-01-01&tz=UTC&node=1")
+	node := get(map[string]any{"day": "1970-01-01", "timezone": "UTC", "node": "1"})
 	if len(node.Rows) != 2 {
 		t.Fatalf("node filter rows = %+v", node.Rows)
 	}
-	self := get("day=1970-01-01&tz=UTC&node=1&type=self")
+	self := get(map[string]any{"day": "1970-01-01", "timezone": "UTC", "node": "1", "type": "self"})
 	if len(self.Rows) != 2 || self.Rows[0].SessionCreated != 0 || self.Rows[0].SelfBytes != 30 || self.Rows[0].ExternalBytes != 0 {
 		t.Fatalf("type filter rows = %+v", self.Rows)
 	}
-	session := get("day=1970-01-01&tz=UTC&type=session")
+	session := get(map[string]any{"day": "1970-01-01", "timezone": "UTC", "type": "session"})
 	if len(session.Rows) != 2 || session.Rows[1].NodeID != 2 || session.Rows[1].SessionCreated != 1 {
 		t.Fatalf("session filter rows = %+v", session.Rows)
 	}
-	bounded := get("tz=UTC&from=300&to=300&node=1")
+	bounded := get(map[string]any{"timezone": "UTC", "from": "300", "to": "300", "node": "1"})
 	if len(bounded.Rows) != 1 || bounded.Rows[0].Bucket != 300 || bounded.Rows[0].NodeID != 1 {
 		t.Fatalf("from/to rows = %+v", bounded.Rows)
 	}
-	for _, query := range []string{"type=bad", "node=abc", "day=bad"} {
-		resp, err := http.Get(ts.URL + "/api/v1/stat?" + query)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for _, query := range []map[string]any{{"type": "bad"}, {"node": "abc"}, {"day": "bad"}} {
+		resp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/sessions/stat", "", query)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("%s status %d", query, resp.StatusCode)
+			t.Fatalf("%v status %d", query, resp.StatusCode)
 		}
 	}
 }
@@ -99,39 +92,21 @@ func TestStatAPITimezoneAndDayHour(t *testing.T) {
 	if err := kv.Put(context.Background(), "/cloudnet/stat/"+strconv.FormatInt(bucket, 10)+"/1/session", `{"created":1}`); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.Get(ts.URL + "/api/v1/stat?day=2026-12-14&hour=23&tz=Asia/Shanghai")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
+	resp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/sessions/stat", "", map[string]any{"day": "2026-12-14", "hour": 23, "timezone": "Asia/Shanghai"})
 	var got statResponse
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatal(err)
-	}
+	decodeAPIData(t, resp, &got)
 	if len(got.Rows) != 1 || got.Timezone != "Asia/Shanghai" || !strings.Contains(got.Rows[0].Time, "+08:00") {
 		t.Fatalf("shanghai rows = %+v", got)
 	}
-	utcResp, err := http.Get(ts.URL + "/api/v1/stat?day=2026-12-14&hour=15&tz=UTC")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer utcResp.Body.Close()
+	utcResp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/sessions/stat", "", map[string]any{"day": "2026-12-14", "hour": 15, "timezone": "UTC"})
 	var utc statResponse
-	if err := json.NewDecoder(utcResp.Body).Decode(&utc); err != nil {
-		t.Fatal(err)
-	}
+	decodeAPIData(t, utcResp, &utc)
 	if len(utc.Rows) != 1 || utc.Rows[0].Bucket != bucket {
 		t.Fatalf("utc rows = %+v", utc)
 	}
-	wrongResp, err := http.Get(ts.URL + "/api/v1/stat?day=2026-12-14&hour=23&tz=UTC")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer wrongResp.Body.Close()
+	wrongResp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/sessions/stat", "", map[string]any{"day": "2026-12-14", "hour": 23, "timezone": "UTC"})
 	var wrong statResponse
-	if err := json.NewDecoder(wrongResp.Body).Decode(&wrong); err != nil {
-		t.Fatal(err)
-	}
+	decodeAPIData(t, wrongResp, &wrong)
 	if len(wrong.Rows) != 0 {
 		t.Fatalf("utc hour 23 should be empty: %+v", wrong.Rows)
 	}
@@ -140,14 +115,14 @@ func TestStatAPITimezoneAndDayHour(t *testing.T) {
 func TestSessionsPageUsesStatAPI(t *testing.T) {
 	_, ts := testServer(t)
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/sessions")
+	resp, err := http.Get(ts.URL + "/cloudnet/mgr/sessions")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	text := string(body)
-	for _, want := range []string{"/api/v1/stat", "stat-rows", "stat-day", "会话统计"} {
+	for _, want := range []string{"sessions/stat", "stat-rows", "stat-day", "会话统计"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("sessions page missing %q", want)
 		}

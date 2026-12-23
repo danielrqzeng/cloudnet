@@ -34,11 +34,18 @@ func TestTLSHTTP2Gateway(t *testing.T) {
 	certFile := filepath.Join(dir, "cert.pem")
 	keyFile := filepath.Join(dir, "key.pem")
 	_ = os.WriteFile(certFile, certPEM, 0o600)
-	_ = os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600)
+	_ = os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{
+		Type:  "EC PRIVATE KEY",
+		Bytes: keyDER,
+	}), 0o600)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	gw := New(Config{ListenAddr: "127.0.0.1:0", TLSCertFile: certFile, TLSKeyFile: keyFile})
+	gw := New(Config{
+		ListenAddr:  "127.0.0.1:0",
+		TLSCertFile: certFile,
+		TLSKeyFile:  keyFile,
+	})
 	go func() { _ = gw.Run(ctx) }()
 
 	deadline := time.Now().Add(3 * time.Second)
@@ -84,10 +91,14 @@ func startGateway(t *testing.T, cfg Config) *Gateway {
 }
 
 func TestHealthAndRateLimit(t *testing.T) {
-	gw := startGateway(t, Config{ListenAddr: "127.0.0.1:0", RequestsPerSec: 1, Burst: 1})
+	gw := startGateway(t, Config{
+		ListenAddr:     "127.0.0.1:0",
+		RequestsPerSec: 1,
+		Burst:          1,
+	})
 	base := "http://" + gw.Addr()
 
-	resp, err := http.Get(base + "/healthz")
+	resp, err := http.Get(base + "/cloudnet/system/healthz")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +126,10 @@ func TestHealthAndRateLimit(t *testing.T) {
 }
 
 func TestMaxBody(t *testing.T) {
-	gw := startGateway(t, Config{ListenAddr: "127.0.0.1:0", MaxBodyBytes: 5})
+	gw := startGateway(t, Config{
+		ListenAddr:   "127.0.0.1:0",
+		MaxBodyBytes: 5,
+	})
 	resp, err := http.Post("http://"+gw.Addr()+"/", "text/plain", bytes.NewReader([]byte("0123456789")))
 	if err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package httpgw
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -35,6 +36,8 @@ type Config struct {
 	ListenAddr string
 	// ProxyIngress 是本地代理入口。
 	ProxyIngress string
+	// TLSClient 连接 internalTraffic TCP 监听时使用的 mTLS 配置。
+	TLSClient *tls.Config
 	// Routes 是显式的主机/路径映射。
 	Routes []Route
 	// DefaultNode 和 DefaultPort 在无路由匹配时使用。
@@ -121,7 +124,12 @@ func ParseRoute(s string) (Route, error) {
 	if _, err := fmt.Sscanf(right, "%d:%d", &node, &port); err != nil || node == 0 || port == 0 {
 		return Route{}, fmt.Errorf("invalid route target %q", right)
 	}
-	return Route{Host: host, PathPrefix: path, Node: node, Port: port}, nil
+	return Route{
+		Host:       host,
+		PathPrefix: path,
+		Node:       node,
+		Port:       port,
+	}, nil
 }
 
 func (g *Gateway) match(r *http.Request) (Route, bool) {
@@ -142,7 +150,10 @@ func (g *Gateway) match(r *http.Request) (Route, bool) {
 		return best, true
 	}
 	if g.cfg.DefaultPort != 0 {
-		return Route{Node: g.cfg.DefaultNode, Port: g.cfg.DefaultPort}, true
+		return Route{
+			Node: g.cfg.DefaultNode,
+			Port: g.cfg.DefaultPort,
+		}, true
 	}
 	return Route{}, false
 }
@@ -158,7 +169,7 @@ func hostMatch(pattern, host string) bool {
 // Handler 返回网关的 HTTP 处理器。
 func (g *Gateway) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
+		if r.Method == http.MethodGet && r.URL.Path == "/cloudnet/system/healthz" {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("ok\n"))
 			return
@@ -193,6 +204,7 @@ func (g *Gateway) Handler() http.Handler {
 			},
 			Transport: &overlayTransport{
 				ingress: g.cfg.ProxyIngress,
+				tls:     g.cfg.TLSClient,
 				node:    route.Node,
 				port:    route.Port,
 			},
@@ -203,19 +215,29 @@ func (g *Gateway) Handler() http.Handler {
 
 type overlayTransport struct {
 	ingress string
+	tls     *tls.Config
 	node    uint32
 	port    uint16
 }
 
 // RoundTrip 通过覆盖网络转发一个请求。
 func (t *overlayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	conn, err := net.DialTimeout("tcp", t.ingress, 5*time.Second)
+	d := &net.Dialer{Timeout: 5 * time.Second}
+	var conn net.Conn
+	var err error
+	if t.tls != nil {
+		conn, err = tls.DialWithDialer(d, "tcp", t.ingress, t.tls)
+	} else {
+		conn, err = d.Dial("tcp", t.ingress)
+	}
 	if err != nil {
 		return nil, err
 	}
 	open := tunnel.Frame{
-		Type: tunnel.TypeOpen, Session: uint64(time.Now().UnixNano()),
-		DstNode: t.node, Payload: tunnel.PortPayload(t.port),
+		Type:    tunnel.TypeOpen,
+		Session: uint64(time.Now().UnixNano()),
+		DstNode: t.node,
+		Payload: tunnel.PortPayload(t.port),
 	}
 	if err := tunnel.WriteFrame(conn, open); err != nil {
 		_ = conn.Close()
@@ -233,7 +255,10 @@ func (t *overlayTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		return nil, err
 	}
 	resp.Request = req
-	resp.Body = &connBody{Reader: br, conn: conn}
+	resp.Body = &connBody{
+		Reader: br,
+		conn:   conn,
+	}
 	return resp, nil
 }
 

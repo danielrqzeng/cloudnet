@@ -2,7 +2,6 @@ package mgr
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -24,17 +23,11 @@ func TestNodeListIncludesEdgeOnlyEmbed(t *testing.T) {
 	if err := kv.Put(ctx, "/cloudnet/topology/matrix/200/100", `{"from":200,"to":100,"rtt_ms":1,"loss":0,"updated":1}`); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.Get(ts.URL + "/api/v1/nodes")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
+	resp := doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/nodes/list", "", nil)
 	var out struct {
 		Nodes []nodeView `json:"nodes"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		t.Fatal(err)
-	}
+	decodeAPIData(t, resp, &out)
 	var found *nodeView
 	for i := range out.Nodes {
 		if out.Nodes[i].ID == "embed-200" {
@@ -45,15 +38,9 @@ func TestNodeListIncludesEdgeOnlyEmbed(t *testing.T) {
 		t.Fatalf("synthetic embed=%+v", found)
 	}
 
-	resp, err = http.Get(ts.URL + "/api/v1/nodes/embed-200")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
+	resp = doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/nodes/get", "", map[string]string{"node": "embed-200"})
 	var detail nodeView
-	if err := json.NewDecoder(resp.Body).Decode(&detail); err != nil {
-		t.Fatal(err)
-	}
+	decodeAPIData(t, resp, &detail)
 	if detail.ID != "embed-200" || detail.Registered || !detail.Synthetic {
 		t.Fatalf("detail=%+v", detail)
 	}
@@ -62,7 +49,7 @@ func TestNodeListIncludesEdgeOnlyEmbed(t *testing.T) {
 func TestNodeDetailPage(t *testing.T) {
 	_, ts := testServer(t)
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/nodes")
+	resp, err := http.Get(ts.URL + "/cloudnet/mgr/nodes")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +59,7 @@ func TestNodeDetailPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(body)
-	for _, want := range []string{"详情", "/api/v1/nodes/", "仅拓扑发现", "注册状态"} {
+	for _, want := range []string{"详情", "mgrAPI('nodes/get'", "mgrAPI('nodes/list'", "仅拓扑发现", "注册状态"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("nodes page missing %q", want)
 		}

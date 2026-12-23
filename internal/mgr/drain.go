@@ -2,7 +2,6 @@ package mgr
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -22,22 +21,23 @@ func (s *Server) SetDrain(kv configstore.KV, prefix string) {
 }
 
 type drainRequest struct {
-	GraceSeconds int `json:"grace_seconds"`
+	Node         string `json:"node"`
+	GraceSeconds int    `json:"grace_seconds"`
 }
 
 func (s *Server) drainNode(w http.ResponseWriter, r *http.Request) {
-	if s.drainKV == nil {
-		writeError(w, http.StatusServiceUnavailable, "drain store is not configured")
-		return
-	}
-	n, ok := s.nodeByPath(r.Context(), r.PathValue("id"))
-	if !ok {
-		writeError(w, http.StatusNotFound, "node not found")
-		return
-	}
 	var req drainRequest
-	if r.Body != nil {
-		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req)
+	if !s.readAPI(w, r, &req) {
+		return
+	}
+	if s.drainKV == nil && s.control == nil {
+		s.apiError(w, r, http.StatusServiceUnavailable, "drain store is not configured")
+		return
+	}
+	n, ok := s.nodeByPath(r.Context(), req.Node)
+	if !ok {
+		s.apiError(w, r, http.StatusNotFound, "node not found")
+		return
 	}
 	grace := req.GraceSeconds
 	if grace == 0 {
@@ -50,7 +50,7 @@ func (s *Server) drainNode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if grace < 30 || grace > 24*60*60 {
-		writeError(w, http.StatusBadRequest, "grace_seconds must be between 30 and 86400")
+		s.apiError(w, r, http.StatusBadRequest, "grace_seconds must be between 30 and 86400")
 		return
 	}
 	now := time.Now().UTC()
@@ -63,57 +63,97 @@ func (s *Server) drainNode(w http.ResponseWriter, r *http.Request) {
 		ExitAt:       now.Add(2 * time.Duration(grace) * time.Second),
 		RequestID:    fmt.Sprintf("dr-%d-%d", n.Index, now.UnixNano()),
 	}
-	if err := drain.Put(r.Context(), s.drainKV, s.drainPrefix, state); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if s.control != nil {
+		if _, err := s.control.CreateCommand(r.Context(), n.ID, "drain", state, state.ExitAt.Unix()); err != nil {
+			s.apiError(w, r, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.controlSetDrain(state)
+		s.notifyOnline(r.Context(), "drain")
+		s.apiData(w, r, state)
 		return
 	}
-	writeJSON(w, http.StatusOK, state)
+	if err := drain.Put(r.Context(), s.drainKV, s.drainPrefix, state); err != nil {
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.apiData(w, r, state)
 }
 
 func (s *Server) undrainNode(w http.ResponseWriter, r *http.Request) {
-	if s.drainKV == nil {
-		writeError(w, http.StatusServiceUnavailable, "drain store is not configured")
+	var in nodeRequest
+	if !s.readAPI(w, r, &in) {
 		return
 	}
-	n, ok := s.nodeByPath(r.Context(), r.PathValue("id"))
+	if s.drainKV == nil && s.control == nil {
+		s.apiError(w, r, http.StatusServiceUnavailable, "drain store is not configured")
+		return
+	}
+	n, ok := s.nodeByPath(r.Context(), in.Node)
 	if !ok {
-		writeError(w, http.StatusNotFound, "node not found")
+		s.apiError(w, r, http.StatusNotFound, "node not found")
+		return
+	}
+	if s.control != nil {
+		state, ok := s.controlDrain(r.Context(), n.Index)
+		if ok && !time.Now().UTC().Before(state.CloseAt) {
+			s.apiError(w, r, http.StatusConflict, "drain close has already started; restart the process instead")
+			return
+		}
+		if _, err := s.control.CreateCommand(r.Context(), n.ID, "undrain", map[string]any{}, time.Now().Add(24*time.Hour).Unix()); err != nil {
+			s.apiError(w, r, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.controlDeleteDrain(n.Index)
+		s.notifyOnline(r.Context(), "drain")
+		s.apiData(w, r, map[string]any{"node_id": n.ID, "index": n.Index, "draining": false})
 		return
 	}
 	if state, ok, err := drain.Get(r.Context(), s.drainKV, s.drainPrefix, n.Index); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	} else if ok && !time.Now().UTC().Before(state.CloseAt) {
-		writeError(w, http.StatusConflict, "drain close has already started; restart the process instead")
+		s.apiError(w, r, http.StatusConflict, "drain close has already started; restart the process instead")
 		return
 	}
 	if err := drain.Delete(r.Context(), s.drainKV, s.drainPrefix, n.Index); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"node_id": n.ID, "index": n.Index, "draining": false})
+	s.apiData(w, r, map[string]any{"node_id": n.ID, "index": n.Index, "draining": false})
 }
 
 func (s *Server) getDrain(w http.ResponseWriter, r *http.Request) {
-	if s.drainKV == nil {
-		writeError(w, http.StatusServiceUnavailable, "drain store is not configured")
+	var in nodeRequest
+	if !s.readAPI(w, r, &in) {
 		return
 	}
-	n, ok := s.nodeByPath(r.Context(), r.PathValue("id"))
+	if s.drainKV == nil && s.control == nil {
+		s.apiError(w, r, http.StatusServiceUnavailable, "drain store is not configured")
+		return
+	}
+	n, ok := s.nodeByPath(r.Context(), in.Node)
 	if !ok {
-		writeError(w, http.StatusNotFound, "node not found")
+		s.apiError(w, r, http.StatusNotFound, "node not found")
 		return
 	}
-	state, ok, err := drain.Get(r.Context(), s.drainKV, s.drainPrefix, n.Index)
+	var state drain.State
+	var present bool
+	var err error
+	if s.control != nil {
+		state, present = s.controlDrain(r.Context(), n.Index)
+	} else {
+		state, present, err = drain.Get(r.Context(), s.drainKV, s.drainPrefix, n.Index)
+	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if !ok {
-		writeJSON(w, http.StatusOK, map[string]any{"node_id": n.ID, "index": n.Index, "draining": false})
+	if !present {
+		s.apiData(w, r, map[string]any{"node_id": n.ID, "index": n.Index, "draining": false})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	s.apiData(w, r, map[string]any{
 		"node_id":              n.ID,
 		"index":                n.Index,
 		"draining":             true,
@@ -121,6 +161,13 @@ func (s *Server) getDrain(w http.ResponseWriter, r *http.Request) {
 		"remain_close_seconds": remaining(state.CloseAt),
 		"remain_exit_seconds":  remaining(state.ExitAt),
 	})
+}
+
+func (s *Server) controlDrain(_ context.Context, nodeID uint32) (drain.State, bool) {
+	s.controlDrainMu.Lock()
+	defer s.controlDrainMu.Unlock()
+	state, ok := s.controlDrains[nodeID]
+	return state, ok
 }
 
 func remaining(at time.Time) int {

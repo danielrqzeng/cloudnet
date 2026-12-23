@@ -3,187 +3,153 @@ package appmgr
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 
-	"github.com/spf13/cobra"
-
+	"github.com/danielrqzeng/cloudnet/internal/api"
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-func newCtlCmd() *cobra.Command {
-	var (
-		mgrURL string
-		token  string
-	)
-	cmd := &cobra.Command{
-		Use:   types.CommandCtl,
-		Short: "Query and administer the management API",
-	}
-	cmd.PersistentFlags().StringVar(&mgrURL, "mgr", types.DefaultMgrURL, "mgr base URL")
-	cmd.PersistentFlags().StringVar(&token, "token", "", "admin bearer token")
-
-	get := func(path string) error {
-		resp, err := http.Get(mgrURL + path)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-			return fmt.Errorf("%s: %s", resp.Status, msg)
-		}
-		_, err = io.Copy(os.Stdout, resp.Body)
-		if err == nil {
-			fmt.Println()
+// runCtl 调用 mgr 管理 API。全局参数（--mgr/--token）必须在子命令之前，
+// 子命令自己的参数（--limit/--ttl/--out）放在子命令之后。
+func runCtl(args []string) error {
+	fs := flag.NewFlagSet(types.CommandCtl, flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	mgrURL := fs.String("mgr", types.DefaultMgrURL, "mgr base URL")
+	token := fs.String("token", "", "admin bearer token")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return nil
 		}
 		return err
 	}
-	admin := func(method, path string, body any, out io.Writer) error {
-		var buf bytes.Buffer
-		if body != nil {
-			if err := json.NewEncoder(&buf).Encode(body); err != nil {
-				return err
-			}
+	rest := fs.Args()
+	if len(rest) == 0 {
+		return fmt.Errorf("ctl requires a subcommand")
+	}
+
+	// call 调用 mgr 用户 API：所有命令都 POST 一个 {request_id,time,data} 信封，
+	// 成功时只把响应信封的 data 写到 out。
+	call := func(path string, payload any, out io.Writer) error {
+		if payload == nil {
+			payload = map[string]any{}
 		}
-		req, err := http.NewRequest(method, mgrURL+path, &buf)
+		body, err := api.EncodeRequest(payload)
+		if err != nil {
+			return err
+		}
+		req, err := http.NewRequest(http.MethodPost, *mgrURL+"/cloudnet/mgr/api/v1/"+path, bytes.NewReader(body))
 		if err != nil {
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
+		if *token != "" {
+			req.Header.Set("Authorization", "Bearer "+*token)
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			return err
 		}
 		defer resp.Body.Close()
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		if err != nil {
+			return err
+		}
+		var data json.RawMessage
+		decodeErr := api.DecodeResponse(raw, &data)
+		if decodeErr != nil || resp.StatusCode != http.StatusOK {
+			var apiErr *api.Error
+			if errors.As(decodeErr, &apiErr) {
+				return fmt.Errorf("%s: %s", resp.Status, apiErr.Msg)
+			}
+			if resp.StatusCode != http.StatusOK {
+				if len(raw) > 4096 {
+					raw = raw[:4096]
+				}
+				return fmt.Errorf("%s: %s", resp.Status, raw)
+			}
+			return decodeErr
+		}
+		_, err = out.Write(append(data, '\n'))
+		return err
+	}
+
+	// 按子命令分发；每个分支只解析自己需要的参数。
+	switch rest[0] {
+	case types.CommandNodes:
+		return call("nodes/list", nil, os.Stdout)
+	case types.CommandTopology:
+		return call("topology/get", nil, os.Stdout)
+	case types.CommandSessions:
+		sfs := flag.NewFlagSet(types.CommandSessions, flag.ContinueOnError)
+		sfs.SetOutput(os.Stderr)
+		limit := sfs.Int("limit", 20, "max session records")
+		if err := sfs.Parse(rest[1:]); err != nil {
+			return err
+		}
+		return call("sessions/list", map[string]int{"limit": *limit}, os.Stdout)
+	case types.CommandConfig:
+		if len(rest) < 3 {
+			return fmt.Errorf("config requires: get KEY | set KEY VALUE")
+		}
+		switch rest[1] {
+		case types.CommandGet:
+			return call("config/get", map[string]string{"key": rest[2]}, os.Stdout)
+		case types.CommandSet:
+			return call("config/set", map[string]string{"key": rest[2], "value": rest[3]}, os.Stdout)
+		default:
+			return fmt.Errorf("unknown config command %q", rest[1])
+		}
+	case types.CommandIssueToken:
+		ifs := flag.NewFlagSet(types.CommandIssueToken, flag.ContinueOnError)
+		ifs.SetOutput(os.Stderr)
+		ttl := ifs.Int("ttl", 3600, "token TTL seconds")
+		if err := ifs.Parse(rest[1:]); err != nil {
+			return err
+		}
+		if ifs.NArg() != 1 {
+			return fmt.Errorf("issue-token requires NODE_ID")
+		}
+		return call("join-tokens/create",
+			map[string]any{
+				"node_id":     ifs.Arg(0),
+				"ttl_seconds": *ttl,
+			}, os.Stdout)
+	case types.CommandRevoke:
+		if len(rest) != 2 {
+			return fmt.Errorf("revoke requires SERIAL")
+		}
+		return call("certificates/revoke", map[string]string{"serial": rest[1]}, os.Stdout)
+	case types.CommandCRL:
+		cfs := flag.NewFlagSet(types.CommandCRL, flag.ContinueOnError)
+		cfs.SetOutput(os.Stderr)
+		out := cfs.String("out", "", "write CRL to this file")
+		if err := cfs.Parse(rest[1:]); err != nil {
+			return err
+		}
+		resp, err := http.Get(*mgrURL + "/api/v1/crl")
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			return fmt.Errorf("%s: %s", resp.Status, msg)
 		}
-		_, err = io.Copy(out, resp.Body)
-		return err
+		if *out == "" {
+			_, err = io.Copy(os.Stdout, resp.Body)
+			return err
+		}
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(*out, data, 0o644)
+	default:
+		return fmt.Errorf("unknown ctl command %q", rest[0])
 	}
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   types.CommandNodes,
-		Short: "List registered nodes",
-		RunE:  func(cmd *cobra.Command, args []string) error { return get("/api/v1/nodes") },
-	})
-	cmd.AddCommand(&cobra.Command{
-		Use:   types.CommandTopology,
-		Short: "Show the topology matrix",
-		RunE:  func(cmd *cobra.Command, args []string) error { return get("/api/v1/topology") },
-	})
-	var sessionLimit int
-	sessions := &cobra.Command{
-		Use:   types.CommandSessions,
-		Short: "Show recent data-channel summaries",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return get(fmt.Sprintf("/api/v1/sessions?limit=%d", sessionLimit))
-		},
-	}
-	sessions.Flags().IntVar(&sessionLimit, "limit", 20, "max sessions")
-	cmd.AddCommand(sessions)
-
-	var keyRole string
-	keys := &cobra.Command{Use: types.CommandKeys, Short: "Manage trusted session signing keys"}
-	keysList := &cobra.Command{
-		Use: types.CommandList, Short: "List trusted session keys",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return get("/api/v1/session-keys?role=" + keyRole)
-		},
-	}
-	keysList.Flags().StringVar(&keyRole, "role", "", "filter role (endpoint|embed)")
-	keysAdd := &cobra.Command{
-		Use: types.CommandAdd + " <role> <base64-public-key>", Short: "Trust a session signing key",
-		Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return admin("POST", "/api/v1/session-keys", map[string]string{
-				"role": args[0], "public_key": args[1],
-			}, os.Stdout)
-		},
-	}
-	keysRevoke := &cobra.Command{
-		Use: types.CommandRevoke + " <id>", Short: "Revoke a trusted session key",
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return admin("DELETE", "/api/v1/session-keys/"+args[0], nil, os.Stdout)
-		},
-	}
-	keys.AddCommand(keysList, keysAdd, keysRevoke)
-	cmd.AddCommand(keys)
-
-	configCmd := &cobra.Command{Use: types.CommandConfig, Short: "Get or set configuration"}
-	configCmd.AddCommand(&cobra.Command{
-		Use:   types.CommandGet + " KEY",
-		Short: "Read a config value",
-		Args:  cobra.ExactArgs(1),
-		RunE:  func(cmd *cobra.Command, args []string) error { return get("/api/v1/config/" + args[0]) },
-	})
-	configCmd.AddCommand(&cobra.Command{
-		Use:   types.CommandSet + " KEY VALUE",
-		Short: "Write a config value",
-		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return admin(http.MethodPut, "/api/v1/config/"+args[0], map[string]string{"value": args[1]}, cmd.OutOrStdout())
-		},
-	})
-	cmd.AddCommand(configCmd)
-
-	var ttl int
-	issue := &cobra.Command{
-		Use:   types.CommandIssueToken + " NODE_ID",
-		Short: "Issue a one-time join token",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return admin(http.MethodPost, "/api/v1/join-tokens",
-				map[string]any{"node_id": args[0], "ttl_seconds": ttl}, cmd.OutOrStdout())
-		},
-	}
-	issue.Flags().IntVar(&ttl, "ttl", 3600, "token TTL seconds")
-	cmd.AddCommand(issue)
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   types.CommandRevoke + " SERIAL",
-		Short: "Revoke a certificate serial (hex)",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return admin(http.MethodPost, "/api/v1/revoke", map[string]string{"serial": args[0]}, cmd.OutOrStdout())
-		},
-	})
-
-	var crlOut string
-	crl := &cobra.Command{
-		Use:   types.CommandCRL,
-		Short: "Download the CRL",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			resp, err := http.Get(mgrURL + "/api/v1/crl")
-			if err != nil {
-				return err
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-				return fmt.Errorf("%s: %s", resp.Status, msg)
-			}
-			if crlOut == "" {
-				_, err = io.Copy(cmd.OutOrStdout(), resp.Body)
-				return err
-			}
-			data, err := io.ReadAll(resp.Body)
-			if err != nil {
-				return err
-			}
-			return os.WriteFile(crlOut, data, 0o644)
-		},
-	}
-	crl.Flags().StringVar(&crlOut, "out", "", "write CRL to this file")
-	cmd.AddCommand(crl)
-
-	return cmd
 }

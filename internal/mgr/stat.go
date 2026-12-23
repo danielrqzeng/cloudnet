@@ -11,7 +11,7 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/configstore"
 )
 
-// SetStat mounts endpoint session statistics written by sessionstats.Collector.
+// SetStat mounts gateway session statistics written by sessionstats.Collector.
 func (s *Server) SetStat(kv configstore.KV, prefix string) {
 	s.statKV = kv
 	s.statPrefix = prefix
@@ -44,29 +44,42 @@ type statAccumulator struct {
 	seenExternal bool
 }
 
+type statQuery struct {
+	Day      string    `json:"day"`
+	Hour     textParam `json:"hour"`
+	From     textParam `json:"from"`
+	To       textParam `json:"to"`
+	Node     textParam `json:"node"`
+	Type     string    `json:"type"`
+	Timezone string    `json:"timezone"`
+}
+
 func (s *Server) stat(w http.ResponseWriter, r *http.Request) {
-	if s.statKV == nil {
-		writeError(w, http.StatusServiceUnavailable, "stat store is not configured")
+	var q statQuery
+	if !s.readAPI(w, r, &q) {
 		return
 	}
-	loc, tzName := timezoneFromRequest(r)
+	if s.statKV == nil {
+		s.apiError(w, r, http.StatusServiceUnavailable, "stat store is not configured")
+		return
+	}
+	loc, tzName := timezoneFromName(r, q.Timezone)
 	now := time.Now()
 	if s.now != nil {
 		now = s.now()
 	}
-	q := r.URL.Query()
-	day := q.Get("day")
+	day := q.Day
 	if day != "" {
 		if _, err := time.ParseInLocation("2006-01-02", day, loc); err != nil {
-			writeError(w, http.StatusBadRequest, "day must be YYYY-MM-DD")
+			s.apiError(w, r, http.StatusBadRequest, "day must be YYYY-MM-DD")
 			return
 		}
 	}
 	var hour *int
-	if raw := q.Get("hour"); raw != "" {
+	if raw := string(q.Hour); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 0 || n > 23 {
-			writeError(w, http.StatusBadRequest, "hour must be 0..23")
+			s.apiError(w, r, http.StatusBadRequest, "hour must be 0..23")
 			return
 		}
 		hour = &n
@@ -76,41 +89,41 @@ func (s *Server) stat(w http.ResponseWriter, r *http.Request) {
 	}
 	var from, to int64
 	var hasFrom, hasTo bool
-	if raw := q.Get("from"); raw != "" {
+	if raw := string(q.From); raw != "" {
 		n, err := parseStatTime(raw)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "from must be a unix timestamp or RFC3339 time")
+			s.apiError(w, r, http.StatusBadRequest, "from must be a unix timestamp or RFC3339 time")
 			return
 		}
 		from, hasFrom = n, true
 	}
-	if raw := q.Get("to"); raw != "" {
+	if raw := string(q.To); raw != "" {
 		n, err := parseStatTime(raw)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "to must be a unix timestamp or RFC3339 time")
+			s.apiError(w, r, http.StatusBadRequest, "to must be a unix timestamp or RFC3339 time")
 			return
 		}
 		to, hasTo = n, true
 	}
 	var node uint32
 	var hasNode bool
-	if raw := q.Get("node"); raw != "" {
+	if raw := string(q.Node); raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 32)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "node must be a numeric node ID")
+			s.apiError(w, r, http.StatusBadRequest, "node must be a numeric node ID")
 			return
 		}
 		node, hasNode = uint32(n), true
 	}
-	kind := q.Get("type")
+	kind := q.Type
 	if kind != "" && kind != "session" && kind != "self" && kind != "external" {
-		writeError(w, http.StatusBadRequest, "type must be session, self, or external")
+		s.apiError(w, r, http.StatusBadRequest, "type must be session, self, or external")
 		return
 	}
 
 	all, err := s.statKV.List(r.Context(), strings.TrimSuffix(s.statPrefix, "/")+"/stat/")
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	nodeTypes := s.trafficNodeTypes(r.Context())
@@ -210,7 +223,7 @@ func (s *Server) stat(w http.ResponseWriter, r *http.Request) {
 		}
 		return out.Rows[i].NodeID < out.Rows[j].NodeID
 	})
-	writeJSON(w, http.StatusOK, out)
+	s.apiData(w, r, out)
 }
 
 func parseStatKey(key string) (int64, uint32, string, bool) {

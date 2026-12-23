@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/danielrqzeng/cloudnet/internal/session"
-
 	"github.com/danielrqzeng/cloudnet/internal/config"
+	"github.com/danielrqzeng/cloudnet/internal/controlstore"
 	"github.com/danielrqzeng/cloudnet/internal/drain"
 	"github.com/danielrqzeng/cloudnet/internal/model"
 	"github.com/danielrqzeng/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
@@ -31,7 +30,9 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if err := s.ready(ctx); err != nil {
-			writeError(w, http.StatusServiceUnavailable, err.Error())
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(err.Error() + "\n"))
 			return
 		}
 	}
@@ -39,19 +40,27 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ok\n"))
 }
 
+type listNodesRequest struct {
+	Labels []string `json:"labels"`
+}
+
 func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
+	var in listNodesRequest
+	if !s.readAPI(w, r, &in) {
+		return
+	}
 	filter := map[string]string{}
-	for _, raw := range r.URL.Query()["label"] {
+	for _, raw := range in.Labels {
 		k, v, ok := strings.Cut(raw, "=")
 		if !ok || k == "" {
-			writeError(w, http.StatusBadRequest, "label must be key=value")
+			s.apiError(w, r, http.StatusBadRequest, "label must be key=value")
 			return
 		}
 		filter[k] = v
 	}
 	nodes, err := s.store.ListNodes(r.Context(), filter)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	registered := make(map[string]bool, len(nodes))
@@ -61,77 +70,92 @@ func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
 	if len(filter) == 0 {
 		edges, err := s.topologyEdges(r.Context())
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			s.apiError(w, r, http.StatusInternalServerError, err.Error())
 			return
 		}
 		nodes = withTopologySyntheticNodes(nodes, edges)
 	}
+	presence := s.controlPresence(r.Context())
 	views := make([]nodeView, 0, len(nodes))
 	for _, n := range nodes {
 		_, ok := registered[n.ID]
-		views = append(views, nodeView{NodeRegistration: n, Synthetic: !ok, Registered: ok})
+		online := presence[n.Index]
+		views = append(views, nodeView{NodeRegistration: n, Synthetic: !ok, Registered: ok, Online: &online, Gateway: n.IsGateway(), Service: n.Type == types.NodeTypeEmbed})
 	}
 	sort.Slice(views, func(i, j int) bool { return views[i].Index < views[j].Index })
 	var drains map[uint32]drain.State
 	if s.drainKV != nil {
 		drains, _ = drain.Load(r.Context(), s.drainKV, s.drainPrefix)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"nodes": views, "drains": drains})
+	s.apiData(w, r, map[string]any{"nodes": views, "drains": drains})
+}
+
+type nodeRequest struct {
+	Node string `json:"node"`
 }
 
 func (s *Server) getNode(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if n, err := s.store.GetNode(r.Context(), id); err == nil {
-		writeJSON(w, http.StatusOK, nodeView{NodeRegistration: n, Registered: true})
+	var in nodeRequest
+	if !s.readAPI(w, r, &in) {
+		return
+	}
+	id := in.Node
+	if id == "" {
+		s.apiError(w, r, http.StatusBadRequest, "node is required")
+		return
+	}
+	if n, ok := s.nodeByPath(r.Context(), id); ok {
+		online := s.controlPresence(r.Context())[n.Index]
+		s.apiData(w, r, nodeView{NodeRegistration: n, Registered: true, Online: &online, Gateway: n.IsGateway(), Service: n.Type == types.NodeTypeEmbed})
 		return
 	}
 	nodes, err := s.store.ListNodes(r.Context(), nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	edges, err := s.topologyEdges(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	for _, n := range withTopologySyntheticNodes(nodes, edges) {
 		if n.ID == id {
-			writeJSON(w, http.StatusOK, nodeView{NodeRegistration: n, Synthetic: true})
+			online := s.controlPresence(r.Context())[n.Index]
+			s.apiData(w, r, nodeView{NodeRegistration: n, Synthetic: true, Online: &online, Gateway: n.IsGateway(), Service: n.Type == types.NodeTypeEmbed})
 			return
 		}
 	}
-	writeError(w, http.StatusNotFound, "node not found")
+	s.apiError(w, r, http.StatusNotFound, "node not found")
 }
 
 type nodeView struct {
 	model.NodeRegistration
-	Synthetic  bool `json:"synthetic,omitempty"`
-	Registered bool `json:"registered"`
+	Synthetic  bool  `json:"synthetic,omitempty"`
+	Registered bool  `json:"registered"`
+	Online     *bool `json:"online,omitempty"`
+	Gateway    bool  `json:"gateway,omitempty"`
+	Service    bool  `json:"service,omitempty"`
 }
 
 func (s *Server) putNode(w http.ResponseWriter, r *http.Request) {
 	var n model.NodeRegistration
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&n); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+	if !s.readAPI(w, r, &n) {
 		return
 	}
 	if n.ID == "" {
-		n.ID = r.PathValue("id")
-	}
-	if n.ID != r.PathValue("id") {
-		writeError(w, http.StatusBadRequest, "id mismatch")
+		s.apiError(w, r, http.StatusBadRequest, "id is required")
 		return
 	}
 	if err := n.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.apiError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := s.store.PutNode(r.Context(), n); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, n)
+	s.apiData(w, r, n)
 }
 
 type issueTokenRequest struct {
@@ -142,12 +166,11 @@ type issueTokenRequest struct {
 
 func (s *Server) issueToken(w http.ResponseWriter, r *http.Request) {
 	var req issueTokenRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+	if !s.readAPI(w, r, &req) {
 		return
 	}
 	if req.NodeID == "" {
-		writeError(w, http.StatusBadRequest, "node_id is required")
+		s.apiError(w, r, http.StatusBadRequest, "node_id is required")
 		return
 	}
 	ttl := time.Duration(req.TTLSeconds) * time.Second
@@ -156,10 +179,10 @@ func (s *Server) issueToken(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := s.tokens.Issue(req.NodeID, req.Labels, ttl)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"token": token})
+	s.apiData(w, r, map[string]string{"token": token})
 }
 
 type joinRequest struct {
@@ -169,11 +192,11 @@ type joinRequest struct {
 }
 
 type joinResponse struct {
-	Cert          []byte   `json:"cert"`
-	CA            []byte   `json:"ca"`
-	EtcdEndpoints []string `json:"etcd_endpoints"`
-	EtcdUser      string   `json:"etcd_user,omitempty"`
-	EtcdPassword  string   `json:"etcd_password,omitempty"`
+	Cert                   []byte `json:"cert"`
+	CA                     []byte `json:"ca"`
+	ControlURL             string `json:"control_url,omitempty"`
+	ControlToken           string `json:"control_token,omitempty"`
+	ControlIntervalSeconds int    `json:"control_interval_seconds,omitempty"`
 }
 
 func (s *Server) join(w http.ResponseWriter, r *http.Request) {
@@ -200,17 +223,38 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := joinResponse{
-		Cert:          certPEM,
-		CA:            s.ca.CertPEM,
-		EtcdEndpoints: s.etcd,
+		Cert: certPEM,
+		CA:   s.ca.CertPEM,
 	}
-	if s.provisioner != nil {
-		user, pass, err := s.provisioner.ProvisionNode(r.Context(), req.Node.ID, req.Node.Index)
+	if s.control != nil {
+		cert, err := pki.ParseCertificate(certPEM)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		resp.EtcdUser, resp.EtcdPassword = user, pass
+		if err := s.control.UpsertNode(r.Context(), req.Node, cert.SerialNumber.Text(16)); err != nil {
+			if errors.Is(err, controlstore.ErrNodeClaimed) {
+				writeError(w, http.StatusConflict, err.Error())
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		token, err := s.control.IssueToken(r.Context(), req.Node.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		resp.ControlToken = token
+		resp.ControlURL = s.controlURL
+		if resp.ControlURL == "" {
+			scheme := "http"
+			if r.TLS != nil {
+				scheme = "https"
+			}
+			resp.ControlURL = scheme + "://" + r.Host
+		}
+		resp.ControlIntervalSeconds = int(s.controlSync / time.Second)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -222,75 +266,91 @@ type configValue struct {
 	Default *int   `json:"default,omitempty"`
 }
 
+type configKeyRequest struct {
+	Key string `json:"key"`
+}
+
 func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
-	if s.config == nil {
-		writeError(w, http.StatusNotImplemented, "config store not configured")
+	var in configKeyRequest
+	if !s.readAPI(w, r, &in) {
 		return
 	}
-	key := r.PathValue("key")
+	if s.config == nil {
+		s.apiError(w, r, http.StatusNotImplemented, "config store not configured")
+		return
+	}
+	key := in.Key
 	def, known := config.Lookup(key)
 	if !known {
-		writeError(w, http.StatusBadRequest, "unknown config key")
+		s.apiError(w, r, http.StatusBadRequest, "unknown config key")
 		return
 	}
 	v, ok, err := s.config.Get(r.Context(), key)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if !ok {
 		if def.HasDefault {
 			value := strconv.Itoa(def.Default)
-			writeJSON(w, http.StatusOK, configValue{Key: key, Value: value, Source: "default", Default: &def.Default})
+			s.apiData(w, r, configValue{Key: key, Value: value, Source: "default", Default: &def.Default})
 			return
 		}
-		writeJSON(w, http.StatusOK, configValue{Key: key, Value: "", Source: "unset"})
+		s.apiData(w, r, configValue{Key: key, Value: "", Source: "unset"})
 		return
 	}
 	if _, err := config.Parse(key, v); err != nil {
-		writeJSON(w, http.StatusOK, configValue{Key: key, Value: v, Source: "invalid"})
+		s.apiData(w, r, configValue{Key: key, Value: v, Source: "invalid"})
 		return
 	}
-	writeJSON(w, http.StatusOK, configValue{Key: key, Value: v, Source: "cluster"})
+	s.apiData(w, r, configValue{Key: key, Value: v, Source: "cluster"})
 }
 
 func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Key   string `json:"key"`
+		Value string `json:"value"`
+	}
+	if !s.readAPI(w, r, &req) {
+		return
+	}
 	if s.config == nil {
-		writeError(w, http.StatusNotImplemented, "config store not configured")
+		s.apiError(w, r, http.StatusNotImplemented, "config store not configured")
 		return
 	}
-	var req configValue
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
-		return
-	}
-	key := r.PathValue("key")
+	key := req.Key
 	if err := config.Validate(key, req.Value); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.apiError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := s.config.Put(r.Context(), key, req.Value); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, configValue{Key: key, Value: req.Value, Source: "cluster"})
+	s.notifyOnline(r.Context(), "config")
+	s.apiData(w, r, configValue{Key: key, Value: req.Value, Source: "cluster"})
 }
 
 func (s *Server) deleteConfig(w http.ResponseWriter, r *http.Request) {
-	if s.config == nil {
-		writeError(w, http.StatusNotImplemented, "config store not configured")
+	var in configKeyRequest
+	if !s.readAPI(w, r, &in) {
 		return
 	}
-	key := r.PathValue("key")
+	if s.config == nil {
+		s.apiError(w, r, http.StatusNotImplemented, "config store not configured")
+		return
+	}
+	key := in.Key
 	if _, known := config.Lookup(key); !known {
-		writeError(w, http.StatusBadRequest, "unknown config key")
+		s.apiError(w, r, http.StatusBadRequest, "unknown config key")
 		return
 	}
 	if err := s.config.Delete(r.Context(), key); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, configValue{Key: key, Value: "", Source: "unset"})
+	s.notifyOnline(r.Context(), "config")
+	s.apiData(w, r, configValue{Key: key, Value: "", Source: "unset"})
 }
 
 type renewRequest struct {
@@ -357,6 +417,17 @@ func (s *Server) renew(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if s.control != nil {
+		newParsed, parseErr := pki.ParseCertificate(newCert)
+		if parseErr != nil {
+			writeError(w, http.StatusInternalServerError, parseErr.Error())
+			return
+		}
+		if err := s.control.RenewCertSerial(r.Context(), nodeID, cert.SerialNumber.Text(16), newParsed.SerialNumber.Text(16)); err != nil {
+			writeError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, renewResponse{
 		Cert: newCert,
 		CA:   s.ca.CertPEM,
@@ -364,22 +435,39 @@ func (s *Server) renew(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
-	if s.revocations == nil {
-		writeError(w, http.StatusNotImplemented, "revocation store not configured")
-		return
-	}
 	var req struct {
 		Serial string `json:"serial"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil || req.Serial == "" {
-		writeError(w, http.StatusBadRequest, "serial is required")
+	if !s.readAPI(w, r, &req) {
+		return
+	}
+	if s.revocations == nil && s.control == nil {
+		s.apiError(w, r, http.StatusNotImplemented, "revocation store not configured")
+		return
+	}
+	if req.Serial == "" {
+		s.apiError(w, r, http.StatusBadRequest, "serial is required")
+		return
+	}
+	if s.control != nil {
+		nodeID, err := s.control.RevokeBySerial(r.Context(), req.Serial)
+		if err != nil {
+			s.apiError(w, r, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if nodeID != "" && s.controlRedis != nil {
+			if n, err := s.control.Node(r.Context(), nodeID); err == nil {
+				_ = s.controlRedis.ClearNode(r.Context(), n.Registration.Index)
+			}
+		}
+		s.apiData(w, r, req)
 		return
 	}
 	if err := s.revocations.Revoke(r.Context(), req.Serial); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, req)
+	s.apiData(w, r, req)
 }
 
 func (s *Server) crl(w http.ResponseWriter, r *http.Request) {
@@ -399,126 +487,6 @@ func (s *Server) crl(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/pkix-crl")
 	_, _ = w.Write(pemBytes)
-}
-
-func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
-	type response struct {
-		Sessions []session.Stats `json:"sessions"`
-	}
-	if s.sessionStore != nil {
-		filter := session.Filter{
-			Since: time.Now().Add(-24 * time.Hour),
-			Limit: 100,
-		}
-		if raw := r.URL.Query().Get("limit"); raw != "" {
-			if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 1000 {
-				filter.Limit = n
-			}
-		}
-		if raw := r.URL.Query().Get("since"); raw != "" {
-			if d, err := time.ParseDuration(raw); err == nil {
-				filter.Since = time.Now().Add(-d)
-			}
-		}
-		if raw := r.URL.Query().Get("node"); raw != "" {
-			if n, err := strconv.Atoi(raw); err == nil {
-				filter.NodeID = uint32(n)
-			}
-		}
-		rows, err := s.sessionStore.List(r.Context(), filter)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, response{Sessions: rows})
-		return
-	}
-	if s.sessions == nil {
-		writeJSON(w, http.StatusOK, response{})
-		return
-	}
-	limit := 100
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 1000 {
-			limit = n
-		}
-	}
-	since := time.Now().Add(-24 * time.Hour)
-	if raw := r.URL.Query().Get("since"); raw != "" {
-		if d, err := time.ParseDuration(raw); err == nil {
-			since = time.Now().Add(-d)
-		} else if t, err := time.Parse(time.RFC3339, raw); err == nil {
-			since = t
-		}
-	}
-	nodeFilter := r.URL.Query().Get("node")
-
-	all, err := s.sessions.List(r.Context(), s.sessionPrefix+"/sessions/")
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	out := make([]session.Stats, 0, len(all))
-	for _, raw := range all {
-		var st session.Stats
-		if json.Unmarshal([]byte(raw), &st) != nil {
-			continue
-		}
-		if st.Start.Before(since) {
-			continue
-		}
-		if nodeFilter != "" && strconv.FormatUint(uint64(st.NodeID), 10) != nodeFilter {
-			continue
-		}
-		out = append(out, st)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Start.After(out[j].Start) })
-	if len(out) > limit {
-		out = out[:limit]
-	}
-	writeJSON(w, http.StatusOK, response{Sessions: out})
-}
-
-func (s *Server) ingestSessionBatch(w http.ResponseWriter, r *http.Request) {
-	if s.sessionStore == nil {
-		writeError(w, http.StatusNotImplemented, "session store not configured")
-		return
-	}
-	var batch session.Batch
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&batch); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
-		return
-	}
-	if err := s.sessionStore.Ingest(r.Context(), batch); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]int{
-		"stats":   len(batch.Stats),
-		"buckets": len(batch.Buckets),
-	})
-}
-
-func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
-	if s.sessionStore == nil {
-		writeError(w, http.StatusNotImplemented, "session store not configured")
-		return
-	}
-	st, buckets, err := s.sessionStore.Get(r.Context(), r.PathValue("id"))
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "session not found")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	paths, _ := s.sessionStore.Paths(r.Context(), st.Session)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"session": st,
-		"buckets": buckets,
-		"paths":   paths,
-	})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
