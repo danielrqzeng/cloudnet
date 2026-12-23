@@ -15,7 +15,10 @@ func TestPathMatrix(t *testing.T) {
 	s.Seed(3, 2, topology.Metrics{RTTms: 28})
 
 	pm := s.PathMatrix()
-	p, ok := pm[topology.Edge{From: 1, To: 2}]
+	p, ok := pm[topology.Edge{
+		From: 1,
+		To:   2,
+	}]
 	if !ok {
 		t.Fatal("missing 1->2")
 	}
@@ -37,7 +40,10 @@ func TestCollectorRefresh(t *testing.T) {
 	s.Seed(1, 2, topology.Metrics{RTTms: 10})
 	deadline := time.Now().Add(time.Second)
 	for {
-		if _, ok := c.Latest()[topology.Edge{From: 1, To: 2}]; ok {
+		if _, ok := c.Latest()[topology.Edge{
+			From: 1,
+			To:   2,
+		}]; ok {
 			return
 		}
 		if time.Now().After(deadline) {

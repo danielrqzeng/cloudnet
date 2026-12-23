@@ -3,7 +3,7 @@ export GOPATH := $(CURDIR)/.gopath
 export GOMODCACHE := $(CURDIR)/.gomodcache
 export GOBIN := $(CURDIR)/.bin
 
-.PHONY: test race lint build build-all build-mgr build-proxy build-endpoint demo demo-reliable verify
+.PHONY: test race lint build build-all build-mgr build-proxy demo demo-reliable verify
 
 test:
 	go test ./...
@@ -16,16 +16,13 @@ lint:
 
 build: build-all
 
-build-all: build-mgr build-proxy build-endpoint
+build-all: build-mgr build-proxy
 
 build-mgr:
 	go build -o bin/cloudnet-mgr ./cmd/cloudnet-mgr
 
 build-proxy:
 	go build -o bin/cloudnet-proxy ./cmd/cloudnet-proxy
-
-build-endpoint:
-	go build -o bin/cloudnet-endpoint ./cmd/cloudnet-endpoint
 
 demo:
 	bash scripts/demo.sh

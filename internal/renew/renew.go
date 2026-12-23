@@ -94,7 +94,12 @@ func Once(ctx context.Context, cfg Config) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	body, _ := json.Marshal(request{Cert: certPEM, CSR: csr, Nonce: nonce, Signature: sig})
+	body, _ := json.Marshal(request{
+		Cert:      certPEM,
+		CSR:       csr,
+		Nonce:     nonce,
+		Signature: sig,
+	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.MgrURL+"/api/v1/renew", bytes.NewReader(body))
 	if err != nil {
 		return false, err
@@ -111,7 +116,8 @@ func Once(ctx context.Context, cfg Config) (bool, error) {
 			return false, fmt.Errorf("invalid mgr CA")
 		}
 		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12, RootCAs: pool,
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    pool,
 		}}
 	}
 	resp, err := client.Do(req)
@@ -134,7 +140,10 @@ func Once(ctx context.Context, cfg Config) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	keyPEM = pem.EncodeToMemory(&pem.Block{
+		Type:  "EC PRIVATE KEY",
+		Bytes: keyDER,
+	})
 	if err := writeAtomic(certPath, out.Cert, 0o644); err != nil {
 		return false, err
 	}

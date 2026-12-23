@@ -16,16 +16,50 @@ func TestSQLiteStore(t *testing.T) {
 	ctx := context.Background()
 	start := time.Now().Add(-time.Minute)
 	st := Stats{
-		Session: 7, NodeID: 1, SrcNode: 1, DstNode: 2, Port: 9000,
-		Scheme: "tcp", Scope: "private", Start: start, End: time.Now(),
-		DurationMS: 60000, BytesIn: 100, BytesOut: 200, CloseReason: "eof",
+		Session:     7,
+		NodeID:      1,
+		SrcNode:     1,
+		DstNode:     2,
+		Port:        9000,
+		Scheme:      "tcp",
+		Scope:       "private",
+		Start:       start,
+		End:         time.Now(),
+		DurationMS:  60000,
+		BytesIn:     100,
+		BytesOut:    200,
+		CloseReason: "eof",
 	}
 	buckets := []Bucket{
-		{NodeID: 1, Session: 7, Start: start, Direction: "up", Bytes: 50},
-		{NodeID: 1, Session: 7, Start: start, Direction: "down", Bytes: 80},
+		{
+			NodeID:    1,
+			Session:   7,
+			Start:     start,
+			Direction: "up",
+			Bytes:     50,
+		},
+		{
+			NodeID:    1,
+			Session:   7,
+			Start:     start,
+			Direction: "down",
+			Bytes:     80,
+		},
 	}
-	paths := []PathStat{{NodeID: 1, Session: 7, Addr: "proxy-a:17000", RTTms: 12, Primary: true, Switches: 1, Updated: time.Now()}}
-	if err := store.Ingest(ctx, Batch{Stats: []Stats{st}, Buckets: buckets, Paths: paths}); err != nil {
+	paths := []PathStat{{
+		NodeID:   1,
+		Session:  7,
+		Addr:     "proxy-a:17000",
+		RTTms:    12,
+		Primary:  true,
+		Switches: 1,
+		Updated:  time.Now(),
+	}}
+	if err := store.Ingest(ctx, Batch{
+		Stats:   []Stats{st},
+		Buckets: buckets,
+		Paths:   paths,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := store.List(ctx, Filter{Since: start.Add(-time.Second)})

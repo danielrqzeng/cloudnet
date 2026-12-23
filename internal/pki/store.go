@@ -52,7 +52,10 @@ func LoadOrCreateCA(dir string) (*CA, error) {
 	if err != nil {
 		return nil, err
 	}
-	keyBlock := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	keyBlock := pem.EncodeToMemory(&pem.Block{
+		Type:  "EC PRIVATE KEY",
+		Bytes: keyDER,
+	})
 	if err := os.WriteFile(keyPath, keyBlock, 0o600); err != nil {
 		return nil, err
 	}
@@ -88,5 +91,9 @@ func parseCA(certPEM, keyPEM []byte) (*CA, error) {
 	if !cert.IsCA {
 		return nil, fmt.Errorf("certificate is not a CA")
 	}
-	return &CA{Cert: cert, Key: key, CertPEM: certPEM}, nil
+	return &CA{
+		Cert:    cert,
+		Key:     key,
+		CertPEM: certPEM,
+	}, nil
 }

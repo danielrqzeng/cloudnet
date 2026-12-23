@@ -41,3 +41,9 @@ func TestNTPRunFailsWithoutServer(t *testing.T) {
 		t.Fatalf("Run() error = %v", err)
 	}
 }
+
+func TestStartRequiredRejectsEmptyServer(t *testing.T) {
+	if _, err := StartRequired(context.Background(), "  ", time.Minute); !errors.Is(err, ErrNoNTPServer) {
+		t.Fatalf("StartRequired() error = %v", err)
+	}
+}

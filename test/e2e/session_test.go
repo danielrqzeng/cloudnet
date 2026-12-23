@@ -48,8 +48,8 @@ func TestSessionStats(t *testing.T) {
 		Listeners:        proxyListeners("quic", "tcp"),
 		ListenConfigured: true,
 		Peers:            map[uint32]string{2: pB.Addr()},
-		KV:               kv,
 		Prefix:           "/cn",
+		KV:               kv,
 		ServerTLS:        p1Server,
 		ClientTLS:        p1Client,
 	})

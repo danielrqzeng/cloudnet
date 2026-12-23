@@ -2,51 +2,51 @@ package appmgr
 
 import (
 	"context"
+	"flag"
 	"os"
 	"os/signal"
 	"syscall"
 
-	"github.com/spf13/cobra"
-
-	"github.com/danielrqzeng/cloudnet/internal/types"
-
 	"github.com/danielrqzeng/cloudnet/internal/join"
 	"github.com/danielrqzeng/cloudnet/internal/model"
+	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-func newJoinCmd() *cobra.Command {
-	var (
-		mgrURL   string
-		token    string
-		nodeID   string
-		index    uint32
-		scheme   string
-		external string
-		internal string
-		stateDir string
-		mgrCA    string
-	)
-	cmd := &cobra.Command{
-		Use:   types.CommandJoin,
-		Short: "Join a network with a one-time JWT and write node certificates",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-			defer stop()
-			return join.Run(ctx, join.Config{
-				MgrURL: mgrURL, Token: token, NodeID: nodeID, Index: index,
-				Inner:    model.Inner{Scheme: scheme, ExternalAddr: external, InternalAddr: internal},
-				StateDir: stateDir, MgrCA: mgrCA,
-			})
-		},
+// runJoin 用一次性 token 向 mgr 申请节点证书，并写入本地 state-dir。
+func runJoin(args []string) error {
+	fs := flag.NewFlagSet(types.CommandJoin, flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	mgrURL := fs.String("mgr", types.DefaultMgrURL, "mgr base URL")
+	token := fs.String("token", os.Getenv("CLOUDNET_JOIN_TOKEN"), "one-time join token")
+	nodeID := fs.String("node-id", "", "node id")
+	var index uint
+	fs.UintVar(&index, "index", 1, "numeric node index")
+	nodeType := fs.String("type", types.NodeTypeProxy, "node type: proxy or embed")
+	scheme := fs.String("scheme", types.TransportQUIC, "inner transport: quic or tcp")
+	external := fs.String("external", "", "external address (ip:port)")
+	internal := fs.String("internal", "", "internal address (ip:port)")
+	stateDir := fs.String("state-dir", "./var/node", "output directory for certs")
+	mgrCA := fs.String("mgr-ca", "", "mgr HTTPS CA certificate")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return nil
+		}
+		return err
 	}
-	cmd.Flags().StringVar(&mgrURL, "mgr", types.DefaultMgrURL, "mgr base URL")
-	cmd.Flags().StringVar(&token, "token", os.Getenv("CLOUDNET_JOIN_TOKEN"), "one-time join token")
-	cmd.Flags().StringVar(&nodeID, "node-id", "", "node id")
-	cmd.Flags().Uint32Var(&index, "index", 1, "numeric node index")
-	cmd.Flags().StringVar(&scheme, "scheme", types.TransportQUIC, "inner transport: quic or tcp")
-	cmd.Flags().StringVar(&external, "external", "", "external address (ip:port)")
-	cmd.Flags().StringVar(&internal, "internal", "", "internal address (ip:port)")
-	cmd.Flags().StringVar(&stateDir, "state-dir", "./var/node", "output directory for certs")
-	cmd.Flags().StringVar(&mgrCA, "mgr-ca", "", "mgr HTTPS CA certificate")
-	return cmd
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return join.Run(ctx, join.Config{
+		MgrURL: *mgrURL,
+		Token:  *token,
+		NodeID: *nodeID,
+		Index:  uint32(index),
+		Type:   *nodeType,
+		Inner: model.Inner{
+			Scheme:       *scheme,
+			ExternalAddr: *external,
+			InternalAddr: *internal,
+		},
+		StateDir: *stateDir,
+		MgrCA:    *mgrCA,
+	})
 }

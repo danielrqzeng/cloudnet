@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/danielrqzeng/cloudnet/internal/probe"
+	"github.com/danielrqzeng/cloudnet/internal/sessiontelemetry"
+	"github.com/danielrqzeng/cloudnet/internal/sessionwire"
 	"github.com/danielrqzeng/cloudnet/internal/topology"
 	"github.com/danielrqzeng/cloudnet/internal/transport"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
@@ -30,11 +32,28 @@ type listener struct {
 	accept chan net.Conn
 }
 
-// Listen 要求 endpoint 按 capabilityID 绑定端口，并返回 embed 侧监听器。
-// 外部连接由 endpoint 接受后，经 FlagIngress 流送到这里。
+// SessionConn is implemented by TCP ingress connections returned by Accept.
+// The application may read SessionID and assign a business ID (for example a
+// Call-ID mapping) before the session is closed.
+type SessionConn interface {
+	net.Conn
+	SessionID() uint64
+	SetSessionID(uint64) error
+}
+
+// PacketSessionConn is implemented by UDP ingress listeners. Remote is the
+// address passed to ReadFrom or WriteTo.
+type PacketSessionConn interface {
+	net.PacketConn
+	SessionID(remote net.Addr) (uint64, bool)
+	SetSessionID(remote net.Addr, id uint64) error
+}
+
+// Listen 要求 网关按 capabilityID 绑定端口，并返回 embed 侧监听器。
+// 外部连接由网关接受后，经 FlagIngress 流送到这里。
 func (n *Node) Listen(ctx context.Context, capabilityID string, port uint16) (net.Listener, error) {
-	if n.cfg.EndpointNodeID == 0 {
-		return nil, fmt.Errorf("endpoint node id is required")
+	if n.cfg.GatewayNodeID == 0 {
+		return nil, fmt.Errorf("gateway node id is required")
 	}
 	if n.cfg.SelfNodeID == 0 {
 		return nil, fmt.Errorf("embed self node id is required")
@@ -75,7 +94,7 @@ func (n *Node) Listen(ctx context.Context, capabilityID string, port uint16) (ne
 	return l, nil
 }
 
-// Accept 等待 endpoint 送来的一条外部连接。
+// Accept 等待网关送来的一条外部连接。
 func (l *listener) Accept() (net.Conn, error) {
 	select {
 	case conn := <-l.accept:
@@ -109,7 +128,7 @@ func (l *listener) Close() error {
 	return nil
 }
 
-// Addr 返回监听端口；host 由 endpoint 决定，embed 侧不重复解析。
+// Addr 返回监听端口；host 由网关决定，embed 侧不重复解析。
 func (l *listener) Addr() net.Addr { return &listenAddr{port: l.port} }
 
 func (l *listener) renewLoop() {
@@ -155,6 +174,8 @@ func (l *listener) renewLoop() {
 
 // ensureLink 建立 embed 到 proxy 的常驻 QUIC 链路，并注册为 embed 节点。
 func (n *Node) ensureLink(ctx context.Context) error {
+	n.connectMu.Lock()
+	defer n.connectMu.Unlock()
 	n.mu.Lock()
 	if n.closing {
 		n.mu.Unlock()
@@ -226,7 +247,11 @@ func (n *Node) ensureLink(ctx context.Context) error {
 		n.runWG.Add(1)
 	}
 	n.mu.Unlock()
-	go n.acceptLoop(link, linkCancel)
+	if n.gatewayEnabled() {
+		n.attachGateway(link, ack.SrcNode, addr)
+	} else {
+		go n.acceptLoop(link, linkCancel)
+	}
 	// embed 也是拓扑节点：在本条已建立的链路上探测 proxy。探测只是
 	// 在链路上开逻辑流，不需要 proxy 反向连接 embed；reporter 是 Node
 	// 级单例，断链重连不会重复创建租约。
@@ -239,6 +264,25 @@ func (n *Node) ensureLink(ctx context.Context) error {
 	return nil
 }
 
+// clearLink 清理当前的 EdgeLink 并取消该链路上的探测。只有仍然
+// 指向该链路的调用者才能真正断开，避免旧协程误清新链路。
+func (n *Node) clearLink(link transport.Multiplexed) {
+	n.mu.Lock()
+	if n.link != link {
+		n.mu.Unlock()
+		return
+	}
+	n.link = nil
+	n.proxyID = 0
+	cancel := n.linkCancel
+	n.linkCancel = nil
+	n.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	_ = link.Close()
+}
+
 func (n *Node) acceptLoop(link transport.Multiplexed, cancel context.CancelFunc) {
 	for {
 		stream, err := link.AcceptStream(context.Background())
@@ -246,12 +290,7 @@ func (n *Node) acceptLoop(link transport.Multiplexed, cancel context.CancelFunc)
 			if cancel != nil {
 				cancel()
 			}
-			n.mu.Lock()
-			if n.link == link {
-				n.link = nil
-				n.linkCancel = nil
-			}
-			n.mu.Unlock()
+			n.clearLink(link)
 			return
 		}
 		go n.dispatch(stream)
@@ -261,6 +300,19 @@ func (n *Node) acceptLoop(link transport.Multiplexed, cancel context.CancelFunc)
 func (n *Node) dispatch(stream transport.Stream) {
 	f, err := tunnel.ReadFrame(stream)
 	if err != nil {
+		_ = stream.Close()
+		return
+	}
+	n.dispatchFrame(stream, f)
+}
+
+// dispatchFrame 处理一条已经被读出的入站流帧。网关接管
+// EdgeLink 时会直接调用它，避免在同一链路上再启动一轮 AcceptStream。
+func (n *Node) dispatchFrame(stream transport.Stream, f tunnel.Frame) {
+	if f.Type == tunnel.TypeNodeNotice {
+		if (f.DstNode == 0 || f.DstNode == n.cfg.SelfNodeID) && n.controlClient != nil {
+			n.controlClient.Notify()
+		}
 		_ = stream.Close()
 		return
 	}
@@ -292,7 +344,7 @@ func (n *Node) dispatch(stream transport.Stream) {
 			_ = stream.Close()
 			return
 		}
-		pl.addPacketStream(meta.Remote, stream)
+		pl.addPacketStream(meta.Remote, stream, f.Session, meta.Telemetry || n.cfg.Telemetry != nil, frameRouteNodes(f), f.SrcNode, meta.CreatedAt, meta.CapabilityID)
 		return
 	}
 	n.mu.Lock()
@@ -302,7 +354,44 @@ func (n *Node) dispatch(stream transport.Stream) {
 		_ = stream.Close()
 		return
 	}
-	conn := &ingressConn{stream: stream, remote: meta.Remote}
+	conn := &ingressConn{stream: stream, remote: meta.Remote, node: n, sessionID: f.Session}
+	if (meta.Telemetry || n.cfg.Telemetry != nil) && meta.Protocol != types.NetworkUDP {
+		hist := sessiontelemetry.NewHistogram()
+		cc := sessionwire.New(stream, n.nowTime, func(sent int64, _ int) {
+			ms := float64(n.nowTime().UnixNano()-sent) / 1e6
+			hist.Add(ms)
+			if n.cfg.Telemetry != nil {
+				n.cfg.Telemetry.AddLatency(conn.SessionID(), sessiontelemetry.DirectionIn, ms)
+			}
+		})
+		report := func() { n.reportTelemetry(conn.SessionID(), frameRouteNodes(f), hist) }
+		conn = &ingressConn{stream: cc, remote: meta.Remote, node: n, sessionID: f.Session, onClose: report}
+		if n.cfg.Telemetry != nil {
+			start := meta.CreatedAt
+			if start == 0 {
+				start = n.nowTime().Unix()
+			}
+			sessionID := f.Session
+			n.cfg.Telemetry.Begin(sessiontelemetry.Record{
+				SessionID:     sessionID,
+				NodeID:        n.cfg.SelfNodeID,
+				Direction:     sessiontelemetry.DirectionIn,
+				GatewayNodeID: f.SrcNode,
+				TargetNodeID:  n.cfg.SelfNodeID,
+				Protocol:      meta.Protocol,
+				CapabilityID:  l.capability,
+				Port:          l.port,
+				Remote:        meta.Remote,
+				Start:         start,
+				Nodes:         frameRouteNodes(f),
+			})
+			conn.telemetry = n.cfg.Telemetry
+			conn.onClose = func() {
+				n.cfg.Telemetry.Finish(conn.SessionID(), sessiontelemetry.DirectionIn, n.nowTime().Unix(), nil, 0, 0)
+				report()
+			}
+		}
+	}
 	select {
 	case l.accept <- conn:
 	case <-l.done:
@@ -312,7 +401,37 @@ func (n *Node) dispatch(stream transport.Stream) {
 	}
 }
 
-// control 在 EdgeLink 上打开一条控制流并等待 endpoint 响应。
+// reportTelemetry sends a target-side measurement to the gateway gateway.
+// The gateway owns the durable detail record; the target contributes the
+// latency bucket counts and the observed node path.
+func (n *Node) reportTelemetry(sessionID uint64, nodes []uint32, hist sessiontelemetry.Histogram) {
+	if sessionID == 0 {
+		return
+	}
+	counts := append([]uint64(nil), hist.Counts...)
+	if n.cfg.GatewayNodeID == n.cfg.SelfNodeID && n.cfg.Telemetry != nil {
+		n.handleTelemetryReport(&tunnel.TelemetryReport{
+			SessionID:       sessionID,
+			Nodes:           append([]uint32(nil), nodes...),
+			ExternalLatency: counts,
+		})
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, _ = n.control(ctx, tunnel.ControlRequest{
+			Version: 1, Op: tunnel.ControlTelemetry, RequestID: requestID(),
+			Report: &tunnel.TelemetryReport{
+				SessionID:       sessionID,
+				Nodes:           append([]uint32(nil), nodes...),
+				ExternalLatency: counts,
+			},
+		})
+	}()
+}
+
+// control 在 EdgeLink 上打开一条控制流并等待网关响应。
 func (n *Node) control(ctx context.Context, req tunnel.ControlRequest) (tunnel.ControlResponse, error) {
 	n.mu.Lock()
 	link := n.link
@@ -334,7 +453,7 @@ func (n *Node) control(ctx context.Context, req tunnel.ControlRequest) (tunnel.C
 	if err := tunnel.WriteFrame(stream, tunnel.Frame{
 		Type:    tunnel.TypeControl,
 		SrcNode: n.cfg.SelfNodeID,
-		DstNode: n.cfg.EndpointNodeID,
+		DstNode: n.cfg.GatewayNodeID,
 		Flags:   tunnel.FlagHopByHop,
 		TTL:     topology.MaxHops,
 		Session: 1,
@@ -362,15 +481,60 @@ func (a *listenAddr) Network() string { return "cloudnet-ingress" }
 func (a *listenAddr) String() string  { return "0.0.0.0:" + strconv.Itoa(int(a.port)) }
 
 type ingressConn struct {
-	stream transport.Stream
-	remote string
+	stream    transport.Stream
+	remote    string
+	onClose   func()
+	node      *Node
+	sessionID uint64
+	telemetry *sessiontelemetry.Recorder
+	mu        sync.Mutex
+	closeOnce sync.Once
 }
 
-func (c *ingressConn) Read(p []byte) (int, error)  { return c.stream.Read(p) }
+func (c *ingressConn) Read(p []byte) (int, error) {
+	n, err := c.stream.Read(p)
+	if n > 0 && c.telemetry != nil {
+		c.telemetry.AddTraffic(c.SessionID(), sessiontelemetry.DirectionIn, 1, uint64(n))
+	}
+	if err != nil && n == 0 && c.onClose != nil {
+		c.closeOnce.Do(c.onClose)
+	}
+	return n, err
+}
 func (c *ingressConn) Write(p []byte) (int, error) { return c.stream.Write(p) }
-func (c *ingressConn) Close() error                { return c.stream.Close() }
-func (c *ingressConn) LocalAddr() net.Addr         { return &listenAddr{} }
-func (c *ingressConn) RemoteAddr() net.Addr        { return stringAddr(c.remote) }
+func (c *ingressConn) SessionID() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sessionID
+}
+func (c *ingressConn) SetSessionID(id uint64) error {
+	if id == 0 {
+		return fmt.Errorf("session id must be non-zero")
+	}
+	c.mu.Lock()
+	old := c.sessionID
+	if old == id {
+		c.mu.Unlock()
+		return nil
+	}
+	if c.node != nil && c.node.cfg.Telemetry != nil {
+		if err := c.node.cfg.Telemetry.Rename(old, id); err != nil {
+			c.mu.Unlock()
+			return err
+		}
+	}
+	c.sessionID = id
+	c.mu.Unlock()
+	return nil
+}
+func (c *ingressConn) Close() error {
+	if c.onClose != nil {
+		c.closeOnce.Do(c.onClose)
+	}
+	return c.stream.Close()
+}
+func (c *ingressConn) LocalAddr() net.Addr  { return &listenAddr{} }
+func (c *ingressConn) RemoteAddr() net.Addr { return stringAddr(c.remote) }
 func (c *ingressConn) SetDeadline(t time.Time) error {
 	if d, ok := c.stream.(interface{ SetDeadline(time.Time) error }); ok {
 		return d.SetDeadline(t)
@@ -390,6 +554,27 @@ func (c *ingressConn) SetWriteDeadline(t time.Time) error {
 	return nil
 }
 
+func frameRouteNodes(f tunnel.Frame) []uint32 {
+	out := make([]uint32, 0, len(f.Path)+len(f.HopList)+2)
+	add := func(id uint32) {
+		if id != 0 && (len(out) == 0 || out[len(out)-1] != id) {
+			out = append(out, id)
+		}
+	}
+	add(f.SrcNode)
+	if len(f.Path) > 0 {
+		for _, id := range f.Path {
+			add(id)
+		}
+	} else {
+		for _, id := range f.HopList {
+			add(id)
+		}
+	}
+	add(f.DstNode)
+	return out
+}
+
 type stringAddr string
 
 func (a stringAddr) Network() string { return "tcp" }
@@ -404,20 +589,20 @@ func (n *Node) nowTime() time.Time {
 	return time.Now()
 }
 
-// DialVia 通过 endpoint 的出口能力连接 embed 指定目标（TCP/HTTP）。
+// DialVia 通过 网关的出口能力连接 embed 指定目标（TCP/HTTP）。
 func (n *Node) DialVia(ctx context.Context, capabilityID, target string, sourcePort uint16) (net.Conn, error) {
 	return n.dialVia(ctx, capabilityID, target, sourcePort, types.TransportTCP)
 }
 
-// DialPacketVia 通过 endpoint 的 UDP 出口能力连接固定目标。
+// DialPacketVia 通过网关的 UDP 出口能力连接固定目标。
 // 返回的 net.Conn 每次 Read/Write 对应一个 UDP 数据报。
 func (n *Node) DialPacketVia(ctx context.Context, capabilityID, target string, sourcePort uint16) (net.Conn, error) {
 	return n.dialVia(ctx, capabilityID, target, sourcePort, types.NetworkUDP)
 }
 
 func (n *Node) dialVia(ctx context.Context, capabilityID, target string, sourcePort uint16, protocol string) (net.Conn, error) {
-	if n.cfg.EndpointNodeID == 0 {
-		return nil, fmt.Errorf("endpoint node id is required")
+	if n.cfg.GatewayNodeID == 0 {
+		return nil, fmt.Errorf("gateway node id is required")
 	}
 	if err := n.ensureLink(ctx); err != nil {
 		return nil, err
@@ -449,7 +634,7 @@ func (n *Node) dialVia(ctx context.Context, capabilityID, target string, sourceP
 	if err := tunnel.WriteFrame(stream, tunnel.Frame{
 		Type:    tunnel.TypeControl,
 		SrcNode: n.cfg.SelfNodeID,
-		DstNode: n.cfg.EndpointNodeID,
+		DstNode: n.cfg.GatewayNodeID,
 		Flags:   tunnel.FlagHopByHop,
 		TTL:     topology.MaxHops,
 		Payload: payload,

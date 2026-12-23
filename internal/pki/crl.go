@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/configstore"
 )
 
 // Revocations 存储已吊销的证书序列号（十六进制）。
@@ -51,13 +51,16 @@ func (s *MemoryRevocations) List(_ context.Context) ([]string, error) {
 
 // KVRevocations 在 mgr 副本之间共享吊销列表。
 type KVRevocations struct {
-	kv     matrix.KV
+	kv     configstore.KV
 	prefix string
 }
 
 // NewKVRevocations 创建一个基于 KV 的吊销列表。
-func NewKVRevocations(kv matrix.KV, prefix string) *KVRevocations {
-	return &KVRevocations{kv: kv, prefix: prefix}
+func NewKVRevocations(kv configstore.KV, prefix string) *KVRevocations {
+	return &KVRevocations{
+		kv:     kv,
+		prefix: prefix,
+	}
 }
 
 // Revoke 在 KV 中记录一个已吊销的序列号。
@@ -105,7 +108,10 @@ func (ca *CA) CRL(serials []string, ttl time.Duration) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der}), nil
+	return pem.EncodeToMemory(&pem.Block{
+		Type:  "X509 CRL",
+		Bytes: der,
+	}), nil
 }
 
 // ParseCRL 解析 PEM CRL。

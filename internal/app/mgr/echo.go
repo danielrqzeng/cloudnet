@@ -1,39 +1,40 @@
 package appmgr
 
 import (
+	"flag"
 	"io"
 	"log"
 	"net"
-
-	"github.com/spf13/cobra"
+	"os"
 
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
-func newEchoCmd() *cobra.Command {
-	var listen string
-	cmd := &cobra.Command{
-		Use:   types.CommandEcho,
-		Short: "Run a TCP echo backend for demos",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ln, err := net.Listen("tcp", listen)
-			if err != nil {
-				return err
-			}
-			defer ln.Close()
-			log.Printf("echo listening on %s", listen)
-			for {
-				c, err := ln.Accept()
-				if err != nil {
-					return err
-				}
-				go func() {
-					defer c.Close()
-					_, _ = io.Copy(c, c)
-				}()
-			}
-		},
+// runEcho 启动一个把收到的字节原样写回的 TCP 服务，用于 demo 和连通性测试。
+func runEcho(args []string) error {
+	fs := flag.NewFlagSet(types.CommandEcho, flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	listen := fs.String("listen", types.DefaultEchoListen, "TCP listen address")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return nil
+		}
+		return err
 	}
-	cmd.Flags().StringVar(&listen, "listen", types.DefaultEchoListen, "TCP listen address")
-	return cmd
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	log.Printf("echo listening on %s", *listen)
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return err
+		}
+		go func() {
+			defer c.Close()
+			_, _ = io.Copy(c, c)
+		}()
+	}
 }

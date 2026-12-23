@@ -6,13 +6,14 @@ import (
 	"time"
 
 	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/transport"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
 // Probe 通过打开短生命周期的 QUIC 流并交换 PING/PONG 帧，
 // 测量到某个对等节点的 RTT。
 type Probe struct {
-	link     tunnel.Linker
+	link     transport.Linker
 	self     uint32
 	peer     uint32
 	store    *matrix.Store
@@ -20,13 +21,19 @@ type Probe struct {
 }
 
 // New 创建一个固定间隔的链路探测器。
-func New(link tunnel.Linker, self, peer uint32, store *matrix.Store, interval time.Duration) *Probe {
+func New(link transport.Linker, self, peer uint32, store *matrix.Store, interval time.Duration) *Probe {
 	return NewDynamic(link, self, peer, store, NewInterval(interval))
 }
 
 // NewDynamic 创建一个带可热更新间隔的探测器。
-func NewDynamic(link tunnel.Linker, self, peer uint32, store *matrix.Store, interval *Interval) *Probe {
-	return &Probe{link: link, self: self, peer: peer, store: store, interval: interval}
+func NewDynamic(link transport.Linker, self, peer uint32, store *matrix.Store, interval *Interval) *Probe {
+	return &Probe{
+		link:     link,
+		self:     self,
+		peer:     peer,
+		store:    store,
+		interval: interval,
+	}
 }
 
 // Run 探测对等节点，直到 ctx 被取消。
@@ -59,7 +66,11 @@ func (p *Probe) once(parent context.Context) {
 	var payload [8]byte
 	binary.BigEndian.PutUint64(payload[:], uint64(time.Now().UnixNano()))
 	start := time.Now()
-	if err := tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypePing, Session: 1, Payload: payload[:]}); err != nil {
+	if err := tunnel.WriteFrame(stream, tunnel.Frame{
+		Type:    tunnel.TypePing,
+		Session: 1,
+		Payload: payload[:],
+	}); err != nil {
 		p.store.Observe(p.self, p.peer, 0, 1)
 		return
 	}
@@ -69,8 +80,7 @@ func (p *Probe) once(parent context.Context) {
 		return
 	}
 	rtt := float64(time.Since(start).Microseconds()) / 1000.0
-	// 链路是双向的；记录两个方向，以便被动节点
-	// 能被其拨入的对等节点路由到。
+	// 只记录本节点观测到的有向边 self -> peer。反向边由 peer
+	// 自己的探测器维护，不能由本端代写。
 	p.store.Observe(p.self, p.peer, rtt, 0)
-	p.store.Observe(p.peer, p.self, rtt, 0)
 }

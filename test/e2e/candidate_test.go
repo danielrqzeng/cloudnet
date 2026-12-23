@@ -3,14 +3,11 @@ package e2e
 import (
 	"context"
 	"io"
-	"net"
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/danielrqzeng/cloudnet/internal/endpoint"
 	"github.com/danielrqzeng/cloudnet/internal/pki"
 	"github.com/danielrqzeng/cloudnet/internal/proxy"
+	"github.com/danielrqzeng/cloudnet/internal/transport"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
@@ -21,55 +18,54 @@ func TestCandidateFallback(t *testing.T) {
 	}
 	p1Cert, p1Key := certFor(t, ca, "proxy-1")
 	p2Cert, p2Key := certFor(t, ca, "proxy-2")
-	p1Server, _ := tunnel.ServerTLS(p1Cert, p1Key, ca.CertPEM)
-	p1Client, _ := tunnel.ClientTLS(p1Cert, p1Key, ca.CertPEM)
-	p2Server, _ := tunnel.ServerTLS(p2Cert, p2Key, ca.CertPEM)
-	p2Client, _ := tunnel.ClientTLS(p2Cert, p2Key, ca.CertPEM)
+	p1Server, _ := transport.ServerTLS(p1Cert, p1Key, ca.CertPEM)
+	p1Client, _ := transport.ClientTLS(p1Cert, p1Key, ca.CertPEM)
+	p2Server, _ := transport.ServerTLS(p2Cert, p2Key, ca.CertPEM)
+	p2Client, _ := transport.ClientTLS(p2Cert, p2Key, ca.CertPEM)
 
 	backendPort := startEcho(t)
-	sockB := filepath.Join(t.TempDir(), "ep-b.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	epB := endpoint.New(endpoint.Config{Socket: sockB})
-	go func() { _ = epB.Run(ctx) }()
-	waitFor(t, "endpoint B", func() bool { _, err := os.Stat(sockB); return err == nil })
-
 	pB := proxy.New(proxy.Config{
-		NodeID: 2, ListenAddr: "127.0.0.1:0", EndpointSocket: sockB,
-		ServerTLS: p2Server, ClientTLS: p2Client,
+		NodeID:           2,
+		Listeners:        proxyListeners("quic"),
+		ListenConfigured: true,
+		ServerTLS:        p2Server,
+		ClientTLS:        p2Client,
 	})
 	go func() { _ = pB.Run(ctx) }()
 	waitFor(t, "proxy B", func() bool { return pB.Addr() != "" })
+	startEndpointLeaf(t, ctx, pB, 2, 100, p2Client)
 
 	pA := proxy.New(proxy.Config{
-		NodeID: 1, ListenAddr: "127.0.0.1:0", IngressAddr: "127.0.0.1:0",
-		EndpointSocket: filepath.Join(t.TempDir(), "unused.sock"),
-		ServerTLS:      p1Server, ClientTLS: p1Client,
+		NodeID:           1,
+		Listeners:        proxyListeners("quic", "tcp"),
+		ListenConfigured: true,
+		ServerTLS:        p1Server,
+		ClientTLS:        p1Client,
 	})
 	go func() { _ = pA.Run(ctx) }()
-	waitFor(t, "proxy A", func() bool { return pA.IngressAddr() != "" })
+	waitFor(t, "proxy A", func() bool { return pA.TCPAddr() != "" })
 
 	pA.AddPeerCandidates(2, []proxy.Candidate{
-		{Addr: "127.0.0.1:1", Scope: "private", Cost: 0},
-		{Addr: pB.Addr(), Scope: "public", Cost: 1},
+		{
+			Addr:  "127.0.0.1:1",
+			Scope: "private",
+			Cost:  0,
+		},
+		{
+			Addr:  pB.Addr(),
+			Scope: "public",
+			Cost:  1,
+		},
 	})
 	waitFor(t, "fallback link", func() bool { return pA.PeerReadyFor(2) })
 	if got := pA.PeerScope(2); got != "public" {
 		t.Fatalf("scope %q", got)
 	}
 
-	epA := endpoint.New(endpoint.Config{
-		ListenAddr: "127.0.0.1:0", ForwardNode: 2, ForwardPort: backendPort,
-		ProxyIngress: pA.IngressAddr(),
-	})
-	go func() { _ = epA.Run(ctx) }()
-	waitFor(t, "endpoint A", func() bool { return epA.Addr() != "" })
-
-	conn, err := net.Dial("tcp", epA.Addr())
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openOverlay(t, pA.TCPAddr(), 100, backendPort, tunnel.FlagHopByHop, p1Client)
 	defer conn.Close()
 	if _, err := conn.Write([]byte("hello")); err != nil {
 		t.Fatal(err)

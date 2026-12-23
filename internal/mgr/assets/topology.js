@@ -1,13 +1,18 @@
 // CloudNet 拓扑图：按类型分层，每对节点一条线，两个方向的 RTT 贴在线上的源节点侧。
 //
 // 这里不使用 Mermaid 自动布局，因为双向边会形成环，dagre 会把
-// endpoint 排到 proxy 左边。分层坐标由本文件固定，标签颜色跟随来源类型。
+// embed 排到 proxy 左边。分层坐标由本文件固定，标签颜色跟随来源类型。
 (function () {
   "use strict";
 
   const NS = "http://www.w3.org/2000/svg";
-  const ORDER = ["embed", "proxy", "endpoint", "mgr", "other"];
-  const WIDTHS = { embed: 150, proxy: 190, endpoint: 170, mgr: 140, other: 150 };
+  const ROLES = ["service", "proxy", "gateway"];
+  const WIDTHS = { service: 190, proxy: 190, gateway: 190 };
+  const ROLE_TITLES = {
+    service: { zh: "embed-服务", en: "embed · service" },
+    proxy: { zh: "proxy", en: "proxy" },
+    gateway: { zh: "embed-网关", en: "embed · gateway" }
+  };
   const GAP = 120;
   const TOP = 20;
   const HEADER = 32;
@@ -23,23 +28,22 @@
 
   function typeFromID(id) {
     const n = Number(id);
-    if (n >= 1 && n <= 99) return "endpoint";
-    if (n >= 100 && n <= 199) return "proxy";
-    if (n >= 200 && n <= 299) return "embed";
-    if (n >= 300 && n <= 399) return "mgr";
+    if (n >= 1 && n <= 299) return "embed";
+    if (n >= 300 && n <= 399) return "proxy";
+    if (n >= 400 && n <= 499) return "mgr";
     return "other";
   }
 
   function typeOf(n) {
     const t = String((n && n.type) || "").toLowerCase();
-    return ORDER.indexOf(t) >= 0 ? t : typeFromID(n && n.index);
+    return (t === "embed" || t === "proxy" || t === "mgr") ? t : typeFromID(n && n.index);
   }
 
-  // proxy 使用同一蓝色系，按 100..199 分配可重复性稳定的深浅。
+  // proxy 使用同一蓝色系，按 300..399 分配可重复性稳定的深浅。
   // 其他节点类型仍用各自的单色，避免把颜色含义扩大。
   function proxyShade(index, dark) {
-    const n = ((Number(index) - 100) % 100 + 100) % 100;
-    // 相邻 ID 刻意跳开，避免 100/101/102 看起来是同一种蓝。
+    const n = ((Number(index) - 300) % 100 + 100) % 100;
+    // 相邻 ID 刻意跳开，避免 300/301/302 看起来是同一种蓝。
     const hue = 198 + ((n * 7) % 18) * 1.1;
     const sat = 62 + (n % 5) * 3;
     const light = dark ? 62 + ((n * 17) % 12) * 1.4 : 30 + ((n * 17) % 12) * 2.1;
@@ -51,12 +55,38 @@
     return (base && base[type]) || (base && base.other) || "#475569";
   }
 
+  function roleOf(n) {
+    if (!n) return "hidden";
+    const t = String(n.type || "").toLowerCase();
+    if (t === "proxy") return "proxy";
+    if (t !== "embed") return "hidden";
+    let gateway = false, service = false;
+    for (const svc of (Array.isArray(n.service) ? n.service : [])) {
+      const mode = (svc && svc.mode) || "listen";
+      if (mode === "listen") gateway = true;
+      else if (mode === "capability") service = true;
+    }
+    if (gateway) return "gateway";
+    if (service) return "service";
+    return "hidden";
+  }
+  function hasService(n) {
+    return !!(n && String(n.type || "").toLowerCase() === "embed" &&
+      Array.isArray(n.service) && n.service.length > 0);
+  }
+  const roleBase = role => role === "proxy" ? "proxy" : "embed";
+
   window.topologyType = typeFromID;
+  window.topologyRole = function (index, nodes) {
+    const list = Array.isArray(nodes) ? nodes : [];
+    const n = list.find(x => Number(x.index) === Number(index));
+    return n ? roleOf(n) : "hidden";
+  };
   window.topologyColor = function (index, dark) {
     const base = dark ? {
-      embed: "#fbbf24", proxy: "#60a5fa", endpoint: "#34d399", mgr: "#c084fc", other: "#94a3b8"
+      embed: "#fbbf24", proxy: "#60a5fa", mgr: "#c084fc", other: "#94a3b8"
     } : {
-      embed: "#b45309", proxy: "#1d4ed8", endpoint: "#15803d", mgr: "#7e22ce", other: "#475569"
+      embed: "#b45309", proxy: "#1d4ed8", mgr: "#7e22ce", other: "#475569"
     };
     return colorFor(typeFromID(index), index, !!dark, base);
   };
@@ -65,10 +95,12 @@
     nodes = Array.isArray(nodes) ? nodes : [];
     edges = Array.isArray(edges) ? edges : [];
     const dark = document.body.classList.contains("tv");
+    const en = window.__MGR_LANG__ === "en";
+    const roleTitle = role => ROLE_TITLES[role][en ? "en" : "zh"];
     const baseColors = dark ? {
-      embed: "#fbbf24", proxy: "#60a5fa", endpoint: "#34d399", mgr: "#c084fc", other: "#94a3b8"
+      embed: "#fbbf24", proxy: "#60a5fa", mgr: "#c084fc", other: "#94a3b8"
     } : {
-      embed: "#b45309", proxy: "#1d4ed8", endpoint: "#15803d", mgr: "#7e22ce", other: "#475569"
+      embed: "#b45309", proxy: "#1d4ed8", mgr: "#7e22ce", other: "#475569"
     };
     const textColor = dark ? "#e6edf3" : "#1f2328";
     const bg = dark ? "#0d1117" : "#ffffff";
@@ -76,34 +108,25 @@
 
     const byID = new Map();
     for (const n of nodes) byID.set(Number(n.index), n);
-    for (const e of edges) {
-      for (const id of [Number(e.from), Number(e.to)]) {
-        if (!byID.has(id)) byID.set(id, { index: id, id: String(id), type: typeFromID(id) });
-      }
-    }
 
     const groups = {};
-    for (const t of ORDER) groups[t] = [];
-    for (const n of byID.values()) groups[typeOf(n)].push(n);
-    for (const t of ORDER) groups[t].sort((a, b) => Number(a.index) - Number(b.index));
-    const present = ORDER.filter((t) => groups[t].length > 0);
+    for (const role of ROLES) groups[role] = [];
+    for (const n of byID.values()) {
+      const role = roleOf(n);
+      if (role !== "hidden") groups[role].push(n);
+    }
+    for (const role of ROLES) groups[role].sort((a, b) => Number(a.index) - Number(b.index));
+    const anyNode = ROLES.some((role) => groups[role].length > 0);
 
     host.textContent = "";
-    if (present.length === 0) {
-      const p = document.createElement("div");
-      p.className = "empty";
-      p.textContent = "暂无拓扑数据";
-      host.appendChild(p);
-      return;
-    }
 
     const col = {};
     let cursor = 18;
-    for (const t of present) {
-      col[t] = { x: cursor, w: WIDTHS[t] };
-      cursor += WIDTHS[t] + GAP;
+    for (const role of ROLES) {
+      col[role] = { x: cursor, w: WIDTHS[role] };
+      cursor += WIDTHS[role] + GAP;
     }
-    const rows = Math.max.apply(null, present.map((t) => groups[t].length));
+    const rows = Math.max(1, ...ROLES.map((role) => groups[role].length));
     const width = cursor - GAP + 18;
     const height = TOP + HEADER + rows * ROW + 26;
     const svg = svgEl("svg", {
@@ -114,31 +137,40 @@
     });
 
     // 分组底板
-    for (const t of present) {
-      const x = col[t].x;
+    for (const role of ROLES) {
+      const x = col[role].x;
       const h = HEADER + rows * ROW + 10;
+      const groupColor = baseColors[roleBase(role)];
       svg.appendChild(svgEl("rect", {
-        x: x, y: TOP, width: col[t].w, height: h, rx: 12,
-        fill: groupBg, stroke: baseColors[t], "stroke-opacity": 0.35, "stroke-width": 1
+        x: x, y: TOP, width: col[role].w, height: h, rx: 12,
+        fill: groupBg, stroke: groupColor, "stroke-opacity": 0.35, "stroke-width": 1
       }));
       svg.appendChild(svgEl("text", {
-        x: x + 12, y: TOP + 21, fill: baseColors[t], "font-size": 13,
+        x: x + 12, y: TOP + 21, fill: groupColor, "font-size": 13,
         "font-weight": 700, "letter-spacing": ".08em"
-      }, t));
+      }, roleTitle(role)));
     }
 
     // 节点位置（只显示数值 ID；完整名字放 title 和右侧表格）
     const pos = new Map();
-    for (const t of present) {
-      groups[t].forEach((n, i) => {
-        const x = col[t].x + 10;
+    for (const role of ROLES) {
+      groups[role].forEach((n, i) => {
+        const x = col[role].x + 10;
         const y = TOP + HEADER + i * ROW;
+        const baseType = typeOf(n);
+        const service = hasService(n) || role === "service";
+        const marker = role === "gateway"
+          ? (service ? (en ? "GW · SVC" : "服务·网关") : (en ? "GW" : "网关"))
+          : (service ? (en ? "SVC" : "服务") : "");
         pos.set(Number(n.index), {
-          index: Number(n.index), type: t, x: x, y: y,
-          w: col[t].w - 20, h: NODE_H,
-          cx: x + (col[t].w - 20) / 2,
+          index: Number(n.index), role: role, type: baseType, x: x, y: y,
+          w: col[role].w - 20, h: NODE_H,
+          cx: x + (col[role].w - 20) / 2,
           cy: y + NODE_H / 2,
-          title: String(n.id || n.index)
+          gateway: role === "gateway",
+          service: service,
+          marker: marker,
+          title: String(n.id || n.index) + (marker ? " · " + marker : "")
         });
       });
     }
@@ -196,7 +228,7 @@
       path.dataset.to = String(right.index);
       edgeLayer.appendChild(path);
       const pair = {
-        from: left.index, to: right.index, same: left.type === right.type,
+        from: left.index, to: right.index, same: left.role === right.role,
         path: path, labels: [], edges: list
       };
       pairRecords.push(pair);
@@ -272,7 +304,8 @@
       const rect = svgEl("rect", {
         x: p.x, y: p.y, width: p.w, height: p.h, rx: 8,
         fill: nodeColor, "fill-opacity": dark ? 0.22 : 0.16,
-        stroke: nodeColor, "stroke-width": 1.6
+        stroke: nodeColor, "stroke-width": p.gateway ? 2.8 : 1.6,
+        "stroke-dasharray": p.service ? "4 3" : ""
       });
       rect.appendChild(svgEl("title", {}, p.title));
       group.appendChild(rect);
@@ -280,12 +313,24 @@
         x: p.cx, y: p.cy, fill: textColor, "font-size": 14, "font-weight": 600,
         "text-anchor": "middle", "dominant-baseline": "middle"
       }, String(p.index)));
+      if (p.marker) {
+        group.appendChild(svgEl("text", {
+          x: p.x + p.w - 8, y: p.y + 11, fill: nodeColor, "font-size": 9,
+          "font-weight": 700, "text-anchor": "end"
+        }, p.marker));
+      }
       group.addEventListener("click", (event) => {
         event.stopPropagation();
         select(p.index);
       });
       nodeGroups.push(group);
       svg.appendChild(group);
+    }
+    if (!anyNode) {
+      svg.appendChild(svgEl("text", {
+        x: width / 2, y: TOP + HEADER + 44, fill: dark ? "#8d96a0" : "#66717a",
+        "font-size": 13, "text-anchor": "middle"
+      }, en ? "No visible nodes" : "暂无可见节点"));
     }
 
     // 同层邻居不再画线；选中节点后改成贴在节点下方的小框，避免同列连线
@@ -429,7 +474,6 @@
         u.searchParams.set("node", String(selected));
       }
       window.history.replaceState(null, "", u);
-      document.dispatchEvent(new CustomEvent("topology:select", { detail: { node: selected, user: !silent } }));
     }
     svg.addEventListener("click", () => select(null, true));
     window.topologySelect = select;
@@ -438,20 +482,25 @@
 
     const legend = document.createElement("div");
     legend.className = "legend";
-    for (const t of present) {
+    for (const role of ROLES) {
       const span = document.createElement("span");
       const dot = document.createElement("i");
-      dot.style.background = t === "proxy"
-        ? "linear-gradient(135deg," + proxyShade(100, dark) + "," + proxyShade(150, dark) + ")"
-        : baseColors[t];
+      dot.style.background = role === "proxy"
+        ? "linear-gradient(135deg," + proxyShade(300, dark) + "," + proxyShade(350, dark) + ")"
+        : baseColors[roleBase(role)];
       span.appendChild(dot);
-      span.appendChild(document.createTextNode(t === "proxy" ? (window.__MGR_LANG__ === "en" ? "proxy (blue)" : t + "（蓝）") : t));
+      span.appendChild(document.createTextNode(role === "proxy" ? (en ? "proxy (blue)" : "proxy（蓝）") : roleTitle(role)));
       legend.appendChild(span);
     }
     const hint = document.createElement("span");
     hint.className = "hint";
-    hint.textContent = window.__MGR_LANG__ === "en" ? "Same-layer links are hidden; click a node to show them in a card. RTT in ms, colored by source; failed directions are not labeled." : "同层连接不画线；点击节点后以小框显示；数字是 RTT（ms），颜色=来源；失败方向不标";
+    hint.textContent = en ? "Same-layer links are hidden; click a node to show them in a card. RTT in ms, colored by source; failed directions are not labeled." : "同层连接不画线；点击节点后以小框显示；数字是 RTT（ms），颜色=来源；失败方向不标";
     legend.appendChild(hint);
+    if (Array.from(pos.values()).some((p) => p.gateway || p.service)) {
+      const gw = document.createElement("span");
+      gw.textContent = en ? "thick border = gateway listener, dashed = service" : "粗边框=网关监听，虚线=服务";
+      legend.appendChild(gw);
+    }
 
     host.appendChild(svg);
     host.appendChild(legend);
@@ -459,161 +508,5 @@
   }
 
 
-  function formatFlowBytes(n) {
-    const v = Number(n || 0);
-    if (v >= 1024 * 1024 * 1024) return (v / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
-    if (v >= 1024 * 1024) return (v / (1024 * 1024)).toFixed(1) + ' MB';
-    if (v >= 1024) return (v / 1024).toFixed(1) + ' KB';
-    return v + ' B';
-  }
-
-  // 节点中心流量图：左=进（in 桶到本节点），右=出（out 桶从本节点发）。
-  // 这是节点视角的分解，不把两侧拼成一条端到端守恒流。
-  function renderFlow(data, host) {
-    host = host || document.getElementById('flowChart');
-    if (!host) return;
-    host.textContent = '';
-    const dark = document.body.classList.contains('tv');
-    const en = window.__MGR_LANG__ === 'en';
-    const base = dark ? {
-      embed: "#fbbf24", proxy: "#60a5fa", endpoint: "#34d399", mgr: "#c084fc", other: "#94a3b8"
-    } : {
-      embed: "#b45309", proxy: "#1d4ed8", endpoint: "#15803d", mgr: "#7e22ce", other: "#475569"
-    };
-    const textColor = dark ? "#e6edf3" : "#1f2328";
-    const muted = dark ? "#94a3b8" : "#64748b";
-    const bg = dark ? "#151b24" : "#ffffff";
-    const inRows = (data && Array.isArray(data.in) ? data.in : []).slice(0, 8);
-    const outRows = (data && Array.isArray(data.out) ? data.out : []).slice(0, 8);
-    if (!inRows.length && !outRows.length) {
-      const p = document.createElement("div");
-      p.className = "empty";
-      p.textContent = en ? "No traffic data in this window." : "该时间窗没有流量数据。";
-      host.appendChild(p);
-      return;
-    }
-    const NS = "http://www.w3.org/2000/svg";
-    const el = (name, attrs, text) => {
-      const n = document.createElementNS(NS, name);
-      for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, String(v));
-      if (text !== undefined && text !== null) n.textContent = String(text);
-      return n;
-    };
-    const W = 900;
-    const sideW = 152;
-    const centerW = 172;
-    const leftX = 18;
-    const centerX = (W - centerW) / 2;
-    const rightX = W - sideW - 18;
-    const top = 48;
-    const nodeH = 36;
-    const gap = 12;
-    const sideH = Math.max(inRows.length, outRows.length) * nodeH + Math.max(0, Math.max(inRows.length, outRows.length) - 1) * gap;
-    const totalIn = Number((data && data.in_bytes) || 0);
-    const totalOut = Number((data && data.out_bytes) || 0);
-    const maxTotal = Math.max(totalIn, totalOut, 1);
-    const centerH = Math.max(120, sideH);
-    const H = Math.max(sideH, centerH) + top + 42;
-    const svg = el("svg", {
-      viewBox: "0 0 " + W + " " + H,
-      role: "img",
-      "aria-label": (data && data.node_label ? data.node_label : "node") + " flow",
-      preserveAspectRatio: "xMidYMid meet"
-    });
-    svg.appendChild(el("text", { x: leftX, y: 24, fill: muted, "font-size": 12, "font-weight": 700 }, (en ? "IN " : "入站 ") + formatFlowBytes(totalIn)));
-    svg.appendChild(el("text", { x: rightX + sideW, y: 24, fill: muted, "font-size": 12, "font-weight": 700, "text-anchor": "end" }, (en ? "OUT " : "出站 ") + formatFlowBytes(totalOut)));
-
-    function layoutSide(rows, x) {
-      const start = top + Math.max(0, (centerH - sideH) / 2);
-      return rows.map((row, i) => ({
-        row: row,
-        x: x, y: start + i * (nodeH + gap), w: sideW, h: nodeH,
-        cy: start + i * (nodeH + gap) + nodeH / 2
-      }));
-    }
-    const leftNodes = layoutSide(inRows, leftX);
-    const rightNodes = layoutSide(outRows, rightX);
-    const centerY = top + (centerH - 96) / 2;
-    const centerBox = { x: centerX, y: centerY, w: centerW, h: 96, cy: centerY + 48 };
-
-    // 中心节点的入/出分别堆叠；线宽按 bytes 相对 maxTotal 缩放。
-    function slots(widths, totalHeight) {
-      const sum = widths.reduce((a, b) => a + b, 0) + Math.max(0, widths.length - 1) * 5;
-      let y = top + (centerH - sum) / 2;
-      return widths.map((w) => {
-        const cy = y + w / 2;
-        y += w + 5;
-        return cy;
-      });
-    }
-    const inWidths = leftNodes.map((n) => Math.max(1.5, 26 * Number(n.row.bytes || 0) / maxTotal));
-    const outWidths = rightNodes.map((n) => Math.max(1.5, 26 * Number(n.row.bytes || 0) / maxTotal));
-    const inSlots = slots(inWidths, centerH);
-    const outSlots = slots(outWidths, centerH);
-
-    function ribbon(x1, y1, x2, y2, width, color, title) {
-      const mid = (x1 + x2) / 2;
-      const path = el("path", {
-        d: "M" + x1 + "," + y1 + " C" + mid + "," + y1 + " " + mid + "," + y2 + " " + x2 + "," + y2,
-        fill: "none", stroke: color, "stroke-width": width, "stroke-opacity": 0.32,
-        "stroke-linecap": "round"
-      });
-      if (title) path.appendChild(el("title", {}, title));
-      svg.appendChild(path);
-    }
-    leftNodes.forEach((n, i) => {
-      ribbon(n.x + n.w, n.cy, centerBox.x, inSlots[i], inWidths[i],
-        window.topologyColor ? window.topologyColor(Number(n.row.neighbor), dark) : colorFor("other", 0, dark, base),
-        (n.row.label || n.row.neighbor) + " → " + (data.node_label || data.node) + "\n" + formatFlowBytes(n.row.bytes) + " · " + (Number(n.row.packets || 0)) + " packets");
-    });
-    rightNodes.forEach((n, i) => {
-      ribbon(centerBox.x + centerBox.w, outSlots[i], n.x, n.cy, outWidths[i],
-        window.topologyColor ? window.topologyColor(Number(n.row.neighbor), dark) : colorFor("other", 0, dark, base),
-        (data.node_label || data.node) + " → " + (n.row.label || n.row.neighbor) + "\n" + formatFlowBytes(n.row.bytes) + " · " + (Number(n.row.packets || 0)) + " packets");
-    });
-    function sideNode(n) {
-      const row = n.row;
-      const color = window.topologyColor ? window.topologyColor(Number(row.neighbor), dark) : colorFor("other", 0, dark, base);
-      const g = el("g", { class: "flow-node", "data-neighbor": row.neighbor });
-      const rect = el("rect", {
-        x: n.x, y: n.y, width: n.w, height: n.h, rx: 8,
-        fill: color, "fill-opacity": dark ? 0.18 : 0.10, stroke: color, "stroke-width": 1.2
-      });
-      const title = el("title", {}, (row.label || String(row.neighbor)) + "\n" + formatFlowBytes(row.bytes) + " · " + (Number(row.packets || 0)) + " packets");
-      rect.appendChild(title);
-      g.appendChild(rect);
-      g.appendChild(el("text", { x: n.x + 10, y: n.y + 15, fill: textColor, "font-size": 12, "font-weight": 700 }, row.label || String(row.neighbor)));
-      g.appendChild(el("text", { x: n.x + 10, y: n.y + 28, fill: muted, "font-size": 11 }, formatFlowBytes(row.bytes) + " · " + (Number(row.packets || 0)) + " pkt"));
-      svg.appendChild(g);
-    }
-    leftNodes.forEach(sideNode);
-    rightNodes.forEach(sideNode);
-
-    const centerColor = window.topologyColor ? window.topologyColor(Number(data.node), dark) : colorFor("other", 0, dark, base);
-    const cg = el("g", { class: "flow-center" });
-    cg.appendChild(el("rect", {
-      x: centerBox.x, y: centerBox.y, width: centerBox.w, height: centerBox.h, rx: 12,
-      fill: centerColor, "fill-opacity": dark ? 0.22 : 0.12, stroke: centerColor, "stroke-width": 2
-    }));
-    cg.appendChild(el("text", { x: centerBox.x + centerBox.w / 2, y: centerBox.y + 28, fill: textColor, "font-size": 15, "font-weight": 800, "text-anchor": "middle" }, data.node_label || String(data.node)));
-    cg.appendChild(el("text", { x: centerBox.x + centerBox.w / 2, y: centerBox.y + 52, fill: muted, "font-size": 11, "text-anchor": "middle" }, (en ? "IN " : "入 ") + formatFlowBytes(totalIn)));
-    cg.appendChild(el("text", { x: centerBox.x + centerBox.w / 2, y: centerBox.y + 70, fill: muted, "font-size": 11, "text-anchor": "middle" }, (en ? "OUT " : "出 ") + formatFlowBytes(totalOut)));
-    cg.appendChild(el("text", { x: centerBox.x + centerBox.w / 2, y: centerBox.y + 88, fill: muted, "font-size": 10, "text-anchor": "middle" }, data.window || ""));
-    svg.appendChild(cg);
-
-    if (!inRows.length) svg.appendChild(el("text", { x: leftX + sideW / 2, y: top + 20, fill: muted, "font-size": 11, "text-anchor": "middle" }, en ? "No ingress" : "无入站"));
-    if (!outRows.length) svg.appendChild(el("text", { x: rightX + sideW / 2, y: top + 20, fill: muted, "font-size": 11, "text-anchor": "middle" }, en ? "No egress" : "无出站"));
-    host.appendChild(svg);
-    const hiddenIn = (data.in || []).length - inRows.length;
-    const hiddenOut = (data.out || []).length - outRows.length;
-    if (hiddenIn > 0 || hiddenOut > 0) {
-      const note = document.createElement("div");
-      note.className = "flow-note";
-      note.textContent = (en ? "Only the top 8 flows per side are drawn. " : "每侧只画出前 8 条流量。") + (hiddenIn + hiddenOut) + (en ? " more." : " 条未显示。");
-      host.appendChild(note);
-    }
-  }
-
   window.renderTopologyGraph = render;
-  window.renderTopologyFlow = renderFlow;
 })();

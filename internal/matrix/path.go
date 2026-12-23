@@ -33,14 +33,20 @@ func (s *Store) PathMatrix() map[topology.Edge]Path {
 			if err != nil {
 				continue
 			}
-			out[topology.Edge{From: src, To: dst}] = Path{Nodes: p, Cost: cost}
+			out[topology.Edge{
+				From: src,
+				To:   dst,
+			}] = Path{
+				Nodes: p,
+				Cost:  cost,
+			}
 		}
 	}
 	return out
 }
 
 // Collector 定期对路径矩阵进行快照。M1 将其保存在内存中；
-// M2 会将其发布到 etcd，供所有节点监听。
+// 路径数据会发布到控制面，供所有节点使用。
 type Collector struct {
 	store    *Store
 	interval time.Duration
@@ -54,7 +60,10 @@ func NewCollector(store *Store, interval time.Duration) *Collector {
 	if interval <= 0 {
 		interval = 10 * time.Second
 	}
-	return &Collector{store: store, interval: interval}
+	return &Collector{
+		store:    store,
+		interval: interval,
+	}
 }
 
 // Run 采样路径指标，直到 ctx 被取消。

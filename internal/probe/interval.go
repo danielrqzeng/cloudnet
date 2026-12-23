@@ -5,6 +5,10 @@ import (
 	"time"
 )
 
+// DefaultInterval is the default topology probe interval when a node
+// does not configure probe_interval_second.
+const DefaultInterval = 30 * time.Second
+
 // Interval 是一个可热更新的探测间隔。当它变化时 Wake 会触发，
 // 以便正在进行的等待能用新值重新开始。
 type Interval struct {
@@ -15,7 +19,10 @@ type Interval struct {
 
 // NewInterval 创建一个可热更新的间隔。
 func NewInterval(d time.Duration) *Interval {
-	return &Interval{d: d, wake: make(chan struct{})}
+	return &Interval{
+		d:    d,
+		wake: make(chan struct{}),
+	}
 }
 
 // Duration 返回当前间隔。
@@ -23,7 +30,7 @@ func (i *Interval) Duration() time.Duration {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
 	if i.d <= 0 {
-		return 10 * time.Second
+		return DefaultInterval
 	}
 	return i.d
 }

@@ -1,13 +1,10 @@
 package embed
 
 import (
-	"context"
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 
-	"github.com/danielrqzeng/cloudnet/internal/model"
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
@@ -46,31 +43,4 @@ func registrationScheme(cfg Config) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported embed proxy transport %q", cfg.ProxyTransport)
 	}
-}
-
-func (n *Node) register(ctx context.Context) error {
-	if n.cfg.Registry == nil {
-		return nil
-	}
-	name, err := registrationName(n.cfg)
-	if err != nil {
-		return err
-	}
-	scheme, err := registrationScheme(n.cfg)
-	if err != nil {
-		return err
-	}
-	r, err := n.cfg.Registry.Claim(ctx, model.NodeRegistration{
-		ID:    name,
-		Index: n.cfg.SelfNodeID,
-		Type:  types.NodeTypeEmbed,
-		Inner: model.Inner{Scheme: scheme},
-	}, 30*time.Second)
-	if err != nil {
-		return fmt.Errorf("embed register %s: %w", name, err)
-	}
-	n.mu.Lock()
-	n.registration = r
-	n.mu.Unlock()
-	return nil
 }

@@ -10,12 +10,21 @@
 
 **设计文档：** `/Users/cengriqiang/project/cloudnet/docs/superpowers/specs/2026-12-20-topology-traffic-session-charts-design.md`
 
+## Execution precondition（2026-12-20）
+
+当前工作区包含前序任务的大量未提交改动（约 200 项），Task 1–2 的聚合/API 实现已存在于当前工作树，测试已通过。为避免把无关改动混入本计划提交：
+
+1. 执行前先运行 `git status --short` 记录当前树；不要删除/覆盖已有未提交改动。
+2. 把当前工作树视为显式 baseline：Task 1–2 不再要求 red→green，改为运行现有测试作为 verify-only；若从干净 HEAD 重做，先建独立 worktree 和新分支。
+3. 每个任务的提交前用 `git add -p <files>` 只暂存本任务 hunk（新文件先检查是否有前序内容），并执行 `git diff --cached --stat` 与 `git diff --cached` 复核；如果无法隔离 hunk，跳过该任务的 commit，保留工作树改动并在最终报告中说明。
+4. 任何提交后运行 `git show --stat --oneline HEAD` 复核提交范围。
+
 ---
 
 ## 文件结构
 
 - `internal/sessiontelemetry/store.go`：新增 `NodeSessionCount` 和 `AggregateNodes`，只读聚合已完成会话。
-- `internal/sessiontelemetry/store_test.go`：聚合、半开区间、坏记录/缺失 endpoint 的测试。
+- `internal/sessiontelemetry/aggregate_test.go`：聚合、半开区间、坏记录/缺失 endpoint 的测试（当前工作树已存在）。
 - `internal/mgr/session_nodes.go`：新增 `GET /api/v1/session-nodes` handler、时区/日期/小时解析和注册表名称解析。
 - `internal/mgr/session_nodes_test.go`：API 参数、label 回退、503、已完成会话统计测试。
 - `internal/mgr/server.go`：挂新路由。
@@ -34,15 +43,15 @@
 
 ## Chunk 1: 后端聚合、API 与拓扑角色
 
-### Task 1: Telemetry 节点会话聚合
+### Task 1: Telemetry 节点会话聚合（当前 baseline 已实现，verify-only）
 
 **Files:**
 - Modify: `internal/sessiontelemetry/store.go`
-- Test: `internal/sessiontelemetry/store_test.go`（不存在则创建；已有测试文件则追加）
+- Test: `internal/sessiontelemetry/aggregate_test.go`（当前工作树已存在；verify-only，不新增重复测试）
 
-- [ ] **Step 1: 写失败测试**
+- [ ] **Step 1: 检查现有聚合测试（verify-only，不新增重复测试）**
 
-在 `internal/sessiontelemetry/store_test.go` 的 package `sessiontelemetry` 中新增：
+当前工作树已有 `internal/sessiontelemetry/aggregate_test.go`，其中包含 `TestStoreAggregateNodesCompletedOnly` 和 >200 条会话的用例；**不要新建 `store_test.go` 或重复添加同名测试**。检查现有测试覆盖：
 
 ```go
 func TestStoreAggregateNodesCompletedOnly(t *testing.T) {
@@ -89,15 +98,31 @@ func TestStoreAggregateNodesCompletedOnly(t *testing.T) {
 	if empty, err := st.AggregateNodes(ctx, 500, 600); err != nil || len(empty) != 0 {
 		t.Fatalf("empty = %+v err=%v", empty, err)
 	}
+	// More than the legacy session List(200) limit must still be counted.
+	for i := 0; i < 205; i++ {
+		if err := st.Put(ctx, Record{
+			SessionID: 1000 + uint64(i), NodeID: 201, Start: 1000, End: 1100,
+			Nodes: []uint32{201},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bulk, err := st.AggregateNodes(ctx, 1000, 1100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bulk) != 1 || bulk[0] != (NodeSessionCount{NodeID: 201, Created: 205, Handled: 205}) {
+		t.Fatalf("bulk = %+v, want 205 created/handled without List limit", bulk)
+	}
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [ ] **Step 2: 运行现有测试（verify-only）**
 
 Run: `go test ./internal/sessiontelemetry -run TestStoreAggregateNodesCompletedOnly -count=1`
-Expected: FAIL，`st.AggregateNodes undefined`。
+Expected: 当前 baseline 已实现，PASS（已验证：ok）。
 
-- [ ] **Step 3: 实现 `NodeSessionCount` 与 `AggregateNodes`**
+- [ ] **Step 3: 确认现有实现（verify-only）**
 
 在 `internal/sessiontelemetry/store.go` 的 `Record` 定义后加入：
 
@@ -184,24 +209,25 @@ Expected: PASS。
 
 - [ ] **Step 5: 运行包测试并提交**
 
-Run: `gofmt -w internal/sessiontelemetry/store.go internal/sessiontelemetry/store_test.go && go test ./internal/sessiontelemetry -count=1`
+Run: `gofmt -w internal/sessiontelemetry/store.go internal/sessiontelemetry/aggregate_test.go && go test ./internal/sessiontelemetry -count=1`
 Expected: PASS。
 
 ```bash
-git add internal/sessiontelemetry/store.go internal/sessiontelemetry/store_test.go
+git add -p internal/sessiontelemetry/store.go internal/sessiontelemetry/aggregate_test.go
+git diff --cached --stat
 git commit -m "feat(sessiontelemetry): aggregate completed sessions by node"
 ```
 
-### Task 2: `/api/v1/session-nodes` API
+### Task 2: `/api/v1/session-nodes` API（当前 baseline 已实现，verify-only）
 
 **Files:**
-- Create: `internal/mgr/session_nodes.go`
-- Create: `internal/mgr/session_nodes_test.go`
-- Modify: `internal/mgr/server.go:110-130`
+- Verify existing: `internal/mgr/session_nodes.go`（当前工作树已存在）
+- Verify existing: `internal/mgr/session_nodes_test.go`（当前工作树已存在）
+- Verify existing: `internal/mgr/server.go`（当前工作树已存在）
 
-- [ ] **Step 1: 写失败测试**
+- [ ] **Step 1: 确认现有 API 测试（verify-only，不新增重复测试）**
 
-在 `internal/mgr/session_nodes_test.go` 中创建：
+当前工作树已有 `internal/mgr/session_nodes_test.go`，其中包含 `TestSessionNodesAPI` 和 `TestSessionNodesWithoutStore`；检查并运行现有测试，不要重复创建：
 
 ```go
 package mgr
@@ -321,12 +347,12 @@ func TestSessionNodesWithoutStore(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [ ] **Step 2: 运行现有测试（verify-only）**
 
 Run: `go test ./internal/mgr -run TestSessionNodes -count=1`
-Expected: FAIL，路由 404。
+Expected: 当前 baseline 已实现，PASS（已验证：ok）。
 
-- [ ] **Step 3: 实现 handler 与路由**
+- [ ] **Step 3: 确认现有 handler 与路由（verify-only）**
 
 创建 `internal/mgr/session_nodes.go`：
 
@@ -426,7 +452,8 @@ Run: `gofmt -w internal/mgr/session_nodes.go internal/mgr/session_nodes_test.go 
 Expected: PASS（后续 Task 3 会再修改拓扑测试）。
 
 ```bash
-git add internal/mgr/session_nodes.go internal/mgr/session_nodes_test.go internal/mgr/server.go
+git add -p internal/mgr/session_nodes.go internal/mgr/session_nodes_test.go internal/mgr/server.go
+git diff --cached --stat
 git commit -m "feat(mgr): add completed-session node aggregation API"
 ```
 
@@ -520,7 +547,7 @@ func TestTopologyFiltersHiddenNodesAndEdges(t *testing.T) {
 ```
 
 同时修改已有测试里的 embed 节点，使它们可见：
-- `TestTopologyEdgesAndMermaid` 的 `embed-a` 加 `Service: []types.ServiceCapability{{ID: "web"}}`（省略 mode 等价 listen），期望组名从 `g_embed` 改为 `g_gateway`，组锚点改为 `g_gateway ~~~ g_proxy`；新增 import `github.com/danielrqzeng/cloudnet/internal/types`。
+- `TestTopologyEdgesAndMermaid` 的 `embed-a` 加 `Service: []types.ServiceCapability{{ID: "web"}}`（省略 mode 等价 listen），期望组名从 `g_embed` 改为 `g_gateway`；组顺序始终是 capability→proxy→gateway，只有 proxy 和 gateway 时的锚点须为 `g_proxy ~~~ g_gateway`（不是反向）；新增 import `github.com/danielrqzeng/cloudnet/internal/types`。
 - `TestTopologyInfersEdgeOnlyEmbedNode` 改为断言无节点注册的合成 embed 不出现在响应/Mermaid 中（或删除旧断言并保留隐藏测试）。
 - `TestTopologyMermaidGroupsOrder` 重新构造：能力 embed 1、proxy 300、网关 embed 200、双角色 embed 201（listen+capability）、mgr 400；断言 `g_capability` 在 `g_proxy` 前、`g_proxy` 在 `g_gateway` 前，`n201` 有 `class n201 gateway;` 和 `class n201 capability;`，无 `n400`、无 `g_mgr`。
 - `TestTopologyMermaidKeepsBothDirections` 的 embed 加 `Service` 并断言 `linkStyle` 不变。
@@ -659,8 +686,8 @@ git commit -m "feat(mgr): classify topology by external traffic mode"
 - [ ] **Step 1: 写页面/JS 断言测试**
 
 在 `internal/mgr/topology_test.go` 的页面检查中加入：
-- `/topology` 包含 `topologyRole` 或 `renderTopologyGraph` 新版本引用，包含 `embed-能力`/`embed-外网`（本地化后可能是中文/英文，中文默认）。
-- `/assets/topology.js` 包含 `window.topologyRole`、`"capability"`, `"gateway"`, `"网关·能力"` 或英文对应，不包含 `"mgr","other"` 旧 ORDER（可检查不再有 `const ORDER = ["embed", "proxy", "mgr", "other"]`）。
+- `/topology` 包含 `topologyRole` 或 `renderTopologyGraph`、`topology.js?v=7` 的新版本引用；列标题文案在 JS 中，不要求出现在页面 HTML。
+- `/assets/topology.js` 包含 `window.topologyRole`、`embed-能力`、`embed-外网`、`网关·能力`、`"capability"`、`"gateway"`，不包含旧 `const ORDER = ["embed", "proxy", "mgr", "other"]`。
 - `TestTopologyEdgesAndMermaid` 的模式已经在本 chunk 后通过。
 - 新增 `TestTopologyPageHasModeColumns`：
 
@@ -674,7 +701,7 @@ func TestTopologyPageHasModeColumns(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
-	for _, want := range []string{"topologyRole", "topology.js?v=7", "embed-能力", "embed-外网"} {
+	for _, want := range []string{"topologyRole", "topology.js?v=7"} {
 		if !strings.Contains(string(body), want) {
 			t.Fatalf("topology page missing %q", want)
 		}
@@ -685,7 +712,7 @@ func TestTopologyPageHasModeColumns(t *testing.T) {
 	}
 	defer asset.Body.Close()
 	js, _ := io.ReadAll(asset.Body)
-	for _, want := range []string{"window.topologyRole", "capability", "gateway", "网关·能力"} {
+	for _, want := range []string{"window.topologyRole", "embed-能力", "embed-外网", "网关·能力", "capability", "gateway"} {
 		if !strings.Contains(string(js), want) {
 			t.Fatalf("topology.js missing %q", want)
 		}
@@ -729,6 +756,7 @@ Expected: FAIL，旧 JS/页面缺少角色标记。
     return !!(n && String(n.type || "").toLowerCase() === "embed" &&
       Array.isArray(n.service) && n.service.some(s => (s && s.mode) === "capability"));
   }
+  const roleBase = role => role === "proxy" ? "proxy" : "embed";
   window.topologyRole = function (index, nodes) {
     const list = Array.isArray(nodes) ? nodes : [];
     const n = list.find(x => Number(x.index) === Number(index));
@@ -739,6 +767,7 @@ Expected: FAIL，旧 JS/页面缺少角色标记。
 保留 `typeFromID`（给 `topologyType` / 颜色回退），`typeOf(n)` 改为仅作为基础 type；`isGatewayNode`/`isCapabilityNode` 删除或保留为不用于角色（不要保留旧 Access 逻辑）。
 
 渲染修改：
+- 列头、图例和 `title` 文本一律使用 `ROLE_TITLES[role][EN ? "en" : "zh"]`；不要把 role 字符串（`capability`/`gateway`）直接作为 `baseColors` 键。分组底板和节点描边用 `roleBase(role)`：capability/gateway 映射到 `embed` 基色，proxy 映射到 `proxy` 基色；仅图例/列头遍历 `ROLES`，删除旧 `ORDER`/`present` 以及其中的 mgr 项。
 - `byID` 只从 `nodes` 建立（删除从 edges 补合成节点的循环）。
 - `groups` 按 `ROLES` 建立；对 `nodes` 跳过 `roleOf==="hidden"`，按 `roleOf(n)` push；每个 role 按 index 排序。
 - 始终创建三列：`for (const role of ROLES) col[role] = ...`，`rows = Math.max(1, ...ROLES.map(role => groups[role].length))`；没有节点的列仍画底板和空槽。
@@ -843,13 +872,15 @@ func TestTrafficPageNodeCharts(t *testing.T) {
 			t.Fatalf("traffic page missing %q", want)
 		}
 	}
-	if !strings.Contains(text, "renderNodeTraffic(slots)") || strings.Contains(text, "loadHour()\n};") {
-		t.Fatalf("traffic page missing render hook or metric reset guard")
+	if !strings.Contains(text, "renderNodeTraffic();") ||
+		!strings.Contains(text, "renderFive(slots);renderDetail(slots);renderNodeTraffic();") ||
+		strings.Contains(text, "renderHeatmap();if(selDay&&selHour!==null)loadHour();") {
+		t.Fatalf("traffic page missing render hook or has metric reset")
 	}
 }
 ```
 
-（最后一条用于防止 metric 切换调用 `loadHour()`；实际实现中 metric handler 只调用 `renderFive`/`renderNodeTraffic`，测试可按最终字符串调整。）
+（以上断言对应节点图在加载/换桶后重绘，以及 metric 切换不重新 `loadHour()`。）
 
 - [ ] **Step 2: 运行测试确认失败**
 
@@ -877,6 +908,7 @@ Expected: FAIL，页面缺少节点流量元素。
 .flow-legend{display:flex;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:0 0 8px}
 .flow-legend i{display:inline-block;width:10px;height:8px;border-radius:2px;margin-right:5px}
 @media(max-width:768px){.node-traffic-grid{grid-template-columns:1fr}.flow-row{grid-template-columns:minmax(96px,34%) minmax(0,1fr) auto}}
+@media(max-width:480px){.flow-name{white-space:normal;line-height:1.25}.node-sessions-chart .flow-row{grid-template-columns:minmax(104px,42%) minmax(0,1fr) auto}}
 ```
 
 - [ ] **Step 4: 修改流量页 HTML/JS**
@@ -937,7 +969,6 @@ function nodeTrafficRows(slot){
     .sort((a, b) => (b.inBytes + b.outBytes) - (a.inBytes + a.outBytes) || a.id - b.id);
 }
 function renderNodeTraffic(){
-  const host = document.getElementById('node-traffic-body-wrap') || document.getElementById('node-traffic');
   const title = document.getElementById('node-traffic-title');
   const bytesHost = document.querySelector('#node-traffic-bytes .node-traffic-body');
   const packetsHost = document.querySelector('#node-traffic-packets .node-traffic-body');
@@ -997,14 +1028,14 @@ function renderNodeTraffic(){
 }
 ```
 
-注意：HTML 中每张图表内已有 `.node-traffic-body`，`renderNodeTraffic` 用 `querySelectorAll` 查找；错误和空状态放两张图表容器内，且只有一个 `node-traffic-error`/`node-traffic-empty`。上方函数中未用 `node-traffic-body-wrap`，可删除该行。
+注意：HTML 中每张图表内已有 `.node-traffic-body`，`renderNodeTraffic` 用 `querySelector` 查找；错误和空状态放两张图表容器内，且只有一个 `node-traffic-error`/`node-traffic-empty`。
 
 修改 `loadHour()`：
 
+- 删除 `loadHour()` 现有的局部 `const slots = ...`，把构造结果命名为 `const next = Array.from(...);`（或先改名再赋全局），否则会遮蔽全局状态或导致自赋值错误。
 - 开头设置 `hourLoading=true; hourError=null; renderNodeTraffic();`。
-- 成功时设置 `slots=slots; hourData=d;`（保留局部 `slots` 或赋值全局），重置 `selSlot`，渲染 `renderFive(slots); renderDetail(slots); renderNodeTraffic();`。
-- catch 时 `hourLoading=false; hourError=e.message; hourData=null; slots=[]; selSlot=null; document.getElementById('five-grid').innerHTML=...; renderNodeTraffic();`。
-- 使用 `finally { hourLoading=false; renderNodeTraffic(); }` 时避免重复渲染即可；按上述分支手动设置。
+- 成功路径依次设置 `hourLoading=false; hourError=null; slots=next; hourData=d;`，重置 `selSlot`，再渲染 `renderFive(slots); renderDetail(slots); renderNodeTraffic();`（不要用 `finally` 再次调用渲染，避免重复）。
+- catch 路径设置 `hourLoading=false; hourError=e.message; hourData=null; slots=[]; selSlot=null; document.getElementById('five-grid').innerHTML=...; renderNodeTraffic();`。
 
 修改 `renderFive` 的 cell 点击：
 
@@ -1063,11 +1094,11 @@ git commit -m "feat(mgr): add per-node traffic charts for selected bucket"
 - Modify: `internal/mgr/pages.go`
 - Modify: `internal/mgr/ui.go`（可复用 Task 5 的 CSS；只需追加需要的样式）
 - Modify: `internal/mgr/i18n.go`
-- Modify: `internal/mgr/topology_test.go` 或新增 `internal/mgr/sessions_page_test.go`
+- Create: `internal/mgr/sessions_page_test.go`
 
 - [ ] **Step 1: 写页面/刷新契约测试**
 
-在 `internal/mgr/pages_test.go`（或 `topology_test.go` 的 `TestSeparatePageSections` 旁）增加：
+在 `internal/mgr/sessions_page_test.go` 中新增（导入 `io`、`net/http`、`strings`、`testing`）：
 
 ```go
 func TestSessionsPageNodeChartRefreshContract(t *testing.T) {

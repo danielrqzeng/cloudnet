@@ -124,7 +124,10 @@ func (g *Graph) ShortestPath(src, dst uint32) ([]uint32, float64, error) {
 
 	pq := &priorityQueue{}
 	heap.Init(pq)
-	heap.Push(pq, item{node: src, dist: 0})
+	heap.Push(pq, item{
+		node: src,
+		dist: 0,
+	})
 
 	visited := make(map[uint32]bool)
 	for pq.Len() > 0 {
@@ -148,7 +151,10 @@ func (g *Graph) ShortestPath(src, dst uint32) ([]uint32, float64, error) {
 				dist[next.to] = nd
 				hops[next.to] = hops[cur.node] + 1
 				prev[next.to] = cur.node
-				heap.Push(pq, item{node: next.to, dist: nd})
+				heap.Push(pq, item{
+					node: next.to,
+					dist: nd,
+				})
 			}
 		}
 	}

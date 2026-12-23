@@ -12,7 +12,7 @@ type Clock interface {
 
 - `clock.System`：使用主机时钟；
 - `clock.NTPClock`：NTP 偏移 + 主机时钟；
-- proxy 通过 `Config.Clock` 注入。
+- proxy 通过 `Config.Clock` 注入；网关通过 `SetClock` 注入；mgr 启动时执行同一强制对时校验。
 
 ## 使用
 
@@ -21,11 +21,11 @@ ntpServer: "0.cn.pool.ntp.org"
 ntpIntervalSecond: 60
 ```
 
-- 生产环境必须配置 `ntpServer`；
+- **`ntpServer` 是 mgr/proxy 启动的必要条件**；可写 `host` 或 `host:port`，省略端口时用 123；
 - **启动时首次同步失败，进程直接退出**；
 - 启动成功后按 `ntpIntervalSecond` 秒周期同步；
 - 周期同步失败只记录 `LastError`，保留上一次 offset，不退出；
-- 未配置 `ntpServer` 时使用主机时钟，仅用于本地 demo/开发；
+- `clock.System` 仅保留给测试或嵌入式调用，服务进程不再使用主机时钟兜底；
 - `Offset()` / `LastSync()` / `LastError()` 可观测。
 
 ## 哪些时间用 NTP，哪些不用
@@ -52,7 +52,7 @@ ntpIntervalSecond: 60
 - `DurationMS` 用 `time.Since(startMono)`；
 - session tracker 的 `Stats.Start` 用 NTP，`DurationMS` 用单调时钟；
 - RTT/探测仍用本地单调时长，不受 NTP 影响；
-- endpoint 的 UDP `Stream` 时间戳通过 `Endpoint` 的 Clock；
+- 网关的 UDP `Stream` 时间戳通过 `Gateway` 的 Clock；
 - embed 的 UDP `Stream` 时间戳可通过 `Config.Now` 注入。
 
 ## 验证
@@ -63,6 +63,5 @@ go test ./internal/clock ./internal/session
 
 ## 后续
 
-- endpoint/mgr 也注入同一 Clock；
 - 路径矩阵版本使用统一时间；
 - 对时异常时在 mgr 指标里告警。

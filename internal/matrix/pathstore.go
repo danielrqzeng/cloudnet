@@ -27,14 +27,23 @@ func NewPathStore() *PathStore {
 func (s *PathStore) Observe(from, to uint32, rttMs, loss float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.paths[topology.Edge{From: from, To: to}] = PathMetrics{RTTms: rttMs, Loss: loss}
+	s.paths[topology.Edge{
+		From: from,
+		To:   to,
+	}] = PathMetrics{
+		RTTms: rttMs,
+		Loss:  loss,
+	}
 }
 
 // Get 返回路径指标。
 func (s *PathStore) Get(from, to uint32) (PathMetrics, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	m, ok := s.paths[topology.Edge{From: from, To: to}]
+	m, ok := s.paths[topology.Edge{
+		From: from,
+		To:   to,
+	}]
 	return m, ok
 }
 

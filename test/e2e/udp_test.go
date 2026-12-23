@@ -3,20 +3,21 @@ package e2e
 import (
 	"context"
 	"net"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/danielrqzeng/cloudnet/internal/endpoint"
 	"github.com/danielrqzeng/cloudnet/internal/pki"
 	"github.com/danielrqzeng/cloudnet/internal/proxy"
+	"github.com/danielrqzeng/cloudnet/internal/transport"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 )
 
 func startUDPEcho(t *testing.T) int {
 	t.Helper()
-	pc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
+	pc, err := net.ListenUDP("udp", &net.UDPAddr{
+		IP:   net.ParseIP("127.0.0.1"),
+		Port: 0,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,62 +42,52 @@ func TestUDPThroughOverlay(t *testing.T) {
 	}
 	p1Cert, p1Key := certFor(t, ca, "proxy-1")
 	p2Cert, p2Key := certFor(t, ca, "proxy-2")
-	p1Server, _ := tunnel.ServerTLS(p1Cert, p1Key, ca.CertPEM)
-	p1Client, _ := tunnel.ClientTLS(p1Cert, p1Key, ca.CertPEM)
-	p2Server, _ := tunnel.ServerTLS(p2Cert, p2Key, ca.CertPEM)
-	p2Client, _ := tunnel.ClientTLS(p2Cert, p2Key, ca.CertPEM)
+	p1Server, _ := transport.ServerTLS(p1Cert, p1Key, ca.CertPEM)
+	p1Client, _ := transport.ClientTLS(p1Cert, p1Key, ca.CertPEM)
+	p2Server, _ := transport.ServerTLS(p2Cert, p2Key, ca.CertPEM)
+	p2Client, _ := transport.ClientTLS(p2Cert, p2Key, ca.CertPEM)
 
 	backendPort := startUDPEcho(t)
-	sockB := filepath.Join(t.TempDir(), "ep-b.sock")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	epB := endpoint.New(endpoint.Config{Socket: sockB})
-	go func() { _ = epB.Run(ctx) }()
-	waitFor(t, "endpoint B socket", func() bool { _, err := os.Stat(sockB); return err == nil })
-
 	pB := proxy.New(proxy.Config{
-		NodeID: 2, ListenAddr: "127.0.0.1:0", EndpointSocket: sockB,
-		ServerTLS: p2Server, ClientTLS: p2Client,
+		NodeID:           2,
+		Listeners:        proxyListeners("quic"),
+		ListenConfigured: true,
+		ServerTLS:        p2Server,
+		ClientTLS:        p2Client,
 	})
 	go func() { _ = pB.Run(ctx) }()
 	waitFor(t, "proxy B", func() bool { return pB.Addr() != "" })
+	startEndpointLeaf(t, ctx, pB, 2, 100, p2Client)
 
 	pA := proxy.New(proxy.Config{
-		NodeID: 1, ListenAddr: "127.0.0.1:0", PeerAddr: pB.Addr(),
-		IngressAddr: "127.0.0.1:0", EndpointSocket: filepath.Join(t.TempDir(), "unused.sock"),
-		ServerTLS: p1Server, ClientTLS: p1Client,
+		NodeID:           1,
+		Listeners:        proxyListeners("quic", "tcp"),
+		ListenConfigured: true,
+		Peers:            map[uint32]string{2: pB.Addr()},
+		ServerTLS:        p1Server,
+		ClientTLS:        p1Client,
 	})
 	go func() { _ = pA.Run(ctx) }()
-	waitFor(t, "proxy A ingress", func() bool { return pA.IngressAddr() != "" && pA.PeerReady() })
+	waitFor(t, "proxy A ingress", func() bool { return pA.TCPAddr() != "" && pA.PeerReady() })
 
-	epA := endpoint.New(endpoint.Config{
-		UDPListenAddr: "127.0.0.1:0", ForwardNode: 2, ForwardPort: uint16(backendPort),
-		ProxyIngress: pA.IngressAddr(),
-	})
-	go func() { _ = epA.Run(ctx) }()
-	waitFor(t, "endpoint A udp", func() bool { return epA.UDPAddr() != "" })
-
-	addr, err := net.ResolveUDPAddr("udp", epA.UDPAddr())
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := net.DialUDP("udp", nil, addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	if _, err := conn.Write([]byte("udp")); err != nil {
+	conn := openOverlay(t, pA.TCPAddr(), 100, uint16(backendPort), tunnel.FlagUDP|tunnel.FlagHopByHop, p1Client)
+	if err := tunnel.WriteFrame(conn, tunnel.Frame{
+		Type:    tunnel.TypeDatagram,
+		Session: 1,
+		Payload: []byte("udp"),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-	buf := make([]byte, 16)
-	n, err := conn.Read(buf)
+	f, err := tunnel.ReadFrame(conn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(buf[:n]) != "udp" {
-		t.Fatalf("got %q", buf[:n])
+	if f.Type != tunnel.TypeDatagram || string(f.Payload) != "udp" {
+		t.Fatalf("frame %+v", f)
 	}
 }

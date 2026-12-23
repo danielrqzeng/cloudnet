@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/danielrqzeng/cloudnet/internal/sessiontelemetry"
 	"github.com/danielrqzeng/cloudnet/internal/transport"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 	"github.com/danielrqzeng/cloudnet/internal/types"
@@ -23,9 +24,45 @@ type packetListener struct {
 	mu       sync.Mutex
 	closed   bool
 	done     chan struct{}
-	streams  map[string]transport.Stream
+	streams  map[string]*packetStream
 	packets  chan packet
 	deadline time.Time
+}
+
+type packetStream struct {
+	stream            transport.Stream
+	telemetry         bool
+	telemetryRecorder *sessiontelemetry.Recorder
+	nodes             []uint32
+	hist              sessiontelemetry.Histogram
+	mu                sync.Mutex
+	sessionID         uint64
+	idleMu            sync.Mutex
+	idle              *time.Timer
+}
+
+func (p *packetStream) SessionID() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sessionID
+}
+
+func (p *packetStream) touchIdle() {
+	p.idleMu.Lock()
+	if p.idle != nil {
+		p.idle.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(60*time.Second, func() {
+		p.idleMu.Lock()
+		same := p.idle == timer
+		p.idleMu.Unlock()
+		if same {
+			_ = p.stream.Close()
+		}
+	})
+	p.idle = timer
+	p.idleMu.Unlock()
 }
 
 type packet struct {
@@ -33,10 +70,10 @@ type packet struct {
 	remote net.Addr
 }
 
-// ListenPacket 要求 endpoint 绑定一个 UDP 端口，并返回 embed 侧 PacketConn。
+// ListenPacket 要求网关绑定一个 UDP 端口，并返回 embed 侧 PacketConn。
 func (n *Node) ListenPacket(ctx context.Context, capabilityID string, port uint16) (net.PacketConn, error) {
-	if n.cfg.EndpointNodeID == 0 {
-		return nil, fmt.Errorf("endpoint node id is required")
+	if n.cfg.GatewayNodeID == 0 {
+		return nil, fmt.Errorf("gateway node id is required")
 	}
 	if n.cfg.SelfNodeID == 0 {
 		return nil, fmt.Errorf("embed self node id is required")
@@ -69,7 +106,7 @@ func (n *Node) ListenPacket(ctx context.Context, capabilityID string, port uint1
 		port:       resp.Port,
 		renewAfter: renewAfter,
 		done:       make(chan struct{}),
-		streams:    make(map[string]transport.Stream),
+		streams:    make(map[string]*packetStream),
 		packets:    make(chan packet, 256),
 	}
 	n.mu.Lock()
@@ -92,12 +129,16 @@ func (l *packetListener) ReadFrom(p []byte) (int, net.Addr, error) {
 
 func (l *packetListener) WriteTo(p []byte, addr net.Addr) (int, error) {
 	l.mu.Lock()
-	stream := l.streams[addr.String()]
+	ps := l.streams[addr.String()]
 	l.mu.Unlock()
-	if stream == nil {
+	if ps == nil {
 		return 0, fmt.Errorf("unknown remote %s", addr)
 	}
-	if err := tunnel.WriteFrame(stream, tunnel.Frame{Type: tunnel.TypeDatagram, Payload: append([]byte(nil), p...)}); err != nil {
+	if err := tunnel.WriteFrame(ps.stream, tunnel.Frame{
+		Type:    tunnel.TypeDatagram,
+		Stream:  uint32(l.node.nowTime().UnixMilli()),
+		Payload: append([]byte(nil), p...),
+	}); err != nil {
 		return 0, err
 	}
 	return len(p), nil
@@ -112,10 +153,10 @@ func (l *packetListener) Close() error {
 	l.closed = true
 	close(l.done)
 	streams := l.streams
-	l.streams = make(map[string]transport.Stream)
+	l.streams = make(map[string]*packetStream)
 	l.mu.Unlock()
 	for _, s := range streams {
-		_ = s.Close()
+		_ = s.stream.Close()
 	}
 	l.node.mu.Lock()
 	delete(l.node.packets, l.id)
@@ -168,32 +209,85 @@ func (l *packetListener) renewLoop() {
 }
 
 // addPacketStream 登记一个远端客户端的流，并启动该流的读取循环。
-func (l *packetListener) addPacketStream(remote string, stream transport.Stream) {
+func (l *packetListener) addPacketStream(remote string, stream transport.Stream, sessionID uint64, telemetry bool, nodes []uint32, gatewayNode uint32, createdAt int64, capabilityID string) {
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
 		_ = stream.Close()
 		return
 	}
-	l.streams[remote] = stream
+	ps := &packetStream{stream: stream, sessionID: sessionID, telemetry: telemetry, nodes: append([]uint32(nil), nodes...)}
+	if telemetry {
+		ps.hist = sessiontelemetry.NewHistogram()
+		if l.node.cfg.Telemetry != nil {
+			ps.telemetryRecorder = l.node.cfg.Telemetry
+			start := createdAt
+			if start == 0 {
+				start = l.node.nowTime().Unix()
+			}
+			capID := capabilityID
+			if capID == "" {
+				capID = l.capability
+			}
+			ps.telemetryRecorder.Begin(sessiontelemetry.Record{
+				SessionID:     sessionID,
+				NodeID:        l.node.cfg.SelfNodeID,
+				Direction:     sessiontelemetry.DirectionIn,
+				GatewayNodeID: gatewayNode,
+				TargetNodeID:  l.node.cfg.SelfNodeID,
+				Protocol:      types.NetworkUDP,
+				CapabilityID:  capID,
+				Port:          l.port,
+				Remote:        remote,
+				Start:         start,
+				Nodes:         append([]uint32(nil), nodes...),
+			})
+		}
+	}
+	l.streams[remote] = ps
 	l.mu.Unlock()
-	go l.readPacketStream(remote, stream)
+	ps.touchIdle()
+	go l.readPacketStream(remote, ps)
 }
 
-func (l *packetListener) readPacketStream(remote string, stream transport.Stream) {
+func (l *packetListener) readPacketStream(remote string, ps *packetStream) {
 	defer func() {
-		_ = stream.Close()
+		ps.idleMu.Lock()
+		if ps.idle != nil {
+			ps.idle.Stop()
+		}
+		ps.idleMu.Unlock()
+		if ps.telemetryRecorder != nil {
+			ps.telemetryRecorder.Finish(ps.SessionID(), sessiontelemetry.DirectionIn, l.node.nowTime().Unix(), nil, 0, 0)
+		}
+		_ = ps.stream.Close()
 		l.mu.Lock()
 		delete(l.streams, remote)
 		l.mu.Unlock()
+		if ps.telemetry {
+			l.node.reportTelemetry(ps.SessionID(), ps.nodes, ps.hist)
+		}
 	}()
 	for {
-		f, err := tunnel.ReadFrame(stream)
+		f, err := tunnel.ReadFrame(ps.stream)
 		if err != nil {
 			return
 		}
 		if f.Type != tunnel.TypeDatagram {
 			continue
+		}
+		ps.touchIdle()
+		if ps.telemetry && f.Stream != 0 {
+			ms := float64(l.node.nowTime().UnixMilli() - int64(f.Stream))
+			if ms >= 0 {
+				ps.hist.Add(ms)
+				if ps.telemetryRecorder != nil {
+					ps.telemetryRecorder.AddLatency(ps.SessionID(), sessiontelemetry.DirectionIn, ms)
+				}
+			}
+		}
+		if ps.telemetryRecorder != nil {
+			ps.telemetryRecorder.AddTraffic(ps.SessionID(), sessiontelemetry.DirectionIn, 1, uint64(len(f.Payload)))
 		}
 		select {
 		case l.packets <- packet{data: append([]byte(nil), f.Payload...), remote: stringAddr(remote)}:
@@ -201,4 +295,45 @@ func (l *packetListener) readPacketStream(remote string, stream transport.Stream
 			return
 		}
 	}
+}
+
+// SessionID returns the transport session id for a remote UDP sender.
+func (l *packetListener) SessionID(remote net.Addr) (uint64, bool) {
+	if remote == nil {
+		return 0, false
+	}
+	l.mu.Lock()
+	ps := l.streams[remote.String()]
+	l.mu.Unlock()
+	if ps == nil {
+		return 0, false
+	}
+	return ps.SessionID(), true
+}
+
+// SetSessionID lets the application replace the provisional session id for
+// this remote sender with a business id.
+func (l *packetListener) SetSessionID(remote net.Addr, id uint64) error {
+	if remote == nil || id == 0 {
+		return fmt.Errorf("invalid remote or session id")
+	}
+	l.mu.Lock()
+	ps := l.streams[remote.String()]
+	l.mu.Unlock()
+	if ps == nil {
+		return fmt.Errorf("unknown remote %s", remote)
+	}
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	old := ps.sessionID
+	if old == id {
+		return nil
+	}
+	if ps.telemetry && l.node.cfg.Telemetry != nil {
+		if err := l.node.cfg.Telemetry.Rename(old, id); err != nil {
+			return err
+		}
+	}
+	ps.sessionID = id
+	return nil
 }

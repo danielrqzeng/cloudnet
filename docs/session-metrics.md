@@ -1,8 +1,11 @@
-# 会话统计（endpoint 5 分钟桶与旧会话诊断）
+# 会话统计（网关5 分钟桶与旧会话诊断）
 
-## 当前口径：endpoint 5 分钟会话统计
+逐会话延迟/路径/包量明细与 `SessionID` 语义见
+[逐会话遥测](session-telemetry.md)。
 
-新页面 `/sessions` 和 `GET /api/v1/stat` 读取终端 endpoint 直接写入 etcd 的桶：
+## 当前口径：网关（网关/embed）5 分钟会话统计
+
+新页面 `/sessions` 和 `GET /api/v1/stat` 读取入口网关/服务节点上报到 mgr 的桶：
 
 ```text
 {prefix}/stat/{bucket}/{nodeID}/session   {"created":N,"closed":M}
@@ -10,13 +13,13 @@
 {prefix}/stat/{bucket}/{nodeID}/external  {"packets":N,"bytes":M}
 ```
 
-- endpoint 是唯一写者；proxy 和 embed 不写该前缀；proxy 默认也不再创建
-  `SessionSink` 或向 mgr 发送 `/session-batches`。
+- 入口 网关和 embed 内置 gateway 是写者；proxy 不写该前缀；proxy 默认也
+  不再创建 `SessionSink` 或向 mgr 发送 `/session-batches`。
 - 桶按会话创建时间归入 UTC 5 分钟桶，长会话的流量和关闭继续回写创建桶。
 - `self` 是 embed 产生的字节，`external` 是外部网络产生的字节；每个字节只归
   一次，不按上下行重复。
 - `session` 只记录创建/关闭次数，不保存逐会话 ID、起止时间或关闭原因。
-- key 不带 TTL，第一版不做 etcd 自动清理；进程崩溃可能丢失内存中的当前桶。
+- 统计经节点 SQLite outbox 上传，可容忍 mgr/Redis 临时不可用；mgr 保存并按保留策略清理。
 
 `GET /api/v1/stat` 支持 `day`、`hour`、`from`、`to`、`node`、`type`，其中
 `type` 为 `session`、`self` 或 `external`。时间按请求时区显示（默认
@@ -78,7 +81,7 @@ proxy: Tracker(1s buckets, 5s flush) --HTTP batch--> mgr: SQLite
 - `down`：目标 → 客户端；
 - TCP 的 `packets/retransmits` 仍为 0，后续接 QUIC 统计；
 - UDP 下行已统计 `packets / seq_gap / jitter`（入口 proxy 解析响应 datagram）；
-- UDP 上行由 endpoint 每秒回传 `TypeDatagramStats`（received/lost/reordered/jitter），入口 proxy 写入 `up` 桶。
+- UDP 上行由 网关每秒回传 `TypeDatagramStats`（received/lost/reordered/jitter），入口 proxy 写入 `up` 桶。
 
 ## 存储
 
@@ -98,7 +101,7 @@ mgr --session-db /var/lib/cloudnet/mgr/sessions.db
 - mgr 每小时执行 `Cleanup(now-7d)`；
 - 删除 `session_buckets.bucket_start < now-7d` 和 `sessions.end_at < now-7d`。
 
-`--session-db ""` 可关闭存储（只保留旧版 etcd 汇总）。
+当前会话记录以 mgr SQLite 为准；旧的入口 proxy 汇总已不再写入。
 
 ## API / UI
 
@@ -119,7 +122,7 @@ GET  /api/v1/sessions/{id}        # 汇总 + 桶 + 可靠会话路径
 
 ## 边界
 
-- 旧兼容路径只有入口 proxy 上报；新 `/stat` 只由终端 endpoint 上报；
+- 旧兼容路径只有入口 proxy 上报；新 `/stat` 只由终端 网关上报；
 - TCP 的 RTT/loss 来自路径探测，不是每流测量；
 - UDP 的 seq/jitter 要等不可靠模式；
 - SQLite 适合单 mgr/中小规模，规模更大切 PostgreSQL/TimescaleDB。

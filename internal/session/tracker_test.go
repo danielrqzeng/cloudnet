@@ -7,7 +7,14 @@ import (
 
 func TestTrackerBuckets(t *testing.T) {
 	sink := NewMemorySink()
-	tr := NewTracker(Stats{Session: 1, NodeID: 1, SrcNode: 1, DstNode: 2, Port: 9, Scheme: "tcp"}, sink)
+	tr := NewTracker(Stats{
+		Session: 1,
+		NodeID:  1,
+		SrcNode: 1,
+		DstNode: 2,
+		Port:    9,
+		Scheme:  "tcp",
+	}, sink)
 	tr.AddIn(100)
 	tr.AddOut(50)
 	tr.Stop("eof")
@@ -33,7 +40,14 @@ func TestTrackerBuckets(t *testing.T) {
 
 func TestTrackerUDPStats(t *testing.T) {
 	sink := NewMemorySink()
-	tr := NewTracker(Stats{Session: 2, NodeID: 1, SrcNode: 1, DstNode: 2, Port: 9, Scheme: "udp"}, sink)
+	tr := NewTracker(Stats{
+		Session: 2,
+		NodeID:  1,
+		SrcNode: 1,
+		DstNode: 2,
+		Port:    9,
+		Scheme:  "udp",
+	}, sink)
 	tr.AddIn(100)
 	tr.AddOut(80)
 	tr.AddUpPacket()
@@ -72,7 +86,10 @@ func TestTrackerUDPStats(t *testing.T) {
 func TestTrackerUsesClock(t *testing.T) {
 	fixed := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	sink := NewMemorySink()
-	tr := NewTrackerWithClock(Stats{Session: 1, NodeID: 1}, sink, func() time.Time { return fixed })
+	tr := NewTrackerWithClock(Stats{
+		Session: 1,
+		NodeID:  1,
+	}, sink, func() time.Time { return fixed })
 	tr.Stop("eof")
 	select {
 	case batch := <-sink.Batches:
@@ -90,7 +107,10 @@ func TestTrackerUsesClock(t *testing.T) {
 func TestTrackerDurationUsesMonotonicClock(t *testing.T) {
 	wall := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	sink := NewMemorySink()
-	tr := NewTrackerWithClock(Stats{Session: 1, NodeID: 1}, sink, func() time.Time { return wall })
+	tr := NewTrackerWithClock(Stats{
+		Session: 1,
+		NodeID:  1,
+	}, sink, func() time.Time { return wall })
 	time.Sleep(5 * time.Millisecond)
 	wall = wall.Add(time.Hour) // 模拟一次 NTP 校正
 	tr.Stop("eof")

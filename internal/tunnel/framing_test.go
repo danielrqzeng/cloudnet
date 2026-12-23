@@ -7,7 +7,12 @@ import (
 
 func TestWriteReadFrame(t *testing.T) {
 	var buf bytes.Buffer
-	want := Frame{Type: TypeOpen, Session: 7, DstNode: 2, Payload: []byte("abc")}
+	want := Frame{
+		Type:    TypeOpen,
+		Session: 7,
+		DstNode: 2,
+		Payload: []byte("abc"),
+	}
 	if err := WriteFrame(&buf, want); err != nil {
 		t.Fatal(err)
 	}

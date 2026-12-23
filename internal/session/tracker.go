@@ -61,8 +61,12 @@ func NewTrackerWithClock(stats Stats, sink Sink, now func() time.Time) *Tracker 
 	}
 	stats.Start = now().UTC()
 	return &Tracker{
-		stats: stats, sink: sink, now: now, start: stats.Start,
-		startMono: time.Now(), done: make(chan struct{}),
+		stats:     stats,
+		sink:      sink,
+		now:       now,
+		start:     stats.Start,
+		startMono: time.Now(),
+		done:      make(chan struct{}),
 	}
 }
 
@@ -168,10 +172,16 @@ func (t *Tracker) snapshot(final bool) {
 			loss = float64(upLostDelta) / float64(denom)
 		}
 		t.buckets = append(t.buckets, Bucket{
-			NodeID: t.stats.NodeID, Session: t.stats.Session, Start: start,
-			Direction: "up", Bytes: di, Packets: upDelta,
-			RTTms: t.stats.RTTms, Loss: loss,
-			JitterMs: upJitter, SeqGap: upLostDelta,
+			NodeID:    t.stats.NodeID,
+			Session:   t.stats.Session,
+			Start:     start,
+			Direction: "up",
+			Bytes:     di,
+			Packets:   upDelta,
+			RTTms:     t.stats.RTTms,
+			Loss:      loss,
+			JitterMs:  upJitter,
+			SeqGap:    upLostDelta,
 		})
 	}
 	if do > 0 || downDelta > 0 || lostDelta > 0 {
@@ -180,10 +190,16 @@ func (t *Tracker) snapshot(final bool) {
 			loss = float64(lostDelta) / float64(denom)
 		}
 		t.buckets = append(t.buckets, Bucket{
-			NodeID: t.stats.NodeID, Session: t.stats.Session, Start: start,
-			Direction: "down", Bytes: do, Packets: downDelta,
-			RTTms: t.stats.RTTms, Loss: loss,
-			JitterMs: jitter, SeqGap: lostDelta,
+			NodeID:    t.stats.NodeID,
+			Session:   t.stats.Session,
+			Start:     start,
+			Direction: "down",
+			Bytes:     do,
+			Packets:   downDelta,
+			RTTms:     t.stats.RTTms,
+			Loss:      loss,
+			JitterMs:  jitter,
+			SeqGap:    lostDelta,
 		})
 	}
 	if t.sink != nil && !final && len(t.buckets) >= 5 {
@@ -214,6 +230,9 @@ func (t *Tracker) Stop(reason string) {
 	t.stats.BytesIn = t.in.Load()
 	t.stats.BytesOut = t.out.Load()
 	t.stats.CloseReason = reason
-	t.sink.Write(Batch{Stats: []Stats{t.stats}, Buckets: append([]Bucket(nil), t.buckets...)})
+	t.sink.Write(Batch{
+		Stats:   []Stats{t.stats},
+		Buckets: append([]Bucket(nil), t.buckets...),
+	})
 	t.buckets = nil
 }

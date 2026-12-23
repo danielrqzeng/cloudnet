@@ -126,7 +126,7 @@ mgrTrustedProxies: [] # 可选；只有这些 CIDR 的 RemoteAddr 才信任 X-Fo
 - 登录页、导航、页面标题、字段名、按钮、提示、状态、空态、错误提示使用同一份词表；
 - 后端返回的技术错误（如 etcd 连接错误）保留原文，避免翻译造成排障歧义；
 - 动态状态（`ACCEPTING`、`DRAINING`、`EXPIRED`）在前端词表中映射；
-- Go 词表是唯一事实源；`T(lang,key)` 用于服务端渲染标题、导航和首屏文案；同一个词表序列化成 `window.__MGR_I18N__` 供前端动态状态使用；HTML 用 `data-i18n` 标记；
+- Go 词表是唯一事实源；`T(lang,key)` 用于服务端渲染标题、导航和首屏文案；静态页面 HTML 统一经过 `localizeHTML(html, lang)` 做服务端词条替换（覆盖字段名、按钮、提示、状态、空态），同一个词表序列化成 `window.__MGR_I18N__` 供前端动态状态使用；
 - 首屏文案必须服务端按 lang 输出，不能先渲染中文再等 JS 替换，避免闪烁；
 - 用户可见错误使用词表 key：登录页把 401 映射为 `invalid_credentials`、429 映射为 `too_many_attempts`；页面对 403 显示词表中 `forbidden` 对应的当前语言文案，不写死中文；网络故障等后端原文可以保留。
 

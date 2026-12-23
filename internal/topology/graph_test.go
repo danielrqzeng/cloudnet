@@ -40,7 +40,10 @@ func TestShortestPathSameNode(t *testing.T) {
 
 func TestShortestPathPrefersLowerLoss(t *testing.T) {
 	g := New()
-	g.SetLink(1, 2, Metrics{RTTms: 10, Loss: 0.2})
+	g.SetLink(1, 2, Metrics{
+		RTTms: 10,
+		Loss:  0.2,
+	})
 	g.SetLink(1, 3, Metrics{RTTms: 15})
 	g.SetLink(3, 2, Metrics{RTTms: 5})
 	path, _, err := g.ShortestPath(1, 2)

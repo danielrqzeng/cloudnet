@@ -26,7 +26,10 @@ func TestStoreGraph(t *testing.T) {
 
 func TestObservePreservesCost(t *testing.T) {
 	s := New()
-	s.Seed(1, 2, topology.Metrics{RTTms: 100, Cost: 50})
+	s.Seed(1, 2, topology.Metrics{
+		RTTms: 100,
+		Cost:  50,
+	})
 	s.Observe(1, 2, 10, 0)
 	m, ok := s.Get(1, 2)
 	if !ok {

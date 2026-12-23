@@ -6,19 +6,44 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/danielrqzeng/cloudnet/internal/backend"
 	"github.com/danielrqzeng/cloudnet/internal/config"
+	"github.com/danielrqzeng/cloudnet/internal/controlclient"
+	"github.com/danielrqzeng/cloudnet/internal/controlproto"
+	"github.com/danielrqzeng/cloudnet/internal/controlstore"
 	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/model"
 	"github.com/danielrqzeng/cloudnet/internal/probe"
-	"github.com/danielrqzeng/cloudnet/internal/registry"
 	"github.com/danielrqzeng/cloudnet/internal/session"
+	"github.com/danielrqzeng/cloudnet/internal/sessionstats"
+	"github.com/danielrqzeng/cloudnet/internal/sessiontelemetry"
 	"github.com/danielrqzeng/cloudnet/internal/transport"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
+
+// Public configuration aliases. They let an embedding application declare
+// gateway capabilities without importing CloudNet's internal packages.
+type ServiceCapability = types.ServiceCapability
+type PortRange = types.PortRange
+type AccessCapability = types.AccessCapability
+type EgressPolicy = types.EgressPolicy
+
+// SessionIDInfo describes the external ingress that creates a business
+// SessionID. It is passed to an optional Config.SessionIDGenerator.
+type SessionIDInfo struct {
+	NodeID       uint32
+	Protocol     string
+	CapabilityID string
+	Port         uint16
+	Remote       string
+	Time         time.Time
+}
 
 // Config 将 SDK 指向代理的 internalTraffic 入口。
 type Config struct {
@@ -26,10 +51,17 @@ type Config struct {
 	NodeID uint32
 	// Name 是注册到节点列表的可读名称；为空时使用 embed-<SelfNodeID>。
 	Name string
+	// ExternalTraffic 声明本 embed 作为网关可承接的网外能力。
+	// 非空时 SDK 会在进程内启动网关，复用同一条 EdgeLink。
+	ExternalTraffic []ServiceCapability
+	// InternalTraffic 声明本 embed 的网中访问能力。
+	InternalTraffic []AccessCapability
+	// EgressPolicy 限制 embed 网关 CONNECT 的网外出口目标。
+	EgressPolicy EgressPolicy
 	// SelfNodeID 是 embed 自己的节点 ID；Listen 时用作 owner 和源节点。
 	SelfNodeID uint32
-	// EndpointNodeID 是 Listen/CONNECT 要访问的 endpoint 节点 ID。
-	EndpointNodeID uint32
+	// GatewayNodeID 是 Listen/CONNECT 要访问的网关节点 ID。
+	GatewayNodeID uint32
 	// ProxyIngress 是本地代理入口地址。
 	ProxyIngress string
 	// ProxyIngresses 是额外的首跳候选地址。
@@ -43,27 +75,33 @@ type Config struct {
 	SessionSink session.Sink
 	// Matrix 是 embed 自己的有向链路测量表。为 nil 时内部创建。
 	Matrix *matrix.Store
-	// KV 可选地让 embed 把本节点的 topology/matrix/{from}/{to} 发布到 etcd。
-	// 为 nil 时只在内存中测量，不参与全局拓扑。
-	KV matrix.KV
-	// EtcdEndpoints 非空且 KV 为 nil 时，SDK 自己建立 etcd 连接并发布拓扑。
-	// 调用方仍然可以用 KV 注入自定义后端；两者同时设置时 KV 优先。
-	EtcdEndpoints []string
-	// EtcdCAFile/EtcdCertFile/EtcdKeyFile/EtcdUsername/EtcdPassword 是
-	// SDK 自建 etcd 连接时的认证参数。
-	EtcdCAFile   string
-	EtcdCertFile string
-	EtcdKeyFile  string
-	EtcdUsername string
-	EtcdPassword string
-	// Registry 可选地注入节点注册表。自有 etcd backend 打开后会自动使用它。
-	Registry registry.Registry
+	// ControlToken 是 mgr 在 join 时签发的节点控制 token。明文只在 join
+	// 响应出现一次；节点只保存并使用它，mgr 只保存哈希。
+	ControlToken string
+	// ControlTokenFile 是节点控制 token 文件路径；ControlToken 为空时读取。
+	ControlTokenFile string
+	// ControlInterval 是同步 management 快照的间隔；为 0 时使用 mgr 下发的值或 10 秒。
+	ControlInterval time.Duration
+	// StateDB 是节点本地控制/统计 outbox SQLite；为空时使用 token 同目录 node-state.db。
+	StateDB string
 	// Prefix 是 KV 的键前缀；为空时使用 types.DefaultPrefix。
 	Prefix string
-	// ProbeInterval 是 embed 对 proxy 的探测间隔；为 0 时用 5 秒。
+	// ProbeInterval 是 embed 对 proxy 的探测间隔；为 0 时用 probe.DefaultInterval。
 	ProbeInterval time.Duration
 	// Now 是报文时间戳的墙钟时间源。为 nil 时使用 time.Now。
 	Now func() time.Time
+	// Telemetry 可选地记录逐会话详情（延迟分位、路径、流量）；
+	// gateway 节点使用它，并在后台定期落 SQLite。
+	Telemetry *sessiontelemetry.Recorder
+	// ManagerURL 是管理服务地址；设置后已结束的逐会话详情会推送到
+	// POST {ManagerURL}/api/v1/session-telemetry。为空时只保留节点本地库。
+	ManagerURL string
+	// TelemetryDB 是节点本地逐会话 SQLite 路径；设置且 Telemetry 为空时
+	// SDK 会自行打开它。
+	TelemetryDB string
+	// SessionIDGenerator optionally assigns the business SessionID when an
+	// external connection is accepted. Returning zero uses the default ID.
+	SessionIDGenerator func(SessionIDInfo) uint64
 }
 
 // Node 是 embed SDK 客户端。
@@ -85,8 +123,15 @@ type Node struct {
 	runWG      sync.WaitGroup
 	closing    bool
 
-	ownedBackend backend.Backend
-	registration registry.Registration
+	ownedTelemetry *sessiontelemetry.Store
+	controlClient  *controlclient.Client
+	controlStore   *controlstore.Store
+	controlToken   string
+	kv             matrix.KV
+	sessionStats   *sessionstats.Collector
+	gatewayMu      sync.Mutex
+	gateway        *gatewayRunner
+	connectMu      sync.Mutex
 }
 
 // New 创建 embed SDK 客户端。
@@ -109,71 +154,166 @@ func New(cfg Config) (*Node, error) {
 		cfg.Prefix = types.DefaultPrefix
 	}
 	if cfg.ProbeInterval <= 0 {
-		cfg.ProbeInterval = 5 * time.Second
+		cfg.ProbeInterval = probe.DefaultInterval
 	}
-	var owned backend.Backend
-	if cfg.KV == nil && len(cfg.EtcdEndpoints) > 0 {
-		be, err := backend.Open(context.Background(), backend.Config{
-			Type:      "etcd",
-			Endpoints: cfg.EtcdEndpoints,
-			Prefix:    cfg.Prefix,
-			CAFile:    cfg.EtcdCAFile,
-			CertFile:  cfg.EtcdCertFile,
-			KeyFile:   cfg.EtcdKeyFile,
-			Username:  cfg.EtcdUsername,
-			Password:  cfg.EtcdPassword,
+	if len(listenServices(cfg.ExternalTraffic)) > 0 && cfg.GatewayNodeID == 0 && cfg.SelfNodeID != 0 {
+		cfg.GatewayNodeID = cfg.SelfNodeID
+	}
+	var controlStore *controlstore.Store
+	var control *controlclient.Client
+	var controlToken string
+	if strings.TrimSpace(cfg.ManagerURL) != "" {
+		if cfg.SelfNodeID == 0 {
+			return nil, fmt.Errorf("self node id is required when ManagerURL is configured")
+		}
+		controlToken = strings.TrimSpace(cfg.ControlToken)
+		tokenFile := cfg.ControlTokenFile
+		if controlToken == "" {
+			if tokenFile == "" {
+				return nil, fmt.Errorf("control token or control token file is required")
+			}
+			raw, err := os.ReadFile(tokenFile)
+			if err != nil {
+				return nil, fmt.Errorf("read control token: %w", err)
+			}
+			controlToken = strings.TrimSpace(string(raw))
+		}
+		stateDB := cfg.StateDB
+		if stateDB == "" {
+			if tokenFile != "" {
+				stateDB = filepath.Join(filepath.Dir(tokenFile), "node-state.db")
+			} else {
+				stateDB = "node-state.db"
+			}
+		}
+		var err error
+		controlStore, err = controlstore.Open(stateDB)
+		if err != nil {
+			return nil, fmt.Errorf("embed control db: %w", err)
+		}
+		name, err := registrationName(cfg)
+		if err != nil {
+			_ = controlStore.Close()
+			return nil, err
+		}
+		scheme, err := registrationScheme(cfg)
+		if err != nil {
+			_ = controlStore.Close()
+			return nil, err
+		}
+		reg := model.NodeRegistration{
+			ID:      name,
+			Index:   cfg.SelfNodeID,
+			Type:    types.NodeTypeEmbed,
+			Inner:   model.Inner{Scheme: scheme},
+			Service: append([]types.ServiceCapability(nil), cfg.ExternalTraffic...),
+			Access:  append([]types.AccessCapability(nil), cfg.InternalTraffic...),
+		}
+		interval := cfg.ControlInterval
+		if interval <= 0 {
+			interval = 10 * time.Second
+		}
+		control = controlclient.New(controlclient.Config{
+			BaseURL:      cfg.ManagerURL,
+			Token:        controlToken,
+			Node:         reg,
+			SyncInterval: interval,
+			EdgeTTL: time.Duration(controlproto.EdgeTTLSeconds(
+				int(cfg.ProbeInterval/time.Second))) * time.Second,
+			Outbox: controlStore,
 		})
-		if err != nil {
-			return nil, fmt.Errorf("embed etcd: %w", err)
-		}
-		hctx, hcancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err = be.Health(hctx)
-		hcancel()
-		if err != nil {
-			_ = be.Close()
-			return nil, fmt.Errorf("embed etcd health: %w", err)
-		}
-		cfg.KV = be.Config()
-		owned = be
 	}
-	if cfg.Registry == nil && owned != nil {
-		cfg.Registry = owned.Registry()
+	var ownedTelemetry *sessiontelemetry.Store
+	if cfg.Telemetry == nil && cfg.TelemetryDB != "" {
+		st, err := sessiontelemetry.OpenStore(cfg.TelemetryDB)
+		if err != nil {
+			if controlStore != nil {
+				_ = controlStore.Close()
+			}
+			return nil, fmt.Errorf("embed telemetry db: %w", err)
+		}
+		cfg.Telemetry = sessiontelemetry.NewRecorderForNode(st, cfg.SelfNodeID, cfg.Now)
+		ownedTelemetry = st
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	n := &Node{
-		cfg:          cfg,
-		listeners:    make(map[string]*listener),
-		packets:      make(map[string]*packetListener),
-		matrix:       cfg.Matrix,
-		probeInt:     probe.NewInterval(cfg.ProbeInterval),
-		runCtx:       ctx,
-		runCancel:    cancel,
-		ownedBackend: owned,
+		cfg:            cfg,
+		listeners:      make(map[string]*listener),
+		packets:        make(map[string]*packetListener),
+		matrix:         cfg.Matrix,
+		probeInt:       probe.NewInterval(cfg.ProbeInterval),
+		runCtx:         ctx,
+		runCancel:      cancel,
+		ownedTelemetry: ownedTelemetry,
+		controlClient:  control,
+		controlStore:   controlStore,
+		controlToken:   controlToken,
 	}
-	if err := n.register(ctx); err != nil {
-		cancel()
-		if owned != nil {
-			_ = owned.Close()
-		}
-		return nil, err
+	if control != nil {
+		n.kv = control
+	}
+	if n.kv != nil && cfg.SelfNodeID != 0 {
+		n.sessionStats = sessionstats.NewCollector(cfg.SelfNodeID)
+		n.runWG.Add(1)
+		go func() {
+			defer n.runWG.Done()
+			sessionstats.RunFlusher(n.runCtx, n.sessionStats, n.kv, cfg.Prefix)
+		}()
+	}
+	if n.ownedTelemetry != nil {
+		n.runWG.Add(1)
+		go func() {
+			defer n.runWG.Done()
+			sessiontelemetry.RunPruner(n.runCtx, n.ownedTelemetry, time.Hour)
+		}()
+	}
+	if n.controlClient != nil {
+		n.runWG.Add(1)
+		go func() {
+			defer n.runWG.Done()
+			if err := n.controlClient.Run(n.runCtx); err != nil && n.runCtx.Err() == nil {
+				log.Printf("embed control sync: %v", err)
+			}
+		}()
 	}
 	n.startObservers()
+	if n.cfg.Telemetry != nil {
+		n.runWG.Add(1)
+		go func() {
+			defer n.runWG.Done()
+			n.cfg.Telemetry.Run(n.runCtx, 2*time.Second)
+		}()
+	}
+	if n.cfg.ManagerURL != "" && n.cfg.Telemetry != nil {
+		n.runWG.Add(1)
+		go func() {
+			defer n.runWG.Done()
+			n.publishTelemetry()
+		}()
+	}
+	if n.cfg.TLSClient != nil {
+		n.runWG.Add(1)
+		go func() {
+			defer n.runWG.Done()
+			n.maintainGatewayLink()
+		}()
+	}
 	return n, nil
 }
 
 // startObservers 启动 Node 级矩阵上报和探测间隔配置监听。它们在多次
 // EdgeLink 重连之间保持唯一，避免重复租约和 goroutine。
 func (n *Node) startObservers() {
-	if n.cfg.KV != nil && n.cfg.SelfNodeID != 0 && n.matrix != nil {
-		n.reporter = matrix.NewReporter(n.cfg.KV, n.cfg.Prefix, n.cfg.SelfNodeID, n.matrix, n.cfg.ProbeInterval)
+	if n.kv != nil && n.cfg.SelfNodeID != 0 && n.matrix != nil {
+		n.reporter = matrix.NewReporter(n.kv, n.cfg.Prefix, n.cfg.SelfNodeID, n.matrix, n.cfg.ProbeInterval)
 		n.runWG.Add(1)
 		go func() {
 			defer n.runWG.Done()
 			n.reporter.Run(n.runCtx)
 		}()
 	}
-	if n.cfg.KV != nil {
-		store := config.New(n.cfg.KV, n.cfg.Prefix)
+	if n.kv != nil {
+		store := config.New(n.kv, n.cfg.Prefix)
 		n.runWG.Add(1)
 		go func() {
 			defer n.runWG.Done()
@@ -192,7 +332,7 @@ func (n *Node) startObservers() {
 // ProbeInterval 返回当前探测与矩阵发布间隔。
 func (n *Node) ProbeInterval() time.Duration {
 	if n.probeInt == nil {
-		return 5 * time.Second
+		return probe.DefaultInterval
 	}
 	return n.probeInt.Duration()
 }
@@ -244,15 +384,16 @@ func (n *Node) Close() error {
 	n.listeners = make(map[string]*listener)
 	packets := n.packets
 	n.packets = make(map[string]*packetListener)
-	owned := n.ownedBackend
-	n.ownedBackend = nil
-	registration := n.registration
-	n.registration = nil
+	ownedTelemetry := n.ownedTelemetry
+	n.ownedTelemetry = nil
+	controlStore := n.controlStore
+	n.controlStore = nil
 	n.proxyID = 0
 	n.mu.Unlock()
 	if n.runCancel != nil {
 		n.runCancel()
 	}
+	n.closeGateway()
 	if linkCancel != nil {
 		linkCancel()
 	}
@@ -265,14 +406,13 @@ func (n *Node) Close() error {
 	if link != nil {
 		_ = link.Close()
 	}
-	// 等探测/上报协程退出，确保 Reporter 能在 etcd 客户端关闭前
-	// Revoke 租约，避免只能等 TTL 自动清理。
+	// 等探测/上报协程退出，确保 Reporter/Pending 上传在本地库关闭前完成。
 	n.runWG.Wait()
-	if registration != nil {
-		_ = registration.Close()
+	if controlStore != nil {
+		_ = controlStore.Close()
 	}
-	if owned != nil {
-		_ = owned.Close()
+	if ownedTelemetry != nil {
+		_ = ownedTelemetry.Close()
 	}
 	return nil
 }

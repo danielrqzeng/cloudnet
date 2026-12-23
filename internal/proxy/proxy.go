@@ -46,7 +46,7 @@ type Candidate struct {
 
 // Config 包含代理的全部启动选项。
 type Config struct {
-	// NodeID 是用于路由和 etcd 的数字 ID。
+	// NodeID 是用于路由和控制面拓扑的数字 ID。
 	NodeID uint32
 	// Listeners 是 cloudnet.internalTraffic 展开后的本机监听地址。
 	Listeners []traffic.Listener
@@ -54,7 +54,7 @@ type Config struct {
 	ListenConfigured bool
 	// ListenAddr 是旧测试使用的单监听地址；配置层不再设置。
 	ListenAddr string
-	// Peers 仅用于测试/演示的静态引导；生产由 etcd 发现后调用 AddPeerCandidates。
+	// Peers 仅用于测试/演示的静态引导；生产由控制面同步后调用 AddPeerCandidates。
 	Peers map[uint32]string
 	// Graph 和 Matrix 提供拓扑与实测链路代价。
 	Graph  *topology.Graph
@@ -63,7 +63,7 @@ type Config struct {
 	Local *matrix.Store
 	// KV 存储矩阵与路径数据。
 	KV configstore.KV
-	// Prefix 是 etcd 键前缀。
+	// Prefix 是控制面键前缀。
 	Prefix string
 	// Traffic 累计本节点 5 分钟流量；为 nil 时不统计。
 	Traffic *trafficstats.Collector
@@ -97,6 +97,9 @@ type Config struct {
 	PreferTransport string
 	// RouteTTL 是目的路由的缓存有效期。
 	RouteTTL time.Duration
+	// OnNodeNotice wakes the control client when a notice is addressed to this
+	// proxy. Notices for other nodes are forwarded over the mesh.
+	OnNodeNotice func()
 }
 
 // Proxy 是数据平面。它接受本地入站流，计算源路由，
@@ -160,6 +163,12 @@ func New(cfg Config) *Proxy {
 	}
 	if cfg.RouteTTL <= 0 {
 		cfg.RouteTTL = 10 * time.Second
+	}
+	if cfg.ProbeInterval <= 0 {
+		cfg.ProbeInterval = probe.DefaultInterval
+	}
+	if cfg.PathProbeInterval <= 0 {
+		cfg.PathProbeInterval = probe.DefaultInterval
 	}
 	return &Proxy{
 		cfg:          cfg,
@@ -960,7 +969,24 @@ func (p *Proxy) handleStream(ctx context.Context, stream transport.Stream, sessi
 		})
 		_ = stream.Close()
 		if mux, ok := session.(transport.Multiplexed); ok && open.SrcNode != 0 {
-			edge := string(open.Payload) == types.NodeTypeEndpoint || string(open.Payload) == types.NodeTypeEmbed
+			// The manager uses the mesh only for optional wake-up notices. It
+			// must not become a routable peer, probe target, or topology node.
+			if string(open.Payload) == types.NodeTypeMgr {
+				p.mu.Lock()
+				old := p.links[open.SrcNode]
+				if cancel := p.probeCancels[open.SrcNode]; cancel != nil {
+					cancel()
+				}
+				delete(p.links, open.SrcNode)
+				delete(p.probeCancels, open.SrcNode)
+				delete(p.edges, open.SrcNode)
+				p.mu.Unlock()
+				if old != nil && old != mux {
+					_ = old.Close()
+				}
+				return
+			}
+			edge := string(open.Payload) == types.NodeTypeEmbed
 			p.mu.Lock()
 			old := p.links[open.SrcNode]
 			if cancel := p.probeCancels[open.SrcNode]; cancel != nil {
@@ -1001,6 +1027,17 @@ func (p *Proxy) handleStream(ctx context.Context, stream transport.Stream, sessi
 				Session: open.Session,
 				Payload: open.Payload,
 			})
+			_ = stream.Close()
+			return
+		}
+		p.forwardFrame(ctx, stream, open)
+		return
+	}
+	if open.Type == tunnel.TypeNodeNotice {
+		if open.DstNode == p.cfg.NodeID || open.DstNode == 0 {
+			if p.cfg.OnNodeNotice != nil {
+				p.cfg.OnNodeNotice()
+			}
 			_ = stream.Close()
 			return
 		}
@@ -1073,6 +1110,13 @@ func (p *Proxy) handleClientOpen(ctx context.Context, conn io.ReadWriteCloser, o
 				continue
 			}
 			break
+		}
+		// Record the actual proxy path as the OPEN traverses the overlay.
+		// It is telemetry-only; forwarding still uses HopList.
+		if len(open.Path) == 0 || open.Path[len(open.Path)-1] != p.cfg.NodeID {
+			if len(open.Path) < 64 {
+				open.Path = append(open.Path, p.cfg.NodeID)
+			}
 		}
 		if err := tunnel.WriteFrame(s, open); err != nil {
 			_ = s.Close()

@@ -14,7 +14,7 @@ type Store struct {
 	prefix string
 }
 
-// New 在给定的 etcd 前缀下创建一个配置存储。
+// New 在给定的键前缀下创建一个配置存储。
 func New(kv configstore.KV, prefix string) *Store {
 	return &Store{
 		kv:     kv,

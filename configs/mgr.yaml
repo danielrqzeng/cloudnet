@@ -1,9 +1,9 @@
 # cloudnet-mgr 配置。
 # 未标注“可选”的键均为必填。${ENV} 会在 YAML 解析前渲染。
 
-nodeID: ${CLOUDNET_NODE_ID} # 节点数字 ID；由环境变量注入；为零时不注册到 etcd。
-# 节点 ID 区间约定：endpoint 1-99、proxy 100-199、embed 200-299、mgr 300-399；0 表示未配置。
-nodeName: "${CLOUDNET_NODE_NAME}" # 写入 etcd 的可读节点名（可选）；为空时按类型生成。
+nodeID: ${CLOUDNET_NODE_ID} # 节点数字 ID；由环境变量注入；为零时不注册到 mgr 节点表。
+# 节点 ID 区间约定：embed 1-299、proxy 300-399、mgr 400-499；0 表示未配置。
+nodeName: "${CLOUDNET_NODE_NAME}" # 注册到控制面的可读节点名（可选）；为空时按类型生成。
 nodeType: "${CLOUDNET_NODE_TYPE}" # 节点类型；mgr 进程期望 mgr。
 region: "${CLOUDNET_REGION}" # 节点地域，例如 hkg、deu。
 externalIP: "${CLOUDNET_EXTERNAL_IP}" # 公网 IP；由环境变量注入。
@@ -14,17 +14,21 @@ mgrAccounts: [] # 登录账号；空=内置 admin/operator/viewer；非空=完�
 disableDefaultAccounts: false # true 时必须配置 mgrAccounts，否则启动失败。
 mgrTrustedProxies: [] # 只有这些 CIDR 的 X-Forwarded-For 才可信；为空时用 RemoteAddr。
 stateDir: "/var/lib/cloudnet/mgr" # CA 状态目录。
-sessionDB: "/var/lib/cloudnet/mgr/sessions.db" # SQLite 会话存储路径；为空时禁用。
+sessionTelemetryDB: "/var/lib/cloudnet/mgr/session-telemetry.db" # SQLite 逐会话统计存储路径；为空时尝试 stateDir/session-telemetry.db。
 
-backendType: "etcd" # 服务发现/配置中心后端；当前生产实现为 etcd，memory 仅供测试。
-etcd: "" # etcd 端点；必填，启动时连接失败进程退出。
-etcdCA: "" # etcd CA 证书（可选）。
-etcdCert: "" # etcd 客户端证书（可选）。
-etcdKey: "" # etcd 客户端私钥（可选）。
-etcdUser: "" # etcd 用户名（可选）。
-etcdPassword: "" # etcd 密码（可选）。
+controlDB: "/var/lib/cloudnet/mgr/control.db" # 控制面 SQLite：节点、token、配置、命令、统计与节点 outbox 汇总。
+redisAddr: "127.0.0.1:6379" # 临时状态 Redis 地址（节点 presence、拓扑边、在线统计）；必填。
+redisPassword: "" # Redis 密码（可选）。
+redisDB: 0 # Redis 数据库编号。
+redisTLS: false # Redis 是否启用 TLS。
+controlURL: "" # 节点控制面 URL；为空时 join 使用 mgr 自己的请求地址。
+controlIntervalSecond: 10 # 节点同步/心跳间隔；mgr 在 join 与 sync 响应里下发。
+meshProxyAddress: "" # 可选：入口 proxy 地址（QUIC/TCP/WS），用于轻量刷新提示；为空时节点只靠轮询。
+meshTransport: "quic" # mesh 通知链路协议：quic、tcp 或 ws。
+meshCert: "" # 可选：mgr 作为 mesh 客户端的证书；需要 CA 已签发。
+meshKey: "" # 可选：mgr 的 mesh 私钥。
+meshCA: "" # 可选：校验 proxy 的 CA 证书。
 # 集群动态配置（mgr /config）：probe_interval_second、path_probe_interval_second、drain_default_second。
-collector: true # 配置 etcd 后运行 leader 选举的矩阵 collector。
 cloudnet: # 云网流量能力：网外流量和网中流量。
   externalTraffic: [] # 网外流量：mgr 不代理数据面流量。
   internalTraffic: # 网中流量：其他 CloudNet 节点联系本节点的方式。

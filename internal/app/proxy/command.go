@@ -16,15 +16,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/danielrqzeng/cloudnet/internal/backend"
 	"github.com/danielrqzeng/cloudnet/internal/clock"
 	"github.com/danielrqzeng/cloudnet/internal/config"
 	"github.com/danielrqzeng/cloudnet/internal/configfile"
+	"github.com/danielrqzeng/cloudnet/internal/controlclient"
+	"github.com/danielrqzeng/cloudnet/internal/controlstore"
 	"github.com/danielrqzeng/cloudnet/internal/logging"
 	"github.com/danielrqzeng/cloudnet/internal/matrix"
 	"github.com/danielrqzeng/cloudnet/internal/model"
 	"github.com/danielrqzeng/cloudnet/internal/node"
 	"github.com/danielrqzeng/cloudnet/internal/pki"
+	"github.com/danielrqzeng/cloudnet/internal/probe"
 	"github.com/danielrqzeng/cloudnet/internal/proxy"
 	"github.com/danielrqzeng/cloudnet/internal/renew"
 	"github.com/danielrqzeng/cloudnet/internal/traffic"
@@ -85,7 +87,7 @@ func Run(args []string) error {
 //  2. 读取 traffic 声明并展开监听地址；
 //  3. 加载证书，构造入站/出站 mTLS 配置，并按需启用 CRL；
 //  4. 生成节点标签和代理配置；
-//  5. 初始化 etcd、节点注册、路由矩阵和会话上报；
+//  5. 初始化控制面同步、路由矩阵和会话上报；
 //  6. 创建代理对象，启动发现、证书续期和数据面。
 func runProxy() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -213,30 +215,56 @@ func runProxy() error {
 		return err
 	}
 	cfg := proxy.Config{
-		NodeID:           nodeID,
-		Listeners:        listeners,
-		ListenConfigured: true,
-		ServerTLS:        serverTLS,
-		ClientTLS:        clientTLS,
-		RouteTTL:         secondsOr(viper.GetInt64("routeTTLSecond"), types.DefaultRouteTTL),
+		NodeID:            nodeID,
+		Listeners:         listeners,
+		ListenConfigured:  true,
+		ServerTLS:         serverTLS,
+		ClientTLS:         clientTLS,
+		RouteTTL:          secondsOr(viper.GetInt64("routeTTLSecond"), types.DefaultRouteTTL),
+		ProbeInterval:     probe.DefaultInterval,
+		PathProbeInterval: probe.DefaultInterval,
 	}
 
-	// 4. 后端：启动时连接失败即退出；成功后注册节点、初始化路由矩阵。
-	be, err := openProxyBackend(ctx)
-	if err != nil {
-		return err
-	}
-	defer be.Close()
 	reg, err := proxyRegistration(listeners, access, services, labels)
 	if err != nil {
 		return fmt.Errorf("node registration: %w", err)
 	}
+	mgrURL := strings.TrimSpace(viper.GetString("mgr"))
+	if mgrURL == "" {
+		return fmt.Errorf("mgr is required")
+	}
+	tokenPath := viper.GetString("controlTokenFile")
+	if tokenPath == "" {
+		tokenPath = filepath.Join(filepath.Dir(certFile), "control-token")
+	}
+	token, err := os.ReadFile(tokenPath)
+	if err != nil {
+		return fmt.Errorf("control token: %w", err)
+	}
+	dbPath := viper.GetString("stateDB")
+	if dbPath == "" {
+		dbPath = filepath.Join(filepath.Dir(certFile), "node-state.db")
+	}
+	outbox, err := controlstore.Open(dbPath)
+	if err != nil {
+		return fmt.Errorf("open control db: %w", err)
+	}
+	defer outbox.Close()
+	control := controlclient.New(controlclient.Config{
+		BaseURL:      mgrURL,
+		Token:        strings.TrimSpace(string(token)),
+		Node:         reg,
+		SyncInterval: secondsOr(viper.GetInt64("controlIntervalSecond"), 10*time.Second),
+		EdgeTTL:      3 * probe.DefaultInterval,
+		Outbox:       outbox,
+	})
+	cfg.OnNodeNotice = control.Notify
 	go func() {
-		if err := node.NewAgent(be.Registry(), reg, 30*time.Second).Run(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("etcd register: %v", err)
+		if err := control.Run(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("control sync: %v", err)
 		}
 	}()
-	cfg.KV = be.Config()
+	cfg.KV = control
 	cfg.Traffic = trafficstats.NewCollector(nodeID)
 	go trafficstats.RunFlusher(ctx, cfg.Traffic, cfg.KV, types.DefaultPrefix, 5*time.Minute)
 	cfg.Matrix = matrix.New()
@@ -247,11 +275,11 @@ func runProxy() error {
 	cfg.PathProbeInterval = cs.Seconds(ctx, types.ConfigPathProbeIntervalSecond, cfg.PathProbeInterval)
 	cfg.ConfigStore = cs
 
-	// 5. 启动：构造代理，启动 etcd 发现和证书续期，最后阻塞在数据面。
+	// 5. 启动：构造代理，启动控制面发现和证书续期，最后阻塞在数据面。
 	cfg.Clock = clk
 	p := proxy.New(cfg)
 	p.SetContext(ctx)
-	go node.NewDiscoveryCandidatesWithRemove(be.Registry(), nodeID, labels, p.AddPeerCandidates, p.RemovePeer).Run(ctx)
+	go node.NewDiscoveryCandidatesWithRemove(control.Registry(), nodeID, labels, p.AddPeerCandidates, p.RemovePeer).Run(ctx)
 	if mgrURL := viper.GetString("mgr"); autoRenew && mgrURL != "" {
 		go renew.Run(ctx, renew.Config{
 			MgrURL:      mgrURL,
@@ -262,33 +290,6 @@ func runProxy() error {
 		})
 	}
 	return p.Run(ctx)
-}
-
-// openProxyBackend 按配置打开服务发现/配置中心后端。
-// 目前默认是 etcd；以后接入 Nacos 时只改这里的选择逻辑。
-func openProxyBackend(ctx context.Context) (backend.Backend, error) {
-	endpoints := strings.TrimSpace(viper.GetString("etcd"))
-	if endpoints == "" {
-		return nil, fmt.Errorf("etcd is required")
-	}
-	be, err := backend.Open(ctx, backend.Config{
-		Type:      viper.GetString("backendType"),
-		Endpoints: strings.Split(endpoints, ","),
-		Prefix:    types.DefaultPrefix,
-		CAFile:    viper.GetString("etcdCA"),
-		CertFile:  viper.GetString("etcdCert"),
-		KeyFile:   viper.GetString("etcdKey"),
-		Username:  viper.GetString("etcdUser"),
-		Password:  viper.GetString("etcdPassword"),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("etcd: %w", err)
-	}
-	if err := be.Health(ctx); err != nil {
-		_ = be.Close()
-		return nil, fmt.Errorf("etcd: %w", err)
-	}
-	return be, nil
 }
 
 // accessCapabilities 读取 cloudnet.internalTraffic。数组结构无法用单个 Get 获得，
@@ -318,7 +319,7 @@ func secondsOr(seconds int64, fallback time.Duration) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-// proxyRegistration 将代理配置转换为 etcd 节点注册记录。
+// proxyRegistration 将代理配置转换为控制面节点注册记录。
 // 监听能力来自 cloudnet.internalTraffic，externalTraffic 只声明可代理的服务。
 func proxyRegistration(listeners []traffic.Listener, access []types.AccessCapability, services []types.ServiceCapability, labels map[string]string) (model.NodeRegistration, error) {
 	// 1. 校验并补全节点身份。
@@ -332,7 +333,7 @@ func proxyRegistration(listeners []traffic.Listener, access []types.AccessCapabi
 		return model.NodeRegistration{}, fmt.Errorf("nodeType must be proxy for cloudnet-proxy")
 	}
 	if nodeID == 0 {
-		return model.NodeRegistration{}, fmt.Errorf("nodeID is required when etcd is configured")
+		return model.NodeRegistration{}, fmt.Errorf("nodeID is required")
 	}
 	if nodeName == "" {
 		nodeName = fmt.Sprintf("proxy-%d", nodeID)

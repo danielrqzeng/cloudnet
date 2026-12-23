@@ -23,7 +23,13 @@ func NewHTTPSink(url string, client *http.Client) *HTTPSink {
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &HTTPSink{url: url, client: client, ch: make(chan Batch, 256), cancel: cancel, done: make(chan struct{})}
+	s := &HTTPSink{
+		url:    url,
+		client: client,
+		ch:     make(chan Batch, 256),
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
 	go s.run(ctx)
 	return s
 }

@@ -8,6 +8,9 @@ const (
 	ControlRenew   = "RENEW"
 	ControlRelease = "RELEASE"
 	ControlConnect = "CONNECT"
+	// ControlTelemetry carries a target-side per-session measurement report
+	// back to the gateway gateway.
+	ControlTelemetry = "telemetry"
 )
 
 // 控制面错误码。
@@ -25,7 +28,7 @@ const (
 	ControlErrDraining           = "draining"
 )
 
-// ControlRequest 是 embed 发给 endpoint 的控制请求。
+// ControlRequest 是 embed 发给网关 的控制请求。
 // 它承载在 TypeControl 帧的 Payload 中，使用 JSON 编码。
 type ControlRequest struct {
 	// Version 是控制协议版本，当前为 1。
@@ -38,21 +41,30 @@ type ControlRequest struct {
 	CapabilityID string `json:"capability_id,omitempty"`
 	// Protocol 是 tcp、udp 或 http。
 	Protocol string `json:"protocol,omitempty"`
-	// Port 是 LISTEN 请求的本地端口；0 表示由 endpoint 选择。
+	// Port 是 LISTEN 请求的本地端口；0 表示由网关选择。
 	Port uint16 `json:"port,omitempty"`
 	// LeaseID 是 RENEW/RELEASE 要操作的租约。
 	LeaseID string `json:"lease_id,omitempty"`
 	// Target 是 CONNECT 的远端目标，必须是 IP:port。
 	Target string `json:"target,omitempty"`
-	// SourcePort 是 CONNECT 的本地源端口；0 表示由 endpoint 选择。
+	// SourcePort 是 CONNECT 的本地源端口；0 表示由网关选择。
 	SourcePort uint16 `json:"source_port,omitempty"`
-	// TTL 是 LISTEN 请求的租约秒数；0 表示使用 endpoint 默认值。
+	// TTL 是 LISTEN 请求的租约秒数；0 表示使用 网关默认值。
 	TTL int `json:"ttl,omitempty"`
 	// CreatedAt 是会话创建时刻的 Unix 秒数；旧客户端可能缺省为 0。
 	CreatedAt int64 `json:"created_at,omitempty"`
+	// Report is present for ControlTelemetry requests.
+	Report *TelemetryReport `json:"report,omitempty"`
 }
 
-// ControlResponse 是 endpoint 返回的控制响应。
+// TelemetryReport is the target-side half of a session measurement.
+type TelemetryReport struct {
+	SessionID       uint64   `json:"session_id"`
+	Nodes           []uint32 `json:"nodes,omitempty"`
+	ExternalLatency []uint64 `json:"external_latency,omitempty"`
+}
+
+// ControlResponse 是 网关返回的控制响应。
 type ControlResponse struct {
 	// Version 是控制协议版本。
 	Version int `json:"v"`
@@ -76,10 +88,10 @@ type ControlResponse struct {
 	RenewAfter int `json:"renew_after,omitempty"`
 }
 
-// IngressMeta 是 endpoint 打开 FlagIngress 流时携带的元数据。
+// IngressMeta 是 网关打开 FlagIngress 流时携带的元数据。
 // 远端地址只用于日志和审计，不参与路由。
 type IngressMeta struct {
-	// LeaseID 是 endpoint 上的租约标识。
+	// LeaseID 是 网关上的租约标识。
 	LeaseID string `json:"lease_id"`
 	// CapabilityID 是 externalTraffic 中的能力 id。
 	CapabilityID string `json:"capability_id"`
@@ -89,6 +101,9 @@ type IngressMeta struct {
 	Remote string `json:"remote,omitempty"`
 	// CreatedAt 是入站连接被接受时刻的 Unix 秒数；旧版本缺省为 0。
 	CreatedAt int64 `json:"created_at,omitempty"`
+	// Telemetry asks the target node to use the timestamped chunk framing and
+	// report its side of the per-session measurement.
+	Telemetry bool `json:"telemetry,omitempty"`
 }
 
 // EncodeControl 把控制请求或响应编码为 JSON。

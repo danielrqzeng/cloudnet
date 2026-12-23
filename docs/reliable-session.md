@@ -21,7 +21,7 @@ FIN
 - 重发按当前 cwnd/带宽权重选路径，不只走 primary；
 - 路径统计展示 cwnd 和 RTO。
 - 通道断开后，用同一个 session_id 重新 OPEN，并重发未确认数据；
-- endpoint 的 backend TCP 连接归 session 所有，不随 overlay stream 关闭。
+- 网关的 backend TCP 连接归 session 所有，不随 overlay stream 关闭。
 
 ## embed
 
@@ -37,7 +37,7 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 - 对端重复数据按 seq 丢弃；
 - 对 app 暴露标准 `net.Conn`。
 
-## endpoint
+## 网关
 
 - `reliableSession` 按 session_id 维护：
   - backend TCP；
@@ -52,8 +52,8 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 
 - 每 1s 发 PING，3s 无任何帧则重连；
 - 发送窗口上限 4MB，未确认数据超限时 Write 等待 ACK；
-- endpoint 下行方向同样有 4MB 窗口；
-- endpoint 可靠 session 5 分钟空闲回收；
+- 网关下行方向同样有 4MB 窗口；
+- 网关可靠 session 5 分钟空闲回收；
 - 切换后重发未确认数据。
 
 ## 多路径选路
@@ -73,31 +73,15 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 
 这不是按带宽加权，而是“主备 + RTT 选主”，避免双发翻倍。
 
-## 端到端加密
+## 传输加密
 
-- 推荐 X25519：endpoint 配置静态私钥，embed 配置对应公钥；
-- embed 每会话生成临时 X25519 密钥，HKDF-SHA256 派生 32B 会话密钥；
-- PSK 作为兼容回退；
-- 只有 DATA payload 用 AES-GCM 加密；
-- nonce = 方向 + seq，AAD = session + 方向 + seq；
-- `FlagEncrypted` 标记 OPEN；
-- 逐跳 mTLS 只保护链路，端到端密钥只存在于两端；
-- 生成密钥：`cloudnet-mgr session-key`（输出 X25519 private/public + Ed25519 signing-private/public）；
-- endpoint CLI：`--session-private-key <base64>`、`--session-signing-key <base64>`；
-- embed：`Config.EndpointPublicKey`、`Config.EndpointSigningKey`；
-- `FlagAuth` 要求 endpoint 对 KeyExchange 签名，签名覆盖 session + embed 临时公钥 + endpoint 静态公钥；
-- `FlagClientAuth` 要求 embed 对 KeyExchange 签名，endpoint 用预置的 embed 公钥验证；
-- endpoint `--embed-public-key` 可重复，embed `Config.EndpointSigningKeys` 支持多把可信公钥；
-- 认证时逐个尝试可信公钥，支持新旧密钥并行过渡；
-- KeyExchange 签名携带 8 字节 KeyID（SHA-256 公钥前 8 字节），验证端优先按 ID 选公钥；
-- mgr 提供 `/api/v1/session-keys` 注册/查询/吊销，`cloudnet-mgr ctl keys` 管理；
-- mgr 密钥表落盘到 `--session-key-file`；启用 etcd 时写入 etcd `/cloudnet/keys/`；
-- embed `KeyBundleURL`、endpoint `--key-bundle-url` 在建会话时拉取可信公钥，跳过已吊销项；
-- mgr 提供 `GET /api/v1/session-keys/watch` SSE；
-- 启用 etcd 时由 `WatchPrefix` 事件直接驱动推送，无 KV 时回退 1s 快照；
-- embed `KeyWatchURL`、endpoint `--key-watch-url` 订阅 SSE，当前签名 KeyID 消失立即关闭会话；
-- 未配置 watch 时回退 30s 轮询。
-- 兼容 PSK：endpoint `--session-key`，embed `Config.SessionKey`。
+- 数据面只使用节点之间的逐跳 mTLS：proxy↔proxy、网关↔proxy。
+- embed→proxy 的 ingress 目前是普通 TCP，不在 mTLS 覆盖范围内；这段链路不可信时应加 TLS/VPN。
+- 可靠会话的 DATA 载荷在 mTLS 链路内是明文；proxy 终止 TLS 后能看到内容。
+- 不再实现 X25519/HKDF、Ed25519 会话签名、AES-GCM 端到端加密、PSK 或 KeyExchange。
+- 不再提供 `sessionKey`、`sessionPrivateKey`、`sessionSigningKey` 和 mgr 的会话密钥 API。
+- 这是有意的取舍：信任代理、减少每包加密开销和密钥管理复杂度。
+- 如果业务要求代理看不到内容，应在应用层自行做端到端加密，或使用外部 TLS/VPN；CloudNet 本身不再提供。
 
 ## CloseWrite 半关闭
 
@@ -105,9 +89,9 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 
 1. 等待发送缓存清空；
 2. 发送 `TypeHalfFin`；
-3. endpoint 对 backend 调 `CloseWrite`；
-4. endpoint 继续把 backend 剩余数据回传；
-5. backend EOF 后 endpoint 发 `TypeFin`；
+3. 网关对 backend 调 `CloseWrite`；
+4. 网关继续把 backend 剩余数据回传；
+5. backend EOF 后 网关发 `TypeFin`；
 6. source 读完数据后 `Read` 返回 EOF。
 
 ## FIN-ACK
@@ -116,7 +100,7 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 
 1. 等待发送缓存清空（最多 5s）；
 2. 向 primary 发 `TypeFin`；
-3. endpoint 收到后回 `TypeFinAck`；
+3. 网关收到后回 `TypeFinAck`；
 4. 关闭 backend 和会话；
 5. 发送端收到 ACK 后关闭所有路径。
 
@@ -126,7 +110,7 @@ conn, _ := node.DialSession(ctx, 2, 9000, []string{
 
 - 多路径是 RTT 选主，不是带宽加权并行；
 - FIN 只保证上行数据已清空，不等待下行全部 ACK；
-- 没有端到端加密（仅逐跳 mTLS）；
+- 没有端到端加密（仅逐跳 mTLS，这是设计选择）；
 - 已失败入口不会重试，只尝试尚未打开的入口。
 
 ## 验证

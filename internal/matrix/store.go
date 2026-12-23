@@ -6,7 +6,7 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/topology"
 )
 
-// Store 保存当前的链路指标。M1 将其保存在内存中；M2 将使用 etcd 统计信息 + 采集器作为后端。
+// Store 保存当前的链路指标，由节点探测与控制面同步驱动。
 type Store struct {
 	mu    sync.RWMutex
 	edges map[topology.Edge]topology.Metrics
@@ -21,14 +21,20 @@ func New() *Store {
 func (s *Store) Seed(from, to uint32, m topology.Metrics) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.edges[topology.Edge{From: from, To: to}] = m
+	s.edges[topology.Edge{
+		From: from,
+		To:   to,
+	}] = m
 }
 
 // Observe 更新一条边的 RTT/丢包率，并保留其策略代价。
 func (s *Store) Observe(from, to uint32, rttMs, loss float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := topology.Edge{From: from, To: to}
+	e := topology.Edge{
+		From: from,
+		To:   to,
+	}
 	m := s.edges[e]
 	m.RTTms = rttMs
 	m.Loss = loss
@@ -39,7 +45,10 @@ func (s *Store) Observe(from, to uint32, rttMs, loss float64) {
 func (s *Store) Has(from, to uint32) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	_, ok := s.edges[topology.Edge{From: from, To: to}]
+	_, ok := s.edges[topology.Edge{
+		From: from,
+		To:   to,
+	}]
 	return ok
 }
 
@@ -47,7 +56,10 @@ func (s *Store) Has(from, to uint32) bool {
 func (s *Store) Get(from, to uint32) (topology.Metrics, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	m, ok := s.edges[topology.Edge{From: from, To: to}]
+	m, ok := s.edges[topology.Edge{
+		From: from,
+		To:   to,
+	}]
 	return m, ok
 }
 

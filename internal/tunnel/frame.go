@@ -10,40 +10,38 @@ const (
 	Version    = 1
 	HeaderSize = 40
 
-	TypeOpen           uint8 = 1
-	TypeData           uint8 = 2
-	TypeFin            uint8 = 3
-	TypeRst            uint8 = 4
-	TypeDatagram       uint8 = 5
-	TypePing           uint8 = 6
-	TypePong           uint8 = 7
-	TypeUnreach        uint8 = 8
-	TypeHello          uint8 = 9
-	TypeHelloAck       uint8 = 10
-	TypeDatagramStats  uint8 = 11
-	TypeAck            uint8 = 12
-	TypeSelect         uint8 = 13
-	TypeFinAck         uint8 = 14
-	TypeSack           uint8 = 15
-	TypeHalfFin        uint8 = 16
-	TypeKeyExchange    uint8 = 17
-	TypeKeyExchangeAck uint8 = 18
+	TypeOpen          uint8 = 1
+	TypeData          uint8 = 2
+	TypeFin           uint8 = 3
+	TypeRst           uint8 = 4
+	TypeDatagram      uint8 = 5
+	TypePing          uint8 = 6
+	TypePong          uint8 = 7
+	TypeUnreach       uint8 = 8
+	TypeHello         uint8 = 9
+	TypeHelloAck      uint8 = 10
+	TypeDatagramStats uint8 = 11
+	TypeAck           uint8 = 12
+	TypeSelect        uint8 = 13
+	TypeFinAck        uint8 = 14
+	TypeSack          uint8 = 15
+	TypeHalfFin       uint8 = 16
+	TypeControl       uint8 = 17
+	// TypeNodeNotice 是 mgr 经现有云网向节点发送的轻量刷新提示；节点仍靠短轮询同步控制面。
+	TypeNodeNotice uint8 = 18
 )
 
 const (
 	tlvHopList uint8 = 1
+	tlvPath    uint8 = 2
 	// FlagUDP 标记载荷为成帧数据报的 OPEN 帧。
 	FlagUDP uint16 = 1
+	// FlagIngress 标记 网关为 embed 接受的外部入站连接。
+	FlagIngress uint16 = 2
 	// FlagSession 标记可靠有序会话。
 	FlagSession uint16 = 4
-	// FlagEncrypted 标记其 DATA 载荷使用端到端 AEAD 的 OPEN 帧。
-	FlagEncrypted uint16 = 8
-	// FlagECDH 标记协商每会话 X25519 密钥的 OPEN 帧。
-	FlagECDH uint16 = 16
-	// FlagAuth 要求端点对密钥交换签名。
-	FlagAuth uint16 = 32
-	// FlagClientAuth 要求 embed 对密钥交换签名。
-	FlagClientAuth uint16 = 64
+	// FlagEgress 标记 embed 通过网关 发起的外部出口会话。
+	FlagEgress uint16 = 8
 	// FlagHopByHop 允许每个代理根据自己的视图重新计算下一跳。
 	FlagHopByHop uint16 = 128
 )
@@ -61,7 +59,7 @@ var (
 type Frame struct {
 	// Version 是线路版本。
 	Version uint8
-	// Type 为 Open、Data、Fin、Ping、Pong、Rst、Datagram 或 DatagramStats。
+	// Type 为 Open、Data、Fin、Ping、Pong、Rst、Datagram、DatagramStats 或 Control。
 	Type uint8
 	// Flags 携带逐跳、UDP、加密和认证标志位。
 	Flags uint16
@@ -79,6 +77,9 @@ type Frame struct {
 	Hops uint8
 	// HopList 是剩余的源路由。
 	HopList []uint32
+	// Path 是首跳代理计算出的完整路由（含首跳和目的节点），用于会话
+	// 遥测展示经过的节点；它不参与转发决策。
+	Path []uint32
 	// Payload 是帧体。
 	Payload []byte
 }
@@ -88,9 +89,16 @@ func Encode(f Frame) ([]byte, error) {
 	if f.Version == 0 {
 		f.Version = Version
 	}
-	tlv, err := encodeTLV(f.HopList)
+	tlv, err := encodeTLV(tlvHopList, f.HopList)
 	if err != nil {
 		return nil, err
+	}
+	if len(f.Path) > 0 {
+		pathTLV, err := encodeTLV(tlvPath, f.Path)
+		if err != nil {
+			return nil, err
+		}
+		tlv = append(tlv, pathTLV...)
 	}
 	hdrLen := HeaderSize + len(tlv)
 	buf := make([]byte, hdrLen+len(f.Payload))
@@ -142,54 +150,60 @@ func Decode(b []byte) (Frame, error) {
 	if payloadLen != len(b)-hdrLen {
 		return Frame{}, ErrBadPayloadLen
 	}
-	hops, err := decodeTLV(b[HeaderSize:hdrLen])
+	hops, path, err := decodeTLV(b[HeaderSize:hdrLen])
 	if err != nil {
 		return Frame{}, err
 	}
 	f.HopList = hops
+	f.Path = path
 	f.Payload = b[hdrLen:]
 	return f, nil
 }
 
-func encodeTLV(hops []uint32) ([]byte, error) {
-	if len(hops) == 0 {
+func encodeTLV(typ uint8, ids []uint32) ([]byte, error) {
+	if len(ids) == 0 {
 		return nil, nil
 	}
-	if len(hops) > 255 {
-		return nil, fmt.Errorf("too many hops: %d", len(hops))
+	if len(ids) > 255 {
+		return nil, fmt.Errorf("too many IDs: %d", len(ids))
 	}
-	buf := make([]byte, 3+4*len(hops))
-	buf[0] = tlvHopList
-	binary.BigEndian.PutUint16(buf[1:3], uint16(4*len(hops)))
-	for i, h := range hops {
+	buf := make([]byte, 3+4*len(ids))
+	buf[0] = typ
+	binary.BigEndian.PutUint16(buf[1:3], uint16(4*len(ids)))
+	for i, h := range ids {
 		binary.BigEndian.PutUint32(buf[3+4*i:], h)
 	}
 	return buf, nil
 }
 
-func decodeTLV(b []byte) ([]uint32, error) {
-	var hops []uint32
+func decodeTLV(b []byte) ([]uint32, []uint32, error) {
+	var hops, path []uint32
 	for len(b) > 0 {
 		if len(b) < 3 {
-			return nil, ErrBadTLV
+			return nil, nil, ErrBadTLV
 		}
 		typ := b[0]
 		n := int(binary.BigEndian.Uint16(b[1:3]))
 		if len(b) < 3+n {
-			return nil, ErrBadTLV
+			return nil, nil, ErrBadTLV
 		}
 		val := b[3 : 3+n]
-		if typ == tlvHopList {
+		if typ == tlvHopList || typ == tlvPath {
 			if n%4 != 0 {
-				return nil, ErrBadTLV
+				return nil, nil, ErrBadTLV
 			}
 			for i := 0; i < n; i += 4 {
-				hops = append(hops, binary.BigEndian.Uint32(val[i:i+4]))
+				id := binary.BigEndian.Uint32(val[i : i+4])
+				if typ == tlvHopList {
+					hops = append(hops, id)
+				} else {
+					path = append(path, id)
+				}
 			}
 		}
 		b = b[3+n:]
 	}
-	return hops, nil
+	return hops, path, nil
 }
 
 // PortPayload 在 OPEN 帧载荷中编码目标服务端口。

@@ -34,8 +34,11 @@ func NewCA(commonName string) (*CA, error) {
 	}
 	now := time.Now()
 	tmpl := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: commonName, Organization: []string{"CloudNet"}},
+		SerialNumber: serial,
+		Subject: pkix.Name{
+			CommonName:   commonName,
+			Organization: []string{"CloudNet"},
+		},
 		NotBefore:             now.Add(-time.Minute),
 		NotAfter:              now.AddDate(10, 0, 0),
 		IsCA:                  true,
@@ -51,9 +54,12 @@ func NewCA(commonName string) (*CA, error) {
 		return nil, err
 	}
 	return &CA{
-		Cert:    cert,
-		Key:     key,
-		CertPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		Cert: cert,
+		Key:  key,
+		CertPEM: pem.EncodeToMemory(&pem.Block{
+			Type:  "CERTIFICATE",
+			Bytes: der,
+		}),
 	}, nil
 }
 
@@ -83,7 +89,7 @@ func (ca *CA) Issue(csrDER []byte, nodeID string, ttl time.Duration) ([]byte, er
 	return ca.IssueWithSANs(csrDER, nodeID, ttl, nil, nil)
 }
 
-// IssueWithSANs 添加 DNS/IP SAN，用于 etcd 服务端证书。
+// IssueWithSANs 添加 DNS/IP SAN，用于服务端证书。
 func (ca *CA) IssueWithSANs(csrDER []byte, nodeID string, ttl time.Duration, dns []string, ips []net.IP) ([]byte, error) {
 	csr, err := x509.ParseCertificateRequest(csrDER)
 	if err != nil {
@@ -102,8 +108,11 @@ func (ca *CA) IssueWithSANs(csrDER []byte, nodeID string, ttl time.Duration, dns
 	}
 	now := time.Now()
 	tmpl := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: nodeID, Organization: []string{"CloudNet"}},
+		SerialNumber: serial,
+		Subject: pkix.Name{
+			CommonName:   nodeID,
+			Organization: []string{"CloudNet"},
+		},
 		NotBefore:             now.Add(-time.Minute),
 		NotAfter:              now.Add(ttl),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
@@ -117,7 +126,10 @@ func (ca *CA) IssueWithSANs(csrDER []byte, nodeID string, ttl time.Duration, dns
 	if err != nil {
 		return nil, err
 	}
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
+	return pem.EncodeToMemory(&pem.Block{
+		Type:  "CERTIFICATE",
+		Bytes: der,
+	}), nil
 }
 
 // CertPool 返回包含 CA 证书的证书池。

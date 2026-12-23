@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/danielrqzeng/cloudnet/internal/endpoint"
+	"github.com/danielrqzeng/cloudnet/internal/gateway"
 	"github.com/danielrqzeng/cloudnet/internal/pki"
 	"github.com/danielrqzeng/cloudnet/internal/proxy"
 	"github.com/danielrqzeng/cloudnet/internal/traffic"
@@ -88,7 +88,7 @@ func TestDialPacketThroughOverlay(t *testing.T) {
 	})
 	go func() { _ = pB.Run(ctx) }()
 	waitAddr(t, pB.Addr)
-	epB := endpoint.New(endpoint.Config{
+	epB := gateway.New(gateway.Config{
 		NodeID:    100,
 		TLSClient: p2Client,
 	})

@@ -20,7 +20,7 @@ func TestOnceRenews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := mgr.NewServer(registry.NewMemory(), "admin", ca, pki.NewTokenStore([]byte("s")), nil)
+	srv := mgr.NewServer(registry.NewMemory(), "admin", ca, pki.NewTokenStore([]byte("s")))
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -33,14 +33,19 @@ func TestOnceRenews(t *testing.T) {
 		t.Fatal(err)
 	}
 	keyDER, _ := x509.MarshalECPrivateKey(key)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	keyPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "EC PRIVATE KEY",
+		Bytes: keyDER,
+	})
 
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "node.pem"), certPEM, 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "node-key.pem"), keyPEM, 0o600)
 
 	renewed, err := Once(context.Background(), Config{
-		MgrURL: ts.URL, StateDir: dir, RenewBefore: time.Hour,
+		MgrURL:      ts.URL,
+		StateDir:    dir,
+		RenewBefore: time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +55,9 @@ func TestOnceRenews(t *testing.T) {
 	}
 
 	renewed, err = Once(context.Background(), Config{
-		MgrURL: ts.URL, StateDir: dir, Force: true,
+		MgrURL:   ts.URL,
+		StateDir: dir,
+		Force:    true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +77,8 @@ func TestOnceRenews(t *testing.T) {
 		t.Fatal("serial did not change")
 	}
 	if _, err := newCert.Verify(x509.VerifyOptions{
-		Roots: ca.CertPool(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		Roots:     ca.CertPool(),
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}); err != nil {
 		t.Fatal(err)
 	}

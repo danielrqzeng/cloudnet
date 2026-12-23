@@ -38,7 +38,7 @@ type Registration interface {
 }
 
 // Registry 是节点注册表。它只暴露 CloudNet 需要的业务语义：
-// 注册并保活、CRUD 和监听。etcd 租约、Nacos 心跳等细节由适配器处理。
+// 注册并保活、CRUD 和监听。后端的心跳或租约细节由适配器处理。
 type Registry interface {
 	Register(ctx context.Context, n model.NodeRegistration, ttl time.Duration) (Registration, error)
 	// Claim registers a node name for one index/type. Re-claiming the same

@@ -19,7 +19,7 @@ const (
 	pathPrefix = "/topology/paths/"
 	// matrixKey 是旧的聚合矩阵键，只由 mgr 的可选采集器写入。
 	matrixKey = "/topology/matrix"
-	// edgeMaxAge 是无租约 KV 的兜底有效期。etcd/MemoryKV 支持租约时，
+	// edgeMaxAge 是无租约 KV 的兜底有效期。支持租约时，
 	// 节点键挂在 TTL=3*探测间隔 的租约上，崩溃后由后端自动删除；
 	// 只有不支持租约的后端才需要读取方按 Updated 过滤。
 	edgeMaxAge = 30 * time.Second
@@ -272,7 +272,7 @@ type KVCollector struct {
 	paths    *PathStore
 }
 
-// NewCollectorKV 创建一个 etcd 矩阵采集器。
+// NewCollectorKV 创建一个基于 KV 的矩阵采集器。
 func NewCollectorKV(kv KV, prefix string, interval time.Duration, paths *PathStore) *KVCollector {
 	if interval <= 0 {
 		interval = 10 * time.Second
@@ -394,7 +394,7 @@ func (w *Watcher) refresh(ctx context.Context) {
 	_, leaseBacked := w.kv.(configstore.LeaseKV)
 	all, err := w.kv.List(ctx, w.prefix+matrixPrefix)
 	if err != nil {
-		// etcd 短暂不可用时保留上一版矩阵，不要清空选路数据。
+		// 控制面短暂不可用时保留上一版矩阵，不要清空选路数据。
 		return
 	}
 	links := make([]LinkMetric, 0, len(all))

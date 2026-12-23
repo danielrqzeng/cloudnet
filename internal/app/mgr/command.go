@@ -16,27 +16,25 @@ import (
 	"syscall"
 	"time"
 
-	clientv3 "go.etcd.io/etcd/client/v3"
-
-	"github.com/danielrqzeng/cloudnet/internal/backend"
 	"github.com/danielrqzeng/cloudnet/internal/clock"
 	"github.com/danielrqzeng/cloudnet/internal/config"
 	"github.com/danielrqzeng/cloudnet/internal/configfile"
-	"github.com/danielrqzeng/cloudnet/internal/etcdrbac"
+	"github.com/danielrqzeng/cloudnet/internal/controlredis"
+	"github.com/danielrqzeng/cloudnet/internal/controlstore"
 	"github.com/danielrqzeng/cloudnet/internal/logging"
-	"github.com/danielrqzeng/cloudnet/internal/matrix"
+	"github.com/danielrqzeng/cloudnet/internal/meshclient"
 	"github.com/danielrqzeng/cloudnet/internal/mgr"
 	"github.com/danielrqzeng/cloudnet/internal/model"
-	"github.com/danielrqzeng/cloudnet/internal/node"
 	"github.com/danielrqzeng/cloudnet/internal/pki"
-	"github.com/danielrqzeng/cloudnet/internal/session"
+	"github.com/danielrqzeng/cloudnet/internal/sessiontelemetry"
 	"github.com/danielrqzeng/cloudnet/internal/traffic"
+	"github.com/danielrqzeng/cloudnet/internal/transport"
 	"github.com/danielrqzeng/cloudnet/internal/types"
 	"github.com/spf13/viper"
 )
 
 // Run 是 cloudnet-mgr 的进程入口：
-//   - 第一个参数是管理子命令时，直接分发（version/echo/ctl/pki/join/renew/etcd-bootstrap）；
+//   - 第一个参数是管理子命令时，直接分发（version/echo/ctl/pki/join/renew）；
 //   - 否则按常驻 mgr 处理，解析配置文件后交给 runServer。
 func Run(args []string) error {
 	if len(args) > 0 {
@@ -53,8 +51,6 @@ func Run(args []string) error {
 			return runJoin(args[1:])
 		case types.CommandRenew:
 			return runRenew(args[1:])
-		case types.CommandEtcdBootstrap:
-			return runEtcdBootstrap(args[1:])
 		default:
 			if !strings.HasPrefix(args[0], "-") {
 				return fmt.Errorf("unknown command %q", args[0])
@@ -95,8 +91,8 @@ func runServer(args []string) error {
 //  1. 强制 NTP 对时，失败即退出；
 //  2. 读取基础配置、traffic 声明，并解析唯一的管理 API 监听地址；
 //  3. 加载/创建 CA，准备 join token 的签名密钥；
-//  4. 初始化内存或 etcd 注册表、吊销列表和会话存储；
-//  5. 配置节点注册、collector；
+//  4. 初始化 SQLite 控制面、Redis 临时状态和会话存储；
+//  5. 配置管理节点注册；
 //  6. 启动 HTTP(S) 管理 API。
 func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -142,40 +138,46 @@ func serve() error {
 		log.Printf("warning: ephemeral join secret; set joinSecret in the config for multi-replica mgr")
 	}
 
-	// 3. 存储：etcd 是启动必要条件，连接失败或未配置都直接退出。
-	etcd := strings.TrimSpace(viper.GetString("etcd"))
-	if etcd == "" {
-		return fmt.Errorf("etcd is required")
+	// 3. 宿主持久化：控制面 SQLite（节点、token、配置、命令、统计）。
+	controlDB := viper.GetString("controlDB")
+	if controlDB == "" {
+		stateDir := viper.GetString("stateDir")
+		if stateDir != "" {
+			controlDB = filepath.Join(stateDir, "control.db")
+		} else {
+			controlDB = "control.db"
+		}
 	}
-	endpoints := strings.Split(etcd, ",")
-	be, err := backend.Open(ctx, backend.Config{
-		Type:      viper.GetString("backendType"),
-		Endpoints: endpoints,
-		Prefix:    types.DefaultPrefix,
-		CAFile:    viper.GetString("etcdCA"),
-		CertFile:  viper.GetString("etcdCert"),
-		KeyFile:   viper.GetString("etcdKey"),
-		Username:  viper.GetString("etcdUser"),
-		Password:  viper.GetString("etcdPassword"),
-	})
+	if err := os.MkdirAll(filepath.Dir(controlDB), 0o700); err != nil {
+		return err
+	}
+	controlStore, err := controlstore.Open(controlDB)
 	if err != nil {
-		return fmt.Errorf("etcd: %w", err)
+		return fmt.Errorf("control store: %w", err)
 	}
-	defer be.Close()
-	if err := be.Health(ctx); err != nil {
-		return fmt.Errorf("etcd: %w", err)
+	defer controlStore.Close()
+
+	// 4. 临时状态：管理节点是唯一 Redis 客户端；Redis 暂时不可用时
+	// 仍启动 HTTP/SQLite，通过 /readyz 报告控制面降级。
+	redisAddr := strings.TrimSpace(viper.GetString("redisAddr"))
+	if redisAddr == "" {
+		return fmt.Errorf("redisAddr is required for the control plane")
 	}
-	// etcd 专属管理能力（RBAC、token、leader 选举）只在 etcd 后端可用。
-	var etcdCli *clientv3.Client
-	if p, ok := be.(backend.EtcdProvider); ok {
-		etcdCli = p.EtcdClient()
+	redisStore, err := controlredis.New(redisAddr,
+		viper.GetString("redisPassword"), viper.GetInt("redisDB"), viper.GetBool("redisTLS"))
+	if err != nil {
+		return fmt.Errorf("redis: %w", err)
 	}
-	store := be.Registry()
-	tokens := pki.JoinTokens(pki.NewTokenStore(secret))
-	if etcdCli != nil {
-		tokens = pki.NewEtcdTokenStore(etcdCli, types.DefaultPrefix, secret)
-	}
-	srv := mgr.NewServer(store, adminToken, ca, tokens, endpoints)
+	defer redisStore.Close()
+
+	tokens := mgr.NewControlJoinTokens(controlStore, secret)
+	srv := mgr.NewServer(mgr.NewControlRegistry(controlStore), adminToken, ca, tokens)
+	controlInterval := secondsOr(viper.GetInt64("controlIntervalSecond"), 10*time.Second)
+	srv.SetControl(controlStore, redisStore, strings.TrimSpace(viper.GetString("controlURL")), controlInterval)
+	srv.SetTopology(mgr.NewControlKV(controlStore, redisStore, types.DefaultPrefix), types.DefaultPrefix)
+	srv.SetDrain(mgr.NewControlKV(controlStore, redisStore, types.DefaultPrefix), types.DefaultPrefix)
+	srv.SetTraffic(mgr.NewControlKV(controlStore, redisStore, types.DefaultPrefix), types.DefaultPrefix)
+	srv.SetStat(mgr.NewControlKV(controlStore, redisStore, types.DefaultPrefix), types.DefaultPrefix)
 	var accounts []mgr.MgrAccountConfig
 	if err := viper.UnmarshalKey("mgrAccounts", &accounts); err != nil {
 		return fmt.Errorf("mgrAccounts: %w", err)
@@ -187,23 +189,25 @@ func serve() error {
 	if len(accounts) == 0 && allowDefaults {
 		log.Printf("warning: using built-in mgr accounts; set mgrAccounts before production use")
 	}
-	srv.SetTopology(be.Config(), types.DefaultPrefix)
-	srv.SetDrain(be.Config(), types.DefaultPrefix)
-	srv.SetTraffic(be.Config(), types.DefaultPrefix)
-	srv.SetStat(be.Config(), types.DefaultPrefix)
-	sessionDB := viper.GetString("sessionDB")
-	if sessionDB != "" {
-		if err := os.MkdirAll(filepath.Dir(sessionDB), 0o700); err != nil {
+	telemetryDB := viper.GetString("sessionTelemetryDB")
+	if telemetryDB == "" {
+		if stateDir := viper.GetString("stateDir"); stateDir != "" {
+			telemetryDB = filepath.Join(stateDir, "session-telemetry.db")
+		}
+	}
+	if telemetryDB != "" {
+		if err := os.MkdirAll(filepath.Dir(telemetryDB), 0o700); err != nil {
 			return err
 		}
-		sessionStore, err := session.OpenSQLite(sessionDB)
+		telemetryStore, err := sessiontelemetry.OpenStore(telemetryDB)
 		if err != nil {
 			return err
 		}
-		defer sessionStore.Close()
-		srv.SetSessionStore(sessionStore)
+		defer telemetryStore.Close()
+		srv.SetTelemetry(telemetryStore)
+		go sessiontelemetry.RunPruner(ctx, telemetryStore, time.Hour)
 	}
-	srv.SetRevocations(pki.NewKVRevocations(be.Config(), types.DefaultPrefix))
+	srv.SetRevocations(mgr.NewControlRevocations(controlStore))
 	if tokenNode := viper.GetString("issueTokenFor"); tokenNode != "" {
 		tok, err := tokens.Issue(tokenNode, nil, time.Hour)
 		if err != nil {
@@ -212,7 +216,25 @@ func serve() error {
 		log.Printf("join token for %s (1h): %s", tokenNode, tok)
 	}
 
-	// 3. 可选初始化：节点注册、collector。
+	// 可选：mgr 通过现有云网发送轻量刷新提示；没有链路时节点仍靠短轮询同步。
+	if meshAddr := strings.TrimSpace(viper.GetString("meshProxyAddress")); meshAddr != "" && viper.GetUint32("nodeID") != 0 {
+		tlsConf, err := transport.ClientTLSFromFiles(
+			viper.GetString("meshCert"), viper.GetString("meshKey"), viper.GetString("meshCA"))
+		if err != nil {
+			log.Printf("warning: mgr mesh notices disabled: %v", err)
+		} else {
+			mesh := meshclient.New(meshclient.Config{
+				Addr: meshAddr, Transport: viper.GetString("meshTransport"),
+				TLS: tlsConf, NodeID: viper.GetUint32("nodeID"),
+			})
+			go mesh.Run(ctx)
+			srv.SetNodeNotifier(func(target uint32, reason string) {
+				_ = mesh.Notice(target, reason)
+			})
+		}
+	}
+
+	// 可选初始化：管理节点在 SQLite 注册并写 Redis presence，用于拓扑展示。
 	if viper.GetUint32("nodeID") != 0 {
 		if err := types.ValidateNodeID(types.NodeTypeMgr, viper.GetUint32("nodeID")); err != nil {
 			return err
@@ -221,41 +243,24 @@ func serve() error {
 		if err != nil {
 			return fmt.Errorf("node registration: %w", err)
 		}
+		if err := controlStore.UpsertNode(ctx, reg, ""); err != nil {
+			return fmt.Errorf("register mgr node: %w", err)
+		}
 		go func() {
-			if err := node.NewAgent(store, reg, 30*time.Second).Run(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("register: %v", err)
-			}
-		}()
-	}
-	if sessionDB != "" {
-		go func() {
-			ticker := time.NewTicker(time.Hour)
+			ticker := time.NewTicker(15 * time.Second)
 			defer ticker.Stop()
 			for {
+				_ = redisStore.TouchPresence(ctx, reg.Index, 45*time.Second)
 				select {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					_ = srv.CleanupSessions(ctx, 7*24*time.Hour)
 				}
 			}
 		}()
 	}
-	srv.SetReady(be.Health)
-	srv.SetConfig(config.New(be.Config(), types.DefaultPrefix))
-	srv.SetSessions(be.Config(), types.DefaultPrefix)
-	if etcdCli != nil {
-		if viper.GetString("etcdUser") != "" {
-			srv.SetNodeProvisioner(etcdProvisioner{
-				cli:    etcdCli,
-				prefix: types.DefaultPrefix,
-			})
-		}
-		if viper.GetBool("collector") {
-			go matrix.NewEtcdCollector(etcdCli, types.DefaultPrefix, 10*time.Second, nil).Run(ctx)
-			log.Printf("matrix collector started (leader-elected)")
-		}
-	}
+	srv.SetReady(redisStore.Ready)
+	srv.SetConfig(config.New(mgr.NewControlKV(controlStore, redisStore, types.DefaultPrefix), types.DefaultPrefix))
 
 	// 5. 启动管理 API；收到 SIGINT/SIGTERM 后优雅关闭。
 	httpSrv := &http.Server{
@@ -283,23 +288,6 @@ func serve() error {
 		return serveErr
 	}
 	return nil
-}
-
-// etcdProvisioner 为加入节点创建独立的 etcd RBAC 用户。
-type etcdProvisioner struct {
-	// cli 是已认证的 etcd 客户端。
-	cli *clientv3.Client
-	// prefix 是 CloudNet 在 etcd 中的根前缀。
-	prefix string
-}
-
-// ProvisionNode 创建每个节点专用的 etcd 凭据。
-func (p etcdProvisioner) ProvisionNode(ctx context.Context, nodeID string, index uint32) (string, string, error) {
-	creds, err := etcdrbac.New(p.cli, p.prefix).ProvisionNode(ctx, nodeID, index)
-	if err != nil {
-		return "", "", err
-	}
-	return creds.User, creds.Password, nil
 }
 
 // accessCapabilities 读取 cloudnet.internalTraffic；数组结构使用 UnmarshalKey。
@@ -340,7 +328,7 @@ func mgmtListenAddr(access []types.AccessCapability) (string, error) {
 	return listeners[0].Addr, nil
 }
 
-// mgrRegistration 将管理节点配置转换为 etcd 节点注册记录。
+// mgrRegistration 将管理节点配置转换为控制面节点注册记录。
 func mgrRegistration(listen string, access []types.AccessCapability, services []types.ServiceCapability) (model.NodeRegistration, error) {
 	nodeID := viper.GetUint32("nodeID")
 	nodeType := viper.GetString("nodeType")

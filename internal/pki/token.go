@@ -32,7 +32,10 @@ type TokenStore struct {
 
 // NewTokenStore 创建一个内存加入令牌存储。
 func NewTokenStore(secret []byte) *TokenStore {
-	return &TokenStore{secret: secret, used: make(map[string]time.Time)}
+	return &TokenStore{
+		secret: secret,
+		used:   make(map[string]time.Time),
+	}
 }
 
 type joinClaims struct {

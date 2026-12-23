@@ -36,7 +36,10 @@ func DecodeSACK(b []byte) []SACKRange {
 		if end < start {
 			continue
 		}
-		out = append(out, SACKRange{Start: start, End: end})
+		out = append(out, SACKRange{
+			Start: start,
+			End:   end,
+		})
 	}
 	return out
 }

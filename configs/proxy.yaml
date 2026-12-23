@@ -1,44 +1,64 @@
 # cloudnet-proxy 配置。
 # 未标注“可选”的键均为必填。${ENV} 会在 YAML 解析前渲染。
 
-nodeID: 1 # 用于路由和 etcd 的数字代理 ID。
-listen: "0.0.0.0:4433" # QUIC/TCP 监听地址。
-peer: "" # 两节点模式下的单个静态对端地址（可选）。
-ingress: "127.0.0.1:17000" # 本地 endpoint 入口地址。
-endpointSocket: "/run/cloudnet/endpoint.sock" # 用于 overlay 投递的本地 endpoint UDS。
+nodeID: ${CLOUDNET_NODE_ID} # 用于路由和控制面注册的数字节点 ID；由环境变量注入。
+# 节点 ID 区间约定：embed 1-299、proxy 300-399、mgr 400-499；0 表示未配置。
+nodeType: "${CLOUDNET_NODE_TYPE}" # 节点类型；proxy 进程期望 proxy。
+region: "${CLOUDNET_REGION}" # 节点地域，例如 hkg、deu。
+externalIP: "${CLOUDNET_EXTERNAL_IP}" # 公网 IP；由环境变量注入，用于节点注册。
+internalIP: "${CLOUDNET_INTERNAL_IP}" # 内网 IP；由环境变量注入，用于节点注册。
 
 cert: "/etc/cloudnet/node.pem" # 节点证书路径。
 key: "/etc/cloudnet/node-key.pem" # 节点私钥路径。
 ca: "/etc/cloudnet/ca.pem" # 节点 CA 路径。
 
-transport: "quic" # 传输方式：quic、tcp、both、ws 或 all。
-preferTransport: "" # transport=both 时优先使用的传输方式。
-passive: false # 不监听，只向对端拨号。
-transit: false # 作为跨区域中转锚点。
-internal: "" # 向对端通告的私网/VPC 地址（可选）。
-wsListen: "" # WebSocket 监听地址（可选）。
-wsExternal: "" # WebSocket 外部地址（可选）。
-wsInternal: "" # WebSocket 内部地址（可选）。
-label: # 写入 etcd 的额外节点标签（可选）。
+label: # 写入节点注册的额外节点标签（可选）。
   - "provider=${CLOUDNET_PROVIDER}"
   - "region=${CLOUDNET_REGION}"
   - "network=${CLOUDNET_NETWORK}"
 
-etcd: "" # etcd 端点；为空时禁用 etcd 发现。
-etcdCA: "" # etcd CA 证书（可选）。
-etcdCert: "" # etcd 客户端证书（可选）。
-etcdKey: "" # etcd 客户端私钥（可选）。
-etcdUser: "" # etcd 用户名（可选）。
-etcdPassword: "" # etcd 密码（可选）。
-nodeName: "proxy-1" # 写入 etcd 的可读节点 ID。
+cloudnet: # 云网流量能力：网外流量和网中流量。
+  externalTraffic: [] # 网外流量：本代理可代理的入站服务（可选）。
+  internalTraffic: # 网中流量：既写入节点 Access，也决定本机启动哪些监听。
+    - protocol: "tcp" # 网中可靠字节流通道。
+      direction: "both" # in=允许连入，out=允许连出，both=两者都允许。
+      bindIP: "0.0.0.0" # 本机监听地址；in/both 生效，out 留空。
+      ports:
+        - start: 18010
+          end: 18012
+    - protocol: "quic" # 网中多路复用通道，自定义 ALPN cloudnet/1。
+      direction: "both"
+      bindIP: "0.0.0.0"
+      ports:
+        - start: 18020
+          end: 18022
+    - protocol: "ws" # 网中 WebSocket 通道。
+      direction: "both"
+      bindIP: "0.0.0.0"
+      ports:
+        - start: 18030
+          end: 18032
 
-mgr: "" # 用于证书续期的 mgr 基础 URL（可选）。
+nodeName: "${CLOUDNET_NODE_NAME}" # 注册到控制面的可读节点名（可选）；为空时按类型生成。
+
+mgr: "https://mgr.example.com:8443" # 控制面 mgr 基础 URL；必填。
 mgrCA: "" # 用于校验 mgr HTTPS 的 CA（可选）。
+controlTokenFile: "/etc/cloudnet/control-token" # join 签发的节点控制 token 文件；为空时使用证书目录/control-token。
+stateDB: "/var/lib/cloudnet/node-state.db" # 节点本地控制/统计 outbox SQLite；为空时使用证书目录/node-state.db。
+controlIntervalSecond: 10 # 同步控制面快照的间隔，单位为整数秒；mgr 下发的间隔会在连接后覆盖。
 autoRenew: false # 启用后每次握手重新加载证书。
 crl: "" # 本地 CRL PEM（可选）。
 crlURL: "" # 定期拉取的 mgr CRL URL（可选）。
 crlRefreshSecond: 3600 # CRL 刷新间隔，单位为整数秒。
 
-ntpServer: "${CLOUDNET_NTP_SERVER}" # NTP 服务器；为空时在开发环境使用主机时钟。
+ntpServer: "${CLOUDNET_NTP_SERVER}" # NTP 服务器；必填，首次对时失败进程退出。
 ntpIntervalSecond: 60 # NTP 重新同步间隔，单位为整数秒。
 routeTTLSecond: 10 # 路由缓存 TTL，单位为整数秒。
+
+logOutput: "console" # 日志输出：console=控制台，file=文件，both=同时。
+logFile: "/var/log/cloudnet/proxy.log" # logOutput 为 file/both 时使用；按大小轮转。
+logLevel: "info" # 日志级别：debug、info、warn、error。
+logMaxSizeMB: 128 # 单个日志文件最大 MB。
+logMaxBackups: 90 # 保留的备份文件数。
+logMaxAgeDay: 7 # 备份文件保留天数。
+logCompress: true # 是否压缩备份文件。

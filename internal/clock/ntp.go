@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"time"
 )
@@ -13,7 +14,7 @@ import (
 const ntpEpochOffset = 2208988800 // 1900 年到 1970 年之间的秒数
 
 // ErrNoNTPServer 在需要 NTP 但未配置服务器时返回。
-var ErrNoNTPServer = errors.New("clock: no ntp server")
+var ErrNoNTPServer = errors.New("ntpServer is required")
 
 // NTPClock 将 NTP 测得的偏移量应用到主机时钟。如果后续同步失败，
 // 它会保留上一次的偏移量。
@@ -33,7 +34,11 @@ func NewNTP(server string, interval time.Duration) *NTPClock {
 	if interval <= 0 {
 		interval = time.Minute
 	}
-	return &NTPClock{server: server, interval: interval, timeout: 3 * time.Second}
+	return &NTPClock{
+		server:   server,
+		interval: interval,
+		timeout:  3 * time.Second,
+	}
 }
 
 // Now 返回主机时间加上最新的 NTP 偏移量。
@@ -63,6 +68,20 @@ func (c *NTPClock) LastError() error {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.lastErr
+}
+
+// StartRequired 校验并执行服务进程必需的启动对时。
+// 未配置服务器或首次同步失败都返回错误，调用方必须中止启动。
+func StartRequired(ctx context.Context, server string, interval time.Duration) (*NTPClock, error) {
+	server = strings.TrimSpace(server)
+	if server == "" {
+		return nil, ErrNoNTPServer
+	}
+	c := NewNTP(server, interval)
+	if err := c.Run(ctx); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // Run 执行必需的启动同步。如果失败，
@@ -113,7 +132,11 @@ func query(ctx context.Context, server string, timeout time.Duration) (time.Dura
 	var d net.Dialer
 	dctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	conn, err := d.DialContext(dctx, "udp", net.JoinHostPort(server, "123"))
+	addr := server
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		addr = net.JoinHostPort(server, "123")
+	}
+	conn, err := d.DialContext(dctx, "udp", addr)
 	if err != nil {
 		return 0, err
 	}

@@ -43,8 +43,12 @@ func (s *Store) Export() Snapshot {
 	out := Snapshot{Links: make([]LinkMetric, 0, len(snap))}
 	for e, m := range snap {
 		out.Links = append(out.Links, LinkMetric{
-			From: e.From, To: e.To,
-			RTTms: m.RTTms, Loss: m.Loss, Jitter: m.Jitter, Cost: m.Cost,
+			From:   e.From,
+			To:     e.To,
+			RTTms:  m.RTTms,
+			Loss:   m.Loss,
+			Jitter: m.Jitter,
+			Cost:   m.Cost,
 		})
 	}
 	sort.Slice(out.Links, func(i, j int) bool {
@@ -62,8 +66,14 @@ func (s *Store) Replace(links []LinkMetric) {
 	defer s.mu.Unlock()
 	s.edges = make(map[topology.Edge]topology.Metrics, len(links))
 	for _, l := range links {
-		s.edges[topology.Edge{From: l.From, To: l.To}] = topology.Metrics{
-			RTTms: l.RTTms, Loss: l.Loss, Jitter: l.Jitter, Cost: l.Cost,
+		s.edges[topology.Edge{
+			From: l.From,
+			To:   l.To,
+		}] = topology.Metrics{
+			RTTms:  l.RTTms,
+			Loss:   l.Loss,
+			Jitter: l.Jitter,
+			Cost:   l.Cost,
 		}
 	}
 }
@@ -74,7 +84,12 @@ func (s *PathStore) Export() []PathMetric {
 	defer s.mu.RUnlock()
 	out := make([]PathMetric, 0, len(s.paths))
 	for e, m := range s.paths {
-		out = append(out, PathMetric{From: e.From, To: e.To, RTTms: m.RTTms, Loss: m.Loss})
+		out = append(out, PathMetric{
+			From:  e.From,
+			To:    e.To,
+			RTTms: m.RTTms,
+			Loss:  m.Loss,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].From != out[j].From {
@@ -91,6 +106,12 @@ func (s *PathStore) Replace(paths []PathMetric) {
 	defer s.mu.Unlock()
 	s.paths = make(map[topology.Edge]PathMetrics, len(paths))
 	for _, p := range paths {
-		s.paths[topology.Edge{From: p.From, To: p.To}] = PathMetrics{RTTms: p.RTTms, Loss: p.Loss}
+		s.paths[topology.Edge{
+			From: p.From,
+			To:   p.To,
+		}] = PathMetrics{
+			RTTms: p.RTTms,
+			Loss:  p.Loss,
+		}
 	}
 }

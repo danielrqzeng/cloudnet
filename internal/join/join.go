@@ -29,6 +29,8 @@ type Config struct {
 	NodeID string
 	// Index 是数字节点 id。
 	Index uint32
+	// Type 是节点类型：proxy、embed 或 mgr。
+	Type string
 	// Inner 是通告的传输地址。
 	Inner model.Inner
 	// StateDir 接收签发的证书和密钥。
@@ -46,11 +48,11 @@ type request struct {
 }
 
 type response struct {
-	Cert          []byte   `json:"cert"`
-	CA            []byte   `json:"ca"`
-	EtcdEndpoints []string `json:"etcd_endpoints"`
-	EtcdUser      string   `json:"etcd_user,omitempty"`
-	EtcdPassword  string   `json:"etcd_password,omitempty"`
+	Cert                   []byte `json:"cert"`
+	CA                     []byte `json:"ca"`
+	ControlURL             string `json:"control_url,omitempty"`
+	ControlToken           string `json:"control_token,omitempty"`
+	ControlIntervalSeconds int    `json:"control_interval_seconds,omitempty"`
 }
 
 // Run 执行一次性加入，并写入 ca.pem/node.pem/node-key.pem。
@@ -88,6 +90,7 @@ func Run(ctx context.Context, cfg Config) error {
 		Node: model.NodeRegistration{
 			ID:    cfg.NodeID,
 			Index: cfg.Index,
+			Type:  cfg.Type,
 			Inner: cfg.Inner,
 		},
 	}
@@ -130,18 +133,29 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	keyPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "EC PRIVATE KEY",
+		Bytes: keyDER,
+	})
 	if err := os.WriteFile(filepath.Join(cfg.StateDir, "ca.pem"), out.CA, 0o644); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(cfg.StateDir, "node.pem"), out.Cert, 0o644); err != nil {
 		return err
 	}
-	if out.EtcdUser != "" {
-		if err := os.WriteFile(filepath.Join(cfg.StateDir, "etcd-user"), []byte(out.EtcdUser), 0o600); err != nil {
+	if out.ControlToken != "" {
+		if err := os.WriteFile(filepath.Join(cfg.StateDir, "control-token"), []byte(out.ControlToken), 0o600); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(cfg.StateDir, "etcd-pass"), []byte(out.EtcdPassword), 0o600); err != nil {
+	}
+	if out.ControlURL != "" {
+		if err := os.WriteFile(filepath.Join(cfg.StateDir, "control-url"), []byte(out.ControlURL), 0o600); err != nil {
+			return err
+		}
+	}
+	if out.ControlIntervalSeconds > 0 {
+		if err := os.WriteFile(filepath.Join(cfg.StateDir, "control-interval"),
+			[]byte(fmt.Sprintf("%d", out.ControlIntervalSeconds)), 0o600); err != nil {
 			return err
 		}
 	}

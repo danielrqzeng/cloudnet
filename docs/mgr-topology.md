@@ -1,28 +1,33 @@
 # mgr 拓扑页
 
-mgr 自带一个只读拓扑页，数据来自 etcd 中每个节点发布的有向边：
+mgr 自带一个只读拓扑页，数据来自节点通过控制面上报、mgr 汇总在控制面中的有向边：
 
 ```text
 /cloudnet/topology/matrix/{from}/{to}
 ```
 
 边挂在 `TTL = 3 × 探测间隔` 的租约上。节点正常退出时 `Revoke`，进程崩溃后
-由 etcd 自动删除，所以页面不需要靠“最后更新时间”猜测节点是否还活着。
+由 mgr 的 TTL/在线 presence 清理，所以页面不需要仅靠“最后更新时间”猜测节点是否还活着。
 
 ## 页面
 
 | 地址 | 用途 |
 |---|---|
-| `http://<mgr>:8443/` | 概况：KPI、节点类型汇总、最近会话 |
+| `http://<mgr>:8443/` | 概况：KPI、节点状态图表、今日流量图表、今日会话统计与最近会话 |
 | `http://<mgr>:8443/config` | 配置与管理：Join Token、吊销证书、配置写入 |
 | `http://<mgr>:8443/nodes` | 节点：状态与优雅下线 |
-| `http://<mgr>:8443/traffic` | 流量：7×24 小时热力图、5 分钟桶与节点明细 |
-| `http://<mgr>:8443/sessions` | 会话：endpoint 5 分钟桶统计（创建/关闭、自生/网外） |
+| `http://<mgr>:8443/traffic` | 流量：7×24 小时热力图、5 分钟桶、流向矩阵、节点流量柱图与节点明细 |
+| `http://<mgr>:8443/sessions` | 会话：网关 5 分钟桶统计、节点会话柱图（产生/处理）与逐会话详情 |
 | `http://<mgr>:8443/topology` | 拓扑页：分层拓扑图 + 边明细 + Markdown 源码 |
 | `http://<mgr>:8443/topology?fullscreen=1` | 大屏模式，隐藏导航和明细，适合轮播/投屏 |
 
-拓扑页每 5 秒自动刷新。只画跨层链路（embed/proxy/endpoint/mgr 之间），
-同层链路（proxy↔proxy、endpoint↔endpoint）不画线，避免全连接把图打乱。
+拓扑页每 5 秒自动刷新。图中固定从左到右为三列：
+`embed-服务` → `proxy` → `embed-网关`，mgr 与没有 externalTraffic 的普通 embed
+不显示；只画跨角色链路，同层链路（如 proxy↔proxy）不画线，避免全连接
+把图打乱。节点角色由注册记录中的
+`service[].effective mode` 决定：`listen`（或省略 mode）进入“embed-网关”，
+只有 `capability` 进入“embed-服务”；同时具备两种服务时只显示在“embed-网关”，
+并带“服务·网关”双标记。`internalTraffic` 不参与角色判断。
 
 点击某个节点时，跨层邻接边继续保留；同层连接不再画线，而是改成节点下方的
 “同层邻居”小框，每行一个邻居，两个数字分别是“本节点→邻居 / 邻居→本节点”，
@@ -31,30 +36,31 @@ mgr 自带一个只读拓扑页，数据来自 etcd 中每个节点发布的有�
 按“节点对”过滤时，只要一个方向成功，这一对就保留；失败方向不画数字。
 两个方向都失败或尚未建链的节点对不画。
 `100% 丢包` 表示该方向在统计窗口内探测包全部丢失，不是另一条物理链路；
-这是探测结果，页面不显示这种方向的数字或行。etcd 和 API 仍保留原始失败
+这是探测结果，页面不显示这种方向的数字或行。控制面和 API 仍保留原始失败
 方向，便于排查。
 
 右侧明细表也只列跨层方向；同层数据只用于点击节点后的邻居小框，不再单独
-展开成表格行。From/To 统一显示 `{type}-{id}`（如 `endpoint-1`、`proxy-100`、
+展开成表格行。From/To 统一显示 `{type}-{id}`（如 `网关-1`、`proxy-100`、
 `embed-200`），不再同时显示编号和名称两列。类型优先取节点注册记录，缺少注册
 记录时按 ID 区间推断。
 
 图里每对节点只画一条中性色实线，不加箭头。两个方向的 RTT 数字分别贴在
-各自源节点一侧的线上，颜色跟随来源节点（embed 黄、proxy 蓝、endpoint 绿、
-mgr 紫），单位统一为 ms，不在每个数字后重复。
+各自源节点一侧的线上，颜色跟随来源节点（embed 黄、proxy 蓝），单位统一为
+ms，不在每个数字后重复。
 
-proxy 使用同一蓝色系：100–199 每个 ID 映射到一个稳定的蓝色深浅，节点边框、
+proxy 使用同一蓝色系：每个 ID 映射到一个稳定的蓝色深浅，节点边框、
 线标签和右侧表格的 From 色块使用同一个颜色，proxy 数量多时仍能按 ID 区分。
 
 点击节点会只保留该节点的跨层邻接边和标签，同层邻居进入小框；再点该节点或
 空白处恢复默认视图。也可以直接用 `?node=1` 打开时选中节点，方便分享定位。
 
-选中节点后，拓扑图下方会展开“节点流量”区域：左侧是流入该节点的邻居，右侧是
-从该节点流出的邻居，连线宽度表示字节数。它按节点本地的流量桶聚合，不把
-入站和出站拼成端到端守恒量；默认显示最近 1 小时，可切换最近 5 分钟、当前
-小时或当天。窗口按浏览器/页面选择的时区计算，桶仍然是节点每 5 分钟 flush 的
-节点本地上/下游流量。每侧最多画出流量最大的 8 个邻居，其余行数会明确提示；
-没有数据时显示空态。
+点击拓扑节点只保留图内高亮和同层邻居小框，不再展开节点流量面板。节点流量
+面板已迁到 `/traffic` 页面：在流量页点击节点柱或选择节点后，左侧显示流入
+该节点的邻居，右侧显示从该节点流出的邻居，连线和箭头表示方向，宽度表示
+字节数。它按节点本地的流量桶聚合，不把入站和出站拼成端到端守恒量；默认
+显示最近 1 小时，可切换最近 5 分钟、当前小时或当天。窗口按浏览器/页面选择
+的时区计算，桶仍然是节点每 5 分钟 flush 的节点本地上/下游流量。每侧最多
+画出流量最大的 8 个邻居，其余行数会明确提示；没有数据时显示空态。
 
 拓扑图标题右侧会显示“图中 N 条”，N 是当前可见的有向边数；顶部摘要里的
 “共 N 条”始终是 API 返回的全部边数。
@@ -74,7 +80,7 @@ proxy 使用同一蓝色系：100–199 每个 ID 映射到一个稳定的蓝色
   "version": 1,
   "generated_at": "2026-12-13T02:52:35Z",
   "nodes": [
-    {"id": "endpoint-1", "index": 1, "type": "endpoint"}
+    {"id": "网关-1", "index": 1, "type": "网关"}
   ],
   "edges": [
     {
@@ -113,44 +119,48 @@ curl -fsS http://127.0.0.1:8443/api/v1/topology/markdown \
 
 ```mermaid
 graph LR
-  subgraph g_embed["embed"]
+  subgraph g_service["embed-服务"]
     direction TB
-    n200["200"]
+    n201["201"]
   end
   subgraph g_proxy["proxy"]
     direction TB
-    n100["100"]
+    n300["300"]
   end
-  subgraph g_endpoint["endpoint"]
+  subgraph g_gateway["embed-网关"]
     direction TB
-    n1["1"]
+    n200["200"]
   end
-  g_embed ~~~ g_proxy
-  g_proxy ~~~ g_endpoint
-  n200 -->|0.71ms| n100
-  n100 -->|0.37ms| n200
-  n100 -->|1.03ms| n1
-  n1 -->|0.86ms| n100
+  g_service ~~~ g_proxy
+  g_proxy ~~~ g_gateway
+  n200 -->|0.71ms| n300
+  n300 -->|0.37ms| n200
+  n300 -->|1.03ms| n201
+  n201 -->|0.86ms| n300
   linkStyle 0 stroke:#d97706,color:#d97706,stroke-width:1.8px;
   linkStyle 1 stroke:#1a73e8,color:#1a73e8,stroke-width:1.8px;
   linkStyle 2 stroke:#1a73e8,color:#1a73e8,stroke-width:1.8px;
-  linkStyle 3 stroke:#188038,color:#188038,stroke-width:1.8px;
-  classDef endpoint fill:#e6f4ea,stroke:#188038;
+  linkStyle 3 stroke:#d97706,color:#d97706,stroke-width:1.8px;
   classDef proxy fill:#e8f0fe,stroke:#1a73e8;
   classDef embed fill:#fef7e0,stroke:#f9ab00;
-  class n1 endpoint;
-  class n100 proxy;
+  classDef gateway stroke-width:2.8px;
+  classDef service stroke-dasharray:4 3;
   class n200 embed;
+  class n200 gateway;
+  class n200 service;
+  class n201 embed;
+  class n201 service;
+  class n300 proxy;
 ```
 
-分组顺序为 `embed`、`proxy`、`endpoint`、`mgr`，空组不输出。`g_* ~~~ g_*`
+分组顺序为 `service`（embed-服务）、`proxy`、`gateway`（embed-网关），空组不输出。`g_* ~~~ g_*`
 是不可见连线，只约束 Mermaid 的层顺序，不会在图上画箭头。Mermaid 的自动布局
 在双向边成环时可能调整分组位置；页面本身使用固定坐标，不受这个影响。
 
 embed 默认以 30 秒 lease 注册到 `/cloudnet/nodes/<Name>`（未配置 `Name` 时为
 `embed-<SelfNodeID>`）。mgr 会把注册节点和只有链路数据的合成节点合并，避免
-重复显示；对“只有边、没有注册记录”的节点仍按 ID 段（1–99 endpoint、100–199
-proxy、200–299 embed、300–399 mgr）补一个展示节点。
+重复显示；但只有边、没有注册角色的节点无法判断角色，不会显示在拓扑中。
+节点 ID 区间为 embed 1–299、proxy 300–399、mgr 400–499。注册节点的 embed 类型表示“提供服务的节点”，`service[]` 中 `listen` 模式表示同时具备网关能力；节点可同时显示“服务·网关”。
 
 ## 认证与暴露面
 
@@ -161,10 +171,11 @@ proxy、200–299 embed、300–399 mgr）补一个展示节点。
 
 ## `GET /api/v1/traffic/flow`
 
-查询某个节点的本地入/出流量邻居：
+流量页使用本接口绘制节点中心流量面板；拓扑页不再调用它。查询某个节点的
+本地入/出流量邻居：
 
 ```bash
-curl -fsS 'http://127.0.0.1:8443/api/v1/traffic/flow?node=100&window=1h&tz=Asia/Shanghai' \
+curl -fsS 'http://127.0.0.1:8443/api/v1/traffic/flow?node=300&window=1h&tz=Asia/Shanghai' \
   -H "Authorization: Bearer $CLOUDNET_ADMIN_TOKEN"
 ```
 

@@ -2,19 +2,15 @@ package e2e
 
 import (
 	"context"
-	"crypto/ecdh"
-	"crypto/ed25519"
-	"crypto/rand"
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/danielrqzeng/cloudnet/internal/endpoint"
 	"github.com/danielrqzeng/cloudnet/internal/pki"
 	"github.com/danielrqzeng/cloudnet/internal/proxy"
+	"github.com/danielrqzeng/cloudnet/internal/transport"
 	"github.com/danielrqzeng/cloudnet/internal/tunnel"
 
 	"github.com/danielrqzeng/cloudnet/internal/session"
@@ -28,10 +24,10 @@ func TestReliableSession(t *testing.T) {
 	}
 	p1Cert, p1Key := certFor(t, ca, "proxy-1")
 	p2Cert, p2Key := certFor(t, ca, "proxy-2")
-	p1Server, _ := tunnel.ServerTLS(p1Cert, p1Key, ca.CertPEM)
-	p1Client, _ := tunnel.ClientTLS(p1Cert, p1Key, ca.CertPEM)
-	p2Server, _ := tunnel.ServerTLS(p2Cert, p2Key, ca.CertPEM)
-	p2Client, _ := tunnel.ClientTLS(p2Cert, p2Key, ca.CertPEM)
+	p1Server, _ := transport.ServerTLS(p1Cert, p1Key, ca.CertPEM)
+	p1Client, _ := transport.ClientTLS(p1Cert, p1Key, ca.CertPEM)
+	p2Server, _ := transport.ServerTLS(p2Cert, p2Key, ca.CertPEM)
+	p2Client, _ := transport.ClientTLS(p2Cert, p2Key, ca.CertPEM)
 
 	backendPort := startEcho(t)
 	dir, err := os.MkdirTemp("", "cn")
@@ -39,57 +35,42 @@ func TestReliableSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sockB := filepath.Join(dir, "b.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	endpointKey, err := ecdh.X25519().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signPub, signPriv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	embedPub, embedPriv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrongEndpointPub, _, _ := ed25519.GenerateKey(rand.Reader)
-	wrongEmbedPub, _, _ := ed25519.GenerateKey(rand.Reader)
-	epB := endpoint.New(endpoint.Config{
-		Socket: sockB, SessionPrivateKey: endpointKey.Bytes(), SessionSigningKey: signPriv,
-		EmbedPublicKeys: [][]byte{wrongEmbedPub, embedPub},
-	})
-	go func() { _ = epB.Run(ctx) }()
-	waitFor(t, "endpoint B", func() bool { _, err := os.Stat(sockB); return err == nil })
-
 	pB := proxy.New(proxy.Config{
-		NodeID: 2, ListenAddr: "127.0.0.1:0", EndpointSocket: sockB,
-		ServerTLS: p2Server, ClientTLS: p2Client,
+		NodeID:           2,
+		Listeners:        proxyListeners("quic"),
+		ListenConfigured: true,
+		ServerTLS:        p2Server,
+		ClientTLS:        p2Client,
 	})
 	go func() { _ = pB.Run(ctx) }()
 	waitFor(t, "proxy B", func() bool { return pB.Addr() != "" })
+	startEndpointLeaf(t, ctx, pB, 2, 100, p2Client)
 
 	pA := proxy.New(proxy.Config{
-		NodeID: 1, ListenAddr: "127.0.0.1:0", PeerAddr: pB.Addr(),
-		IngressAddr: "127.0.0.1:0", EndpointSocket: filepath.Join(dir, "unused.sock"),
-		ServerTLS: p1Server, ClientTLS: p1Client,
+		NodeID:           1,
+		Listeners:        proxyListeners("quic", "tcp"),
+		ListenConfigured: true,
+		Peers:            map[uint32]string{2: pB.Addr()},
+		ServerTLS:        p1Server,
+		ClientTLS:        p1Client,
 	})
 	go func() { _ = pA.Run(ctx) }()
-	waitFor(t, "proxy A", func() bool { return pA.IngressAddr() != "" && pA.PeerReady() })
+	waitFor(t, "proxy A", func() bool { return pA.TCPAddr() != "" && pA.PeerReady() })
 
 	sink := session.NewMemorySink()
 	node, err := embed.New(embed.Config{
-		NodeID: 1, ProxyIngress: pA.IngressAddr(), SessionSink: sink,
-		EndpointPublicKey:   endpointKey.PublicKey().Bytes(),
-		EndpointSigningKeys: [][]byte{wrongEndpointPub, signPub},
-		EmbedSigningKey:     embedPriv,
+		NodeID:       1,
+		ProxyIngress: pA.TCPAddr(),
+		TLSClient:    p1Client,
+		SessionSink:  sink,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := node.DialSession(ctx, 2, backendPort, []string{pA.IngressAddr()})
+	conn, err := node.DialSession(ctx, 100, backendPort, []string{pA.TCPAddr()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +100,7 @@ func TestReliableSession(t *testing.T) {
 		_ = c.Close()
 	}()
 
-	resumed, err := node.DialSession(ctx, 2, backendPort, []string{fake.Addr().String(), pA.IngressAddr()})
+	resumed, err := node.DialSession(ctx, 100, backendPort, []string{fake.Addr().String(), pA.TCPAddr()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +116,7 @@ func TestReliableSession(t *testing.T) {
 		t.Fatalf("got %q", out)
 	}
 
-	dual, err := node.DialSession(ctx, 2, backendPort, []string{pA.IngressAddr(), pA.IngressAddr()})
+	dual, err := node.DialSession(ctx, 100, backendPort, []string{pA.TCPAddr(), pA.TCPAddr()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +153,7 @@ func TestReliableSession(t *testing.T) {
 		t.Fatal("no path stats")
 	}
 
-	half, err := node.DialSession(ctx, 2, backendPort, []string{pA.IngressAddr()})
+	half, err := node.DialSession(ctx, 100, backendPort, []string{pA.TCPAddr()})
 	if err != nil {
 		t.Fatal(err)
 	}
