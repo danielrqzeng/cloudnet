@@ -53,3 +53,39 @@ func TestDeliverFrame(t *testing.T) {
 		t.Fatalf("got %q", buf)
 	}
 }
+
+type trackingMux struct {
+	fakeMultiplexed
+	closed bool
+}
+
+func (m *trackingMux) Close() error {
+	m.closed = true
+	return nil
+}
+
+func TestDropEdgeKeepsReplacementLink(t *testing.T) {
+	e := New(Config{})
+	oldLink := &trackingMux{}
+	newLink := &trackingMux{}
+	oldEdge := &edgeLink{addr: "127.0.0.1:18020", id: 300, link: oldLink}
+	newEdge := &edgeLink{addr: "127.0.0.1:18020", id: 300, link: newLink}
+	e.edges[oldEdge.addr] = newEdge
+
+	// An old accept loop finishing after a reconnect must not remove or close
+	// the replacement link that is already serving traffic.
+	e.dropEdge(oldEdge)
+	if e.edges[oldEdge.addr] != newEdge {
+		t.Fatal("old edge cleanup removed replacement link")
+	}
+	if newLink.closed {
+		t.Fatal("old edge cleanup closed replacement link")
+	}
+	e.dropEdge(newEdge)
+	if _, ok := e.edges[oldEdge.addr]; ok {
+		t.Fatal("current edge was not removed")
+	}
+	if !newLink.closed {
+		t.Fatal("current edge should close when dropped")
+	}
+}

@@ -713,6 +713,10 @@ func (p *Proxy) forgetSession(session transport.Session) {
 	p.mu.Lock()
 	for id, link := range p.links {
 		if link == mux {
+			if cancel := p.probeCancels[id]; cancel != nil {
+				cancel()
+				delete(p.probeCancels, id)
+			}
 			delete(p.links, id)
 			delete(p.linkMeta, id)
 			delete(p.edges, id)

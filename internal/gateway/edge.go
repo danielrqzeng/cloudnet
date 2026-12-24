@@ -165,7 +165,7 @@ func (e *Engine) probeEdges(ctx context.Context) {
 			stream, err := el.link.Open(pctx)
 			if err != nil {
 				e.observeEdge(el.id, 0, 1)
-				e.dropEdge(el.addr)
+				e.dropEdge(el)
 				return
 			}
 			start := time.Now()
@@ -277,18 +277,24 @@ func (e *Engine) connectEdge(ctx context.Context, addr string, expect uint32) {
 	go e.acceptEdgeStreams(ctx, el)
 }
 
-func (e *Engine) dropEdge(addr string) {
+func (e *Engine) dropEdge(el *edgeLink) {
+	if el == nil {
+		return
+	}
+	addr := el.addr
 	e.edgeMu.Lock()
-	el := e.edges[addr]
+	current := e.edges[addr]
+	if current != el {
+		e.edgeMu.Unlock()
+		return
+	}
 	delete(e.edges, addr)
 	e.edgeMu.Unlock()
-	if el != nil {
-		_ = el.link.Close()
-	}
+	_ = el.link.Close()
 }
 
 func (e *Engine) acceptEdgeStreams(ctx context.Context, el *edgeLink) {
-	defer e.dropEdge(el.addr)
+	defer e.dropEdge(el)
 	for {
 		stream, err := el.link.AcceptStream(ctx)
 		if err != nil {
