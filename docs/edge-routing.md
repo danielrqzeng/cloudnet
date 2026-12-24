@@ -25,7 +25,7 @@ cloudnet:
   候选地址由代理的 `internalIP`/`externalIP` 与 `internalTraffic` 端口组合，
   内网优先、公网兜底，并用 HelloAck 校验代理节点 ID；
 - 链路是双向的：代理可以在同一条 QUIC 连接上反向打开流，把业务流量送回
-  网关，因此 网关不需要监听公网端口，也不需要被代理直接拨号；
+  网关，因此网关不需要监听公网端口，也不需要被代理直接拨号；
 - 代理在 Hello 中识别 `网关`/`embed`，保存反向流入口，并把该节点作为
   直连叶子加入本地路由图（边权 1，低于绕行代理）；
 - 网关每个业务流从当前可用 EdgeLink 中选择 RTT 最低的一条；
@@ -62,9 +62,17 @@ cloudnet:
 是网内流量的目标而不是中转节点。当前代码先实现 网关的 EdgeLink；
 embed SDK 的常驻多代理链路是后续工作。
 
+## 链路失效与恢复
+
+- 每条 EdgeLink 的探测周期跟随 `ProbeInterval`（默认 30 秒，可由 mgr 热更新）。
+- 网关探测失败时只清理自己持有的那条 EdgeLink。清理按连接对象身份校验：如果同一 peer 已经建立了新的 EdgeLink，旧探测会直接退出，不会删除或关闭新链路。
+- proxy 收到同一节点的新 Hello、清理已关闭的会话/入口链路或 drain 时，会取消旧链路的探测 goroutine，避免旧链路持续写 `loss=1` 覆盖新链路的测量。
+- embed 的控制调用（`LISTEN`/`RENEW`/`RELEASE` 等）最多等待 5 秒；超时会关闭该控制流并清除当前可疑 EdgeLink，下一次操作或续租会重建链路。
+- listener 续租连续失败 3 次或收到 `lease_not_found` 时，embed 会关闭本地 listener；应用重新 `Listen` 即可重新申请 lease。若进程仍在但外部端口不再监听，应优先检查 EdgeLink、控制 token 和 lease 续租。
+
 ## 当前边界
 
-- EdgeLink 每 5 秒发送 PING 并更新 RTT，按 RTT 排序选择接入代理；尚未单独统计丢包率；
+- EdgeLink 按 `ProbeInterval`（默认 30 秒，可由 mgr 热更新）发送 PING 并更新 RTT，按 RTT 排序选择接入代理；尚未单独统计丢包率；
 - 网关只选择接入代理，不做目的节点级全局路由；
 - 代理的下一跳来自本地矩阵图；图未收敛时直接使用到叶子的 EdgeLink；
 - 控制探测（PING/PONG）尚未与业务流做独立队列/优先级，仍共用链路；

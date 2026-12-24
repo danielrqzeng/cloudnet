@@ -262,6 +262,12 @@ Weight = RTTms + Loss × 1000 + Jitter × 0.5 + Cost
 
 draining 的节点会被排除。当前普通业务流的后续路径由首跳 proxy 计算源路由，**网关不逐跳选路**。
 
+### 探测失败与链路恢复
+
+- 每条 EdgeLink 的探测周期跟随 `ProbeInterval`（默认 30 秒，可由 mgr 热更新）；探测失败只清理自己持有的 EdgeLink。如果同一 peer 已经建立了新链路，旧探测不会删除或关闭新链路。
+- proxy 收到同节点新的 Hello、清理旧会话或 drain 时会取消旧链路的探测，避免旧的 `loss=1` 持续覆盖新链路的测量。
+- embed 控制调用最多等待 5 秒；超时会关闭控制流并清除当前可疑 EdgeLink。listener 续租连续失败 3 次或收到 `lease_not_found` 时会关闭本地 listener，应用重新 `Listen` 即可恢复。
+
 ## 3. 路由属性与选路关系
 
 - `from`/`to` 是数值节点 ID。一个边只有在两端都可达时才在这两端有意义；没有对端边时，图中只显示存在的那一侧。

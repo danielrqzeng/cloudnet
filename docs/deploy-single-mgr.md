@@ -173,6 +173,11 @@ node, _ := embed.New(embed.Config{
 
 网关通过 `externalTraffic` 声明服务能力，`mode: listen` 的条目才会启动网关；`mode: capability` 只登记供其他 embed 选择/启用。HTTP、UDP、TCP 业务通过 `Listen`/`DialVia` 等控制请求按能力申请，不依赖独立 endpoint 进程。
 
+控制链路恢复说明：
+
+- embed 控制调用最多等待 5 秒；网关/代理无响应时会关闭该控制流并清除当前可疑 EdgeLink，下一次操作或续租会重建链路。
+- listener 续租连续失败 3 次或收到 `lease_not_found` 时，embed 关闭本地 listener；应用重新 `Listen` 即可恢复。进程仍在但外部端口不监听时，先检查 EdgeLink、控制 token 和 lease 续租。
+
 ---
 
 ## 8. 验证

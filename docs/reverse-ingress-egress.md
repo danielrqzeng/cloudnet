@@ -161,7 +161,9 @@ egressPolicy:
 embed 以独立 `nodeID` 注册到 mgr 控制面，类型为 `embed`，并主动连接一个 proxy。
 proxy 在 Hello 中识别 `embed`，保存反向流入口，并把该节点作为叶子加入路由图。
 
-embed 不监听公网端口；它的 `externalTraffic` 为空。
+embed 可以是业务节点，也可以是网关节点。普通 embed 不监听公网端口；网关 embed
+通过 `externalTraffic[].mode` 区分能力声明（`capability`）和实际监听（`listen`），
+只有在收到 `LISTEN` 并取得 lease 后才绑定外部端口。
 
 ### 4.2 网关的角色
 
@@ -178,6 +180,10 @@ embed --OPEN(TypeControl, DstNode=网关)--> proxy --> 网关
 
 网关处理后在同一条流上返回 `TypeControl` 响应，然后关闭控制流。
 控制流关闭不代表 lease 立即失效；lease 由 TTL 和 `RENEW` 维护。
+
+- 控制调用在 embed 侧最多等待 5 秒；超时会关闭该控制流并清除当前可疑 EdgeLink，下一次操作或续租会重建链路。
+- 控制流打开或读写失败也会触发同样的链路清理，避免续租循环被失效链路永久阻塞。
+- `RENEW` 连续失败 3 次或返回 `lease_not_found` 时，embed 会关闭本地 listener，避免保留已经失效的端口租约。
 
 ## 5. 控制协议
 
