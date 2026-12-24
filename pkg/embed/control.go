@@ -443,9 +443,15 @@ func (n *Node) control(ctx context.Context, req tunnel.ControlRequest) (tunnel.C
 	defer cancel()
 	stream, err := link.Open(cctx)
 	if err != nil {
+		n.clearLink(link)
 		return tunnel.ControlResponse{}, err
 	}
 	defer stream.Close()
+	// tunnel.ReadFrame cannot observe a context deadline by itself. If the
+	// gateway (or a proxy on the way to it) stops answering, close the stream
+	// when the call times out so the lease renewal loop cannot block forever.
+	stopClose := context.AfterFunc(cctx, func() { _ = stream.Close() })
+	defer stopClose()
 	payload, err := tunnel.EncodeControl(req)
 	if err != nil {
 		return tunnel.ControlResponse{}, err
@@ -459,10 +465,12 @@ func (n *Node) control(ctx context.Context, req tunnel.ControlRequest) (tunnel.C
 		Session: 1,
 		Payload: payload,
 	}); err != nil {
+		n.clearLink(link)
 		return tunnel.ControlResponse{}, err
 	}
 	f, err := tunnel.ReadFrame(stream)
 	if err != nil {
+		n.clearLink(link)
 		return tunnel.ControlResponse{}, err
 	}
 	if f.Type != tunnel.TypeControl {
