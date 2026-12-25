@@ -209,7 +209,7 @@ func serve() error {
 	}
 	srv.SetRevocations(mgr.NewControlRevocations(controlStore))
 	if tokenNode := viper.GetString("issueTokenFor"); tokenNode != "" {
-		tok, err := tokens.Issue(tokenNode, nil, time.Hour)
+		tok, err := tokens.Issue(tokenNode, time.Hour)
 		if err != nil {
 			return err
 		}

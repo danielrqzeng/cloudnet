@@ -61,7 +61,7 @@ func (s *Server) sessionNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	names := make(map[uint32]string)
-	if nodes, err := s.store.ListNodes(r.Context(), nil); err == nil {
+	if nodes, err := s.store.ListNodes(r.Context()); err == nil {
 		for _, n := range nodes {
 			if n.Index != 0 && n.ID != "" {
 				names[n.Index] = n.ID

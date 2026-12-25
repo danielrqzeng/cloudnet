@@ -10,10 +10,9 @@ import (
 	"github.com/danielrqzeng/cloudnet/internal/model"
 )
 
-func testNode(id string, labels map[string]string) model.NodeRegistration {
+func testNode(id string) model.NodeRegistration {
 	return model.NodeRegistration{
-		ID:     id,
-		Labels: labels,
+		ID: id,
 		Inner: model.Inner{
 			Scheme:       "quic",
 			ExternalAddr: "1.2.3.4:4433",
@@ -24,10 +23,10 @@ func testNode(id string, labels map[string]string) model.NodeRegistration {
 func TestMemoryPutGetList(t *testing.T) {
 	ctx := context.Background()
 	s := NewMemory()
-	if err := s.PutNode(ctx, testNode("a", map[string]string{"region": "hk"})); err != nil {
+	if err := s.PutNode(ctx, testNode("a")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutNode(ctx, testNode("b", map[string]string{"region": "deu"})); err != nil {
+	if err := s.PutNode(ctx, testNode("b")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -36,14 +35,9 @@ func TestMemoryPutGetList(t *testing.T) {
 		t.Fatalf("get: %+v %v", got, err)
 	}
 
-	all, err := s.ListNodes(ctx, nil)
+	all, err := s.ListNodes(ctx)
 	if err != nil || len(all) != 2 || all[0].ID != "a" || all[1].ID != "b" {
 		t.Fatalf("list all: %+v %v", all, err)
-	}
-
-	hk, err := s.ListNodes(ctx, map[string]string{"region": "hk"})
-	if err != nil || len(hk) != 1 || hk[0].ID != "a" {
-		t.Fatalf("list hk: %+v %v", hk, err)
 	}
 }
 
@@ -57,7 +51,7 @@ func TestMemoryNotFoundAndDelete(t *testing.T) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
 
-	if err := s.PutNode(ctx, testNode("a", nil)); err != nil {
+	if err := s.PutNode(ctx, testNode("a")); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteNode(ctx, "a"); err != nil {

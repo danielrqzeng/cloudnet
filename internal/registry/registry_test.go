@@ -16,7 +16,7 @@ func TestMemoryWatchNodes(t *testing.T) {
 	if err := r.PutNode(ctx, model.NodeRegistration{ID: "a", Index: 1}); err != nil {
 		t.Fatal(err)
 	}
-	ch, err := r.WatchNodes(ctx, nil)
+	ch, err := r.WatchNodes(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

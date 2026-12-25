@@ -72,13 +72,13 @@ Go 1.22 ServeMux 必须把概览注册为精确模式 `GET /cloudnet/mgr/{$}`，
 | `/cloudnet/mgr/api/v1/auth/login` | `POST /api/v1/login` | `username`, `password` |
 | `/cloudnet/mgr/api/v1/auth/logout` | `POST /api/v1/logout` | `{}` |
 | `/cloudnet/mgr/api/v1/auth/me` | `GET /api/v1/me` | `{}` |
-| `/cloudnet/mgr/api/v1/nodes/list` | `GET /api/v1/nodes` | `labels?`（字符串数组，沿用原 `label` 过滤语义） |
+| `/cloudnet/mgr/api/v1/nodes/list` | `GET /api/v1/nodes` | `{}` |
 | `/cloudnet/mgr/api/v1/nodes/get` | `GET /api/v1/nodes/{id}` | `node`（节点名或数字 index） |
 | `/cloudnet/mgr/api/v1/nodes/update` | `PUT /api/v1/nodes/{id}` | 节点注册对象（含 `id`，其余字段同原请求体） |
 | `/cloudnet/mgr/api/v1/nodes/drain` | `POST /api/v1/nodes/{id}/drain` | `node`, `grace_seconds?`（默认 300） |
 | `/cloudnet/mgr/api/v1/nodes/drain-status` | `GET /api/v1/nodes/{id}/drain` | `node` |
 | `/cloudnet/mgr/api/v1/nodes/undrain` | `DELETE /api/v1/nodes/{id}/drain` | `node` |
-| `/cloudnet/mgr/api/v1/join-tokens/create` | `POST /api/v1/join-tokens` | `node_id`, `ttl_seconds?`, `labels?` |
+| `/cloudnet/mgr/api/v1/join-tokens/create` | `POST /api/v1/join-tokens` | `node_id`, `ttl_seconds?` |
 | `/cloudnet/mgr/api/v1/config/get` | `GET /api/v1/config/{key}` | `key` |
 | `/cloudnet/mgr/api/v1/config/set` | `PUT /api/v1/config/{key}` | `key`, `value` |
 | `/cloudnet/mgr/api/v1/config/delete` | `DELETE /api/v1/config/{key}` | `key` |

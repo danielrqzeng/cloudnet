@@ -9,10 +9,6 @@ import (
 func validRegistration() NodeRegistration {
 	return NodeRegistration{
 		ID: "ep-hk-01",
-		Labels: map[string]string{
-			"region": "hk",
-			"env":    "prod",
-		},
 		Inner: Inner{
 			Scheme:       "quic",
 			ExternalAddr: "1.2.3.4:4433",
@@ -93,19 +89,6 @@ func TestValidateRejectsBadInput(t *testing.T) {
 				t.Fatal("expected validation error")
 			}
 		})
-	}
-}
-
-func TestMatchLabels(t *testing.T) {
-	r := validRegistration()
-	if !r.MatchLabels(map[string]string{"region": "hk"}) {
-		t.Fatal("expected match")
-	}
-	if r.MatchLabels(map[string]string{"region": "deu"}) {
-		t.Fatal("expected no match")
-	}
-	if !r.MatchLabels(nil) {
-		t.Fatal("empty filter should match")
 	}
 }
 

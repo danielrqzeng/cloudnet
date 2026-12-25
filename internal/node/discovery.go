@@ -17,7 +17,6 @@ import (
 type Discovery struct {
 	registry      registry.Registry
 	self          uint32
-	selfLabels    map[string]string
 	add           func(index uint32, addr string)
 	addCandidates func(index uint32, cands []proxy.Candidate)
 	remove        func(index uint32)
@@ -35,16 +34,15 @@ func NewDiscovery(reg registry.Registry, self uint32, add func(uint32, string)) 
 }
 
 // NewDiscoveryCandidates 启用私网优先的候选地址选择。
-func NewDiscoveryCandidates(reg registry.Registry, self uint32, selfLabels map[string]string, add func(uint32, []proxy.Candidate)) *Discovery {
-	return NewDiscoveryCandidatesWithRemove(reg, self, selfLabels, add, nil)
+func NewDiscoveryCandidates(reg registry.Registry, self uint32, add func(uint32, []proxy.Candidate)) *Discovery {
+	return NewDiscoveryCandidatesWithRemove(reg, self, add, nil)
 }
 
 // NewDiscoveryCandidatesWithRemove 创建一个带删除回调的候选地址监听器。
-func NewDiscoveryCandidatesWithRemove(reg registry.Registry, self uint32, selfLabels map[string]string, add func(uint32, []proxy.Candidate), remove func(uint32)) *Discovery {
+func NewDiscoveryCandidatesWithRemove(reg registry.Registry, self uint32, add func(uint32, []proxy.Candidate), remove func(uint32)) *Discovery {
 	return &Discovery{
 		registry:      reg,
 		self:          self,
-		selfLabels:    selfLabels,
 		addCandidates: add,
 		remove:        remove,
 		known:         make(map[string]uint32),
@@ -53,7 +51,7 @@ func NewDiscoveryCandidatesWithRemove(reg registry.Registry, self uint32, selfLa
 
 // Run 消费注册表快照和后续变化，直到 ctx 被取消。
 func (d *Discovery) Run(ctx context.Context) {
-	events, err := d.registry.WatchNodes(ctx, nil)
+	events, err := d.registry.WatchNodes(ctx)
 	if err != nil {
 		return
 	}
@@ -101,17 +99,8 @@ func (d *Discovery) applyOne(r model.NodeRegistration) {
 		r.ExternalIP == "" && r.InternalIP == "" && len(r.Access) == 0 {
 		return
 	}
-	peerLabels := r.Labels
-	if r.Region != "" && peerLabels["region"] == "" {
-		peerLabels = copyLabels(peerLabels)
-		peerLabels["region"] = r.Region
-	}
-	if !d.allow(peerLabels) {
-		return
-	}
-	r.Labels = peerLabels
 	if d.addCandidates != nil {
-		cands := candidatesFor(d.selfLabels, r)
+		cands := candidatesFor(r)
 		if len(cands) > 0 {
 			d.addCandidates(r.Index, cands)
 		}
@@ -120,42 +109,13 @@ func (d *Discovery) applyOne(r model.NodeRegistration) {
 	d.add(r.Index, r.Inner.ExternalAddr)
 }
 
-func (d *Discovery) allow(peerLabels map[string]string) bool {
-	// 未配置 region：保留旧的全连接行为。
-	if d.selfLabels["region"] == "" {
-		return true
-	}
-	if sameRegion(d.selfLabels, peerLabels) {
-		return true
-	}
-	return peerLabels["transit"] == "true"
-}
-
-func sameRegion(a, b map[string]string) bool {
-	if a["region"] == "" || b["region"] == "" {
-		return false
-	}
-	if a["provider"] != "" && b["provider"] != "" && a["provider"] != b["provider"] {
-		return false
-	}
-	return a["region"] == b["region"]
-}
-
 // accessCandidates 按 internalTraffic 的协议和端口范围生成候选地址。
 // 内网 IP 先试，公网 IP 后试；同一地址不会重复加入。
-func accessCandidates(selfLabels map[string]string, reg model.NodeRegistration) []proxy.Candidate {
+func accessCandidates(reg model.NodeRegistration) []proxy.Candidate {
 	if len(reg.Access) == 0 || (reg.InternalIP == "" && reg.ExternalIP == "") {
 		return nil
 	}
-	// 只有明确属于不同 provider/region/network 时才跳过内网地址；
-	// 未配置这些标签时仍然优先尝试内网 IP，连不上再走公网。
 	useInternal := reg.InternalIP != ""
-	for _, k := range []string{"provider", "region", "network"} {
-		if selfLabels[k] != "" && reg.Labels[k] != "" && selfLabels[k] != reg.Labels[k] {
-			useInternal = false
-			break
-		}
-	}
 	var out []proxy.Candidate
 	seen := make(map[string]struct{})
 	add := func(protocol, ip, scope string, port uint16, cost float64) {
@@ -196,13 +156,13 @@ func accessCandidates(selfLabels map[string]string, reg model.NodeRegistration) 
 	return out
 }
 
-func candidatesFor(selfLabels map[string]string, reg model.NodeRegistration) []proxy.Candidate {
+func candidatesFor(reg model.NodeRegistration) []proxy.Candidate {
 	// 新注册记录把连接方式写在 Access 中，地址由 IP 和协议端口拼成：
 	// 内网地址优先，公网地址兜底。旧记录没有 Access 时才回退到 Inner。
-	if cands := accessCandidates(selfLabels, reg); len(cands) > 0 {
+	if cands := accessCandidates(reg); len(cands) > 0 {
 		return cands
 	}
-	transports := transportsFor(reg.Labels["transports"])
+	transports := legacyTransports(reg)
 	var allowed []string
 	for _, tr := range transports {
 		if reg.AllowsInbound(tr) {
@@ -237,11 +197,11 @@ func candidatesFor(selfLabels map[string]string, reg model.NodeRegistration) []p
 			})
 		}
 	}
-	if reg.Inner.InternalAddr != "" && sameNetwork(selfLabels, reg.Labels) {
+	if reg.Inner.InternalAddr != "" {
 		add(reg.Inner.InternalAddr, "private", 0)
 	}
 	add(reg.Inner.ExternalAddr, "public", 1)
-	if wsAllowed && reg.Inner.WSInternalAddr != "" && sameNetwork(selfLabels, reg.Labels) {
+	if wsAllowed && reg.Inner.WSInternalAddr != "" {
 		out = append(out, proxy.Candidate{
 			Addr:      reg.Inner.WSInternalAddr,
 			Scope:     "private",
@@ -260,21 +220,23 @@ func candidatesFor(selfLabels map[string]string, reg model.NodeRegistration) []p
 	return out
 }
 
-func transportsFor(label string) []string {
+func legacyTransports(reg model.NodeRegistration) []string {
 	hasQ, hasT, hasWS := false, false, false
-	for _, part := range strings.Split(label, ",") {
-		switch strings.TrimSpace(part) {
-		case types.TransportQUIC:
+	switch strings.ToLower(reg.Inner.Scheme) {
+	case types.TransportQUIC:
+		hasQ = true
+	case types.TransportTCP:
+		hasT = true
+	case types.TransportWS:
+		hasWS = true
+	}
+	if !hasQ && !hasT && !hasWS {
+		if reg.Inner.ExternalAddr != "" || reg.Inner.InternalAddr != "" {
 			hasQ = true
-		case types.TransportTCP:
-			hasT = true
-		case types.TransportBoth:
-			hasQ, hasT = true, true
-		case types.TransportAll:
-			hasQ, hasT, hasWS = true, true, true
-		case types.TransportWS:
-			hasWS = true
 		}
+	}
+	if reg.Inner.WSExternalAddr != "" || reg.Inner.WSInternalAddr != "" {
+		hasWS = true
 	}
 	var out []string
 	if hasQ {
@@ -288,24 +250,6 @@ func transportsFor(label string) []string {
 	}
 	if len(out) == 0 {
 		return []string{types.TransportQUIC}
-	}
-	return out
-}
-
-func sameNetwork(a, b map[string]string) bool {
-	for _, k := range []string{"provider", "region", "network"} {
-		if a[k] == "" || a[k] != b[k] {
-			return false
-		}
-	}
-	return true
-}
-
-// copyLabels 返回标签 map 的浅拷贝，避免修改注册表反序列化结果。
-func copyLabels(in map[string]string) map[string]string {
-	out := make(map[string]string, len(in)+1)
-	for k, v := range in {
-		out[k] = v
 	}
 	return out
 }

@@ -130,7 +130,6 @@ async function showNode(id){
     add('Internal Addr',inner.internal_addr);
     add('Service',(n.service||[]).length?n.service:null);
     add('Access',(n.access||[]).length?n.access:null);
-    add('Labels',n.labels&&Object.keys(n.labels).length?n.labels:null);
     document.getElementById('node-detail-title').textContent=id+' 详情';
     document.getElementById('node-detail-body').innerHTML='<table>'+rows.join('')+'</table>';
     document.getElementById('node-detail').hidden=false;

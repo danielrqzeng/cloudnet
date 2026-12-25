@@ -45,30 +45,11 @@ func (r *Registry) GetNode(_ context.Context, id string) (model.NodeRegistration
 	return model.NodeRegistration{}, registry.ErrNotFound
 }
 
-func (r *Registry) ListNodes(_ context.Context, labels map[string]string) ([]model.NodeRegistration, error) {
-	all := r.c.Nodes()
-	if len(labels) == 0 {
-		return all, nil
-	}
-	out := make([]model.NodeRegistration, 0, len(all))
-	for _, n := range all {
-		if matchLabels(n.Labels, labels) {
-			out = append(out, n)
-		}
-	}
-	return out, nil
+func (r *Registry) ListNodes(_ context.Context) ([]model.NodeRegistration, error) {
+	return r.c.Nodes(), nil
 }
 
-func matchLabels(have, want map[string]string) bool {
-	for k, v := range want {
-		if have[k] != v {
-			return false
-		}
-	}
-	return true
-}
-
-func (r *Registry) WatchNodes(ctx context.Context, labels map[string]string) (<-chan registry.NodeEvent, error) {
+func (r *Registry) WatchNodes(ctx context.Context) (<-chan registry.NodeEvent, error) {
 	ch := make(chan registry.NodeEvent, 16)
 	go func() {
 		defer close(ch)
@@ -84,9 +65,6 @@ func (r *Registry) WatchNodes(ctx context.Context, labels map[string]string) (<-
 		tick := func() bool {
 			snap := make(map[string]model.NodeRegistration)
 			for _, n := range r.c.Nodes() {
-				if len(labels) > 0 && !matchLabels(n.Labels, labels) {
-					continue
-				}
 				snap[n.ID] = n
 			}
 			for id, n := range snap {

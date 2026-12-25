@@ -48,7 +48,7 @@ func TestJoinWritesCertificates(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	token, err := tokens.Issue("node-a", nil, time.Minute)
+	token, err := tokens.Issue("node-a", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestJoinTLS(t *testing.T) {
 	ts := httptest.NewTLSServer(srv.Handler())
 	defer ts.Close()
 
-	token, err := tokens.Issue("node-tls", nil, time.Minute)
+	token, err := tokens.Issue("node-tls", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

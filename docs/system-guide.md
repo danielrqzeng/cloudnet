@@ -121,7 +121,6 @@ Redis presence：在线租约，默认约 45 秒未心跳即从拓扑/选路中�
 | `type` | `mgr` / `proxy` / `embed` | 角色；embed 不能伪装成 proxy |
 | `region` | 地域标签，如 `hkg` | 环境相关，embed 不填写 |
 | `external_ip` / `internal_ip` | 公网/内网 IP | proxy/mgr 用于生成拨号地址；embed 不填写 |
-| `labels` | 额外发现标签 | 用于发现过滤，可为空 |
 | `inner.scheme` | 底层传输：`quic` / `tcp` / `ws` | 节点实际使用的拨号协议 |
 | `inner.external_addr` / `inner.internal_addr` | 供其他节点拨号的地址 | 用 IP + 对应 `internalTraffic` 端口推导；通配地址不发布 |
 | `inner.ws_external_addr` / `inner.ws_internal_addr` | WebSocket 地址（可选） | 配置了 ws 时出现 |

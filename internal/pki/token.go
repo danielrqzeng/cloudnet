@@ -19,7 +19,7 @@ var (
 
 // JoinTokens 签发并消费一次性加入令牌。
 type JoinTokens interface {
-	Issue(nodeID string, labels map[string]string, ttl time.Duration) (string, error)
+	Issue(nodeID string, ttl time.Duration) (string, error)
 	Consume(raw, nodeID string) error
 }
 
@@ -39,19 +39,17 @@ func NewTokenStore(secret []byte) *TokenStore {
 }
 
 type joinClaims struct {
-	Labels map[string]string `json:"labels,omitempty"`
 	jwt.RegisteredClaims
 }
 
 // Issue 创建一个绑定到 nodeID 的一次性 JWT。
-func (s *TokenStore) Issue(nodeID string, labels map[string]string, ttl time.Duration) (string, error) {
+func (s *TokenStore) Issue(nodeID string, ttl time.Duration) (string, error) {
 	jti, err := randomID()
 	if err != nil {
 		return "", err
 	}
 	now := time.Now()
 	claims := joinClaims{
-		Labels: labels,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        jti,
 			Subject:   nodeID,

@@ -124,8 +124,7 @@ func TestPutAndListNodes(t *testing.T) {
 	defer ts.Close()
 
 	n := model.NodeRegistration{
-		ID:     "ep-hk-01",
-		Labels: map[string]string{"region": "hk"},
+		ID: "ep-hk-01",
 		Inner: model.Inner{
 			Scheme:       "quic",
 			ExternalAddr: "1.2.3.4:4433",
@@ -136,7 +135,7 @@ func TestPutAndListNodes(t *testing.T) {
 		t.Fatalf("put status %d", resp.StatusCode)
 	}
 	resp.Body.Close()
-	resp = doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/nodes/list", "", map[string]any{"labels": []string{"region=hk"}})
+	resp = doAPI(t, ts.URL+"/cloudnet/mgr/api/v1/nodes/list", "", map[string]any{})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("list status %d", resp.StatusCode)
 	}

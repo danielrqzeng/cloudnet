@@ -49,7 +49,7 @@
 - 单一节点列表；节点名、类型、角色、ID、内网地址、网关能力、状态、操作、详情。
 - embed 网关显示“网关”和入口服务能力；普通 embed 显示服务节点。
 - 仅 proxy 和 embed 网关允许下线/取消下线；mgr 不可下线。
-- 详情展示注册状态、Inner、Service、Access、Labels。
+- 详情展示注册状态、Inner、Service、Access。
 
 ### 拓扑
 

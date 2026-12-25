@@ -372,7 +372,7 @@ cloudnet:
 - 旧字段 `transport`、`preferTransport`、`passive`、`wsListen`、`wsExternal`、
   `wsInternal`、`internal`、`transit` 已删除，严格 YAML 会直接拒绝；
 - 只主动拨号的 proxy 只声明 `direction: out`，不启动监听；
-- 跨区域中转通过标签 `transit=true` 表达，不再使用独立布尔字段；
+- `region` 仅作位置元数据，不参与发现或选路；
 - proxy 不再有 `peer`、`ingress`、`网关Socket`：对端和客户端都通过控制面发现，
   数据面统一走对方 `internalTraffic` 的监听；proxy 之间自动建链，embed 直接连接
   proxy 的 `internalTraffic`，没有本地 Unix socket 投递通道。

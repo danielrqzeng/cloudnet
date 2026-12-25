@@ -103,7 +103,7 @@ func requestIDOf(r *http.Request) string
   - mgr 用户 API：spec §3.3 的 auth/login、auth/logout、auth/me、nodes/list、nodes/get、nodes/update、nodes/drain、nodes/drain-status、nodes/undrain、join-tokens/create、config/get/set/delete、topology/get、topology/markdown、traffic/query、traffic/flow、sessions/stat、sessions/nodes、sessions/list、sessions/get、certificates/revoke。全部 POST。
   - 删除旧的 mgr 用户 API 路由、旧页面/静态资产/`/login`、旧 health 路由；未知 `/cloudnet/mgr/...` 404。
   - `httpgw` 的保留 health 改为 `GET /cloudnet/system/healthz`，保留 `ok` 文本。
-- Handler 参数全部从信封 `data` 读取：`labels []string`、`node string`、`data` 为 NodeRegistration、`grace_seconds`、`key`/`value`、`day`/`hour`/`timezone`、`window`、`from`/`to`/`type`、`session_id` 字符串等。`topology/markdown` 返回 `{"markdown":"..."}`；不再直接写原始 Markdown。
+- Handler 参数全部从信封 `data` 读取：`node string`、`data` 为 NodeRegistration、`grace_seconds`、`key`/`value`、`day`/`hour`/`timezone`、`window`、`from`/`to`/`type`、`session_id` 字符串等。`topology/markdown` 返回 `{"markdown":"..."}`；不再直接写原始 Markdown。
 - 页面/JS：新增共享 `api.js` 导出 `window.mgrAPI(path, data, opts)`：生成 request 信封、POST `/cloudnet/mgr/api/v1/` + path、`credentials:'same-origin'`、401 跳新登录页、解析信封并在 `code!=0` 时抛 `Error(msg)`。登录页**不要**调用 `mgrAPI`（否则 401 会刷新登录页）：保留自己的 fetch 到 `/cloudnet/mgr/api/v1/auth/login`，解析 `data.redirect` 并显示 `data/msg` 错误。
 - 所有页面内联脚本/三份 assets 改用 `mgrAPI`，路径按 spec §3.3；页面导航、`href`、assets、登录跳转全改 `/cloudnet/mgr/...`；拓扑 Markdown 按钮用 `mgrAPI('topology/markdown',{})` + Blob 下载，不再 `<a href>` 直链。保留页面 GET 参数（`?fullscreen=1`、`?session=` 等）。
 - `ctl.go` 的用户 API 命令改 POST 信封；`ctl crl` 在 Task 3 迁移为公开节点接口，不要在 Task 2 给它编造 mgr CRL 路径。

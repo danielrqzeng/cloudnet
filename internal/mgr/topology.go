@@ -121,7 +121,7 @@ func (s *Server) topologySnapshot(ctx context.Context) (topologySnapshot, error)
 	if err != nil {
 		return topologySnapshot{}, err
 	}
-	nodes, err := s.store.ListNodes(ctx, nil)
+	nodes, err := s.store.ListNodes(ctx)
 	if err != nil {
 		return topologySnapshot{}, err
 	}

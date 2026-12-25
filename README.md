@@ -107,17 +107,14 @@ embed 网关为每个代理建立一条常驻 QUIC `EdgeLink`，按当前 RTT �
 
 ## 多地址与内网优先
 
-节点用 `internalIP` 和 labels 声明私网地址与位置：
+节点用 `internalIP` / `externalIP` 声明私网、公网地址：
 
 ```yaml
 internalIP: "10.0.0.11"
-label:
-  - "provider=aliyun"
-  - "region=cn-hangzhou"
-  - "network=vpc-1"
+externalIP: "203.0.113.10"
 ```
 
-Discovery 对同 `provider+region+network` 的节点优先生成 private 候选，失败回退 public；矩阵 cost 中 private=0、public=1。
+Discovery 为声明了 `internalTraffic` 的 proxy 生成候选：有 `internalIP` 时先试 private，失败再试 public；矩阵 cost 中 private=0、public=1。
 
 proxy 的监听方式不再由 `transport`、`preferTransport`、`passive`、`wsListen` 等字段决定，而是全部来自 `cloudnet.internalTraffic`：
 
@@ -149,26 +146,15 @@ cloudnet:
 - `direction: in`/`both` 会为 `ports` 范围内的每个端口启动监听，`out` 只声明主动连出、不监听；
 - `bindIP` 属于该条 `internalTraffic`，只影响本机绑定地址，不上报控制面；
 - 对端从控制面同步的 `access` 读取协议和端口，按 `internalIP` → `externalIP` 组合候选地址；
-- 不需要监听的节点可以只写一条 `direction: out`，用于只主动拨号的场景；
-- `transports` 标签由 `internalTraffic` 自动推导，不再需要手工设置。
+- 不需要监听的节点可以只写一条 `direction: out`，用于只主动拨号的场景。
 
-## 区域接入
+## 节点发现
 
-节点仍按 `region` 组织，跨区域锚点通过标签声明：
-
-```yaml
-region: "sg"
-label:
-  - "transit=true"
-  - "provider=aliyun"
-  - "network=vpc-sg"
-```
-
-- 同 region：互连；
-- 跨 region：只连 `transit=true` 的锚点；
-- 没有 region 时保持旧的“连接所有节点”行为；
+- 所有注册为 proxy 且有可用地址的节点都参与数据面发现，不按 region 或标签过滤；
+- 节点按 `internalTraffic` 生成候选地址，`internalIP` 优先、`externalIP` 回退；
+- `region` 只作为节点位置元数据，不参与候选过滤；
 - presence 过期或节点移除后会触发 `RemovePeer`，不再保留死节点；
-- 入口算路时如果下一跳不可用，会跳过该节点并在 3 次内选备选路径（`TestPathFailoverSkipsUnavailableHop`）。
+- 入口算路时如果下一跳不可用，会跳过该节点并选备选路径（`TestPathFailoverSkipsUnavailableHop`）。
 
 ## 节点注册与访问能力
 

@@ -16,7 +16,7 @@ type JoinTokenClaims struct {
 }
 
 // SignJoinToken issues a join JWT with the same claims as TokenStore.
-func SignJoinToken(secret []byte, nodeID string, labels map[string]string, ttl time.Duration) (token, jti string, expiresAt int64, err error) {
+func SignJoinToken(secret []byte, nodeID string, ttl time.Duration) (token, jti string, expiresAt int64, err error) {
 	jti, err = randomID()
 	if err != nil {
 		return "", "", 0, err
@@ -24,7 +24,6 @@ func SignJoinToken(secret []byte, nodeID string, labels map[string]string, ttl t
 	now := time.Now()
 	expiresAt = now.Add(ttl).Unix()
 	claims := joinClaims{
-		Labels: labels,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        jti,
 			Subject:   nodeID,

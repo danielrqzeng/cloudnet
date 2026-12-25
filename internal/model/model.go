@@ -30,8 +30,6 @@ type NodeRegistration struct {
 	// ExternalIP 和 InternalIP 是节点的公网/内网 IP。
 	ExternalIP string `json:"external_ip,omitempty"`
 	InternalIP string `json:"internal_ip,omitempty"`
-	// Labels 是用于发现过滤的额外标签。
-	Labels map[string]string `json:"labels,omitempty"`
 	// Inner 是覆盖网络链路的底层连通信息。
 	Inner Inner `json:"inner"`
 	// Service 是本节点声明的网外网络能力；YAML 中对应 cloudnet.externalTraffic。
@@ -176,16 +174,6 @@ func (r NodeRegistration) AllowsInbound(protocol string) bool {
 		}
 	}
 	return false
-}
-
-// MatchLabels 报告过滤器中的每个键/值是否都存在。
-func (r NodeRegistration) MatchLabels(filter map[string]string) bool {
-	for k, v := range filter {
-		if r.Labels[k] != v {
-			return false
-		}
-	}
-	return true
 }
 
 // NormalizeScheme 规范化传输方式名称。

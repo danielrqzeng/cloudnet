@@ -42,12 +42,11 @@ func TestProxyRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	labels := map[string]string{"transports": "quic"}
-	reg, err := proxyRegistration(listeners, access, services, labels)
+	reg, err := proxyRegistration(listeners, access, services)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reg.Type != "proxy" || reg.Region != "hkg" || reg.Labels["region"] != "hkg" {
+	if reg.Type != "proxy" || reg.Region != "hkg" {
 		t.Fatalf("unexpected identity: %+v", reg)
 	}
 	if reg.Inner.Scheme != "quic" || reg.Inner.ExternalAddr != "203.0.113.1:4433" || reg.Inner.InternalAddr != "10.0.0.1:4433" {
@@ -98,7 +97,7 @@ func TestProxyRegistrationMultipleListeners(t *testing.T) {
 	if len(listeners) != 4 {
 		t.Fatalf("want 4 listeners, got %+v", listeners)
 	}
-	reg, err := proxyRegistration(listeners, access, nil, map[string]string{})
+	reg, err := proxyRegistration(listeners, access, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,12 +121,12 @@ func TestProxyRegistrationRejectsWrongType(t *testing.T) {
 	proxyConfig(1, access, nil)
 	viper.Set("nodeType", "embed")
 	listeners, _ := traffic.Listeners(access)
-	if _, err := proxyRegistration(listeners, access, nil, map[string]string{}); err == nil {
+	if _, err := proxyRegistration(listeners, access, nil); err == nil {
 		t.Fatal("expected wrong node type error")
 	}
 	proxyConfig(1, access, nil)
 	listeners, _ = traffic.Listeners(access)
-	if _, err := proxyRegistration(listeners, access, nil, map[string]string{}); err == nil {
+	if _, err := proxyRegistration(listeners, access, nil); err == nil {
 		t.Fatal("expected missing advertised address error")
 	}
 }
@@ -164,7 +163,7 @@ func TestExampleConfigParses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := proxyRegistration(listeners, access, services, map[string]string{"transports": "quic"}); err != nil {
+	if _, err := proxyRegistration(listeners, access, services); err != nil {
 		t.Fatal(err)
 	}
 }

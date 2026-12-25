@@ -74,7 +74,7 @@ etcd 的 `{prefix}/config/<key>` 只允许下表三个固定 key，不再接受�
 当 embed 使用 etcd 后端（`EtcdEndpoints` 或可提供 registry 的后端）且 `SelfNodeID` 合法时，启动时注册 `{prefix}/nodes/<Name>`：
 
 - `NodeRegistration.ID = Name`，`Index = SelfNodeID`，`Type = embed`；
-- `Inner.Scheme` 使用实际使用的 `ProxyTransport`（默认 `quic`），其余地址、Region、ExternalIP、InternalIP、Labels、Service、Access 保持为空；
+- `Inner.Scheme` 使用实际使用的 `ProxyTransport`（默认 `quic`），其余地址、Region、ExternalIP、InternalIP、Service、Access 保持为空；
 - 注册带 30 秒 lease 和 keepalive；正常 `Close` 主动释放；进程崩溃后由 etcd lease 删除；
 - 如果同名节点已存在且 Index/Type 不同，启动失败并返回明确错误；同一节点重复注册则更新同一记录；
 - 仅注入自定义 KV、没有 registry 的模式不强制注册，但文档说明这种模式不参与节点表。
@@ -87,7 +87,7 @@ etcd 的 `{prefix}/config/<key>` 只允许下表三个固定 key，不再接受�
 
 - 数字节点 ID（`Index`）、名称（`ID`）、类型；
 - 区域、外部/内部 IP、Inner 地址与协议；
-- Service、Access 能力列表和 Labels；
+- Service、Access 能力列表；
 - 当前注册状态。
 
 embed 只显示节点 ID、名称、类型，以及确实存在的字段；空字段不强行渲染成 `-`。节点详情不展示本地 YAML 里的 etcd 密码、TLS 私钥、NTP 等敏感或节点本机内容。

@@ -244,7 +244,7 @@ func TestEmbedRegistersByName(t *testing.T) {
 ```
 
 另加：空 Name 回退 `embed-200`；`Name: "a/b"` 返回错误；同名但不同 Index/Type 返回冲突错误；同一 Index/Type 重复 Claim 更新同一记录并接管 lease；旧 registration Close 不会删除新记录。
-补充测试：`SelfNodeID==0` 且选了显式 Registry 或自有 etcd backend 时必须返回错误；无 backend 且无 KV 的本地模式、以及仅注入自定义 KV 无 Registry 的模式可跳过注册并保持现有 embed/e2e 用例通过；并发两个同名但 Index/Type 不同的 `Claim` 只能一个成功（`ErrNodeClaimed`）；`got.Inner.Scheme == "quic"` 且 Inner 地址、Region、ExternalIP、InternalIP、Labels、Service、Access 为空；`n.Close()` 后 registry 记录消失；注册失败时已打开的 backend 被关闭。Registry 接口新增 `Claim` 后，更新所有测试 fake/实现（含 Memory/Etcd）并运行 `go test ./internal/registry ./pkg/embed`。
+补充测试：`SelfNodeID==0` 且选了显式 Registry 或自有 etcd backend 时必须返回错误；无 backend 且无 KV 的本地模式、以及仅注入自定义 KV 无 Registry 的模式可跳过注册并保持现有 embed/e2e 用例通过；并发两个同名但 Index/Type 不同的 `Claim` 只能一个成功（`ErrNodeClaimed`）；`got.Inner.Scheme == "quic"` 且 Inner 地址、Region、ExternalIP、InternalIP、Service、Access 为空；`n.Close()` 后 registry 记录消失；注册失败时已打开的 backend 被关闭。Registry 接口新增 `Claim` 后，更新所有测试 fake/实现（含 Memory/Etcd）并运行 `go test ./internal/registry ./pkg/embed`。
 
 - [ ] **Step 2: 运行确认失败**
 
@@ -261,7 +261,7 @@ Expected: FAIL，`Config.Name`/`Registry` 和注册逻辑未定义。
   func (n *Node) register(ctx context.Context) error
   ```
 - `New` 在 backend 打开后设置 `cfg.Registry = owned.Registry()`（若调用方未提供）。不要用 GetNode 后 Register 做冲突检查：给 `registry.Registry` 增加原子 `Claim(ctx, model.NodeRegistration, ttl) (Registration, error)`，定义 `ErrNodeClaimed`。语义按 spec 2.2：key 不存在则原子创建；已存在且 Index+Type 相同则原子更新同一记录并接管新 lease/TTL（同一节点重启允许）；Index/Type 不同才返回 `ErrNodeClaimed`。Memory 在锁内检查并更新，并让旧句柄 Close/过期不能删除新记录（token/generation）；Etcd 用 `Grant` 后在 `Txn` 上比较现有 value/ModRevision 后 `Put(..., WithLease(newLeaseID))`，冲突/失败即 revoke 新 lease，旧 lease 不再指向该 key。保留现有 `Register` 语义给 proxy/endpoint/mgr。
-- embed 调 `Claim(n.runCtx, NodeRegistration{ID: name, Index: SelfNodeID, Type: embed, Inner: model.Inner{Scheme: transport}}, 30*time.Second)`；`transport` 为有效 `ProxyTransport`（空默认 `quic`，只允许 quic/tcp/ws），Inner 的四个地址、Region、ExternalIP、InternalIP、Labels、Service、Access 必须为空。不能传启动超时 ctx，必须传 Node 自身 `runCtx`（`Close` 时取消），保存 `registry.Registration` 句柄。`Memory` 是测试/演示后端，TTL 到期不续期；生产 lease 保活由 etcd 的 Registration 负责，测试不要假设 Memory 自动续租。
+- embed 调 `Claim(n.runCtx, NodeRegistration{ID: name, Index: SelfNodeID, Type: embed, Inner: model.Inner{Scheme: transport}}, 30*time.Second)`；`transport` 为有效 `ProxyTransport`（空默认 `quic`，只允许 quic/tcp/ws），Inner 的四个地址、Region、ExternalIP、InternalIP、Service、Access 必须为空。不能传启动超时 ctx，必须传 Node 自身 `runCtx`（`Close` 时取消），保存 `registry.Registration` 句柄。`Memory` 是测试/演示后端，TTL 到期不续期；生产 lease 保活由 etcd 的 Registration 负责，测试不要假设 Memory 自动续租。
 - `Node` 持有 `registration registry.Registration`；`Close` 在其他清理之后、关闭 backend 之前调用 `registration.Close()`；注册失败时 `New` 返回错误并关闭已打开的 backend。
 - 仅注入 KV 且没有 Registry/自有 etcd backend 时不注册，不报错；无 backend/KV/Registry 的本地模式也不注册；`Name` 为空且无注册场景也不生成节点 ID。显式 `Registry` 或自有 backend 且 `SelfNodeID==0` 时失败。
 
@@ -305,7 +305,7 @@ Expected: FAIL，`/api/v1/nodes` 不包含合成节点。
 
 - 不要给 `model.NodeRegistration` 新增响应专用字段；在 `api.go` 定义 `nodeView`，嵌入 `model.NodeRegistration`（JSON 扁平）并加 `Synthetic bool json:"synthetic,omitempty"`、`Registered bool json:"registered"`。在 `topology.go` 复用拓扑节点合成逻辑，生成按 Index 去重列表；`embed` 已注册时使用 registry 记录，不重复追加。
 - `listNodes` 保持现有 `{"nodes": [...], "drains": {...}}` 响应形状（不能改成裸数组，否则现有 dashboard JS 会坏），但 `nodes` 元素改为 `nodeView`；`getNode` 找不到 registry 记录时，用同一合成逻辑按 ID 查找并返回最小字段（`Synthetic:true, Registered:false`）；仍找不到才 404。
-- `pages.go` 每行增加“详情”按钮；点击用 `GET /api/v1/nodes/{id}` 展示：Index、ID、Type、注册状态、Region、ExternalIP、InternalIP、Inner.Scheme/地址、Service、Access、Labels；空字段跳过。合成节点只显示已有字段，不伪造 IP/Region。
+- `pages.go` 每行增加“详情”按钮；点击用 `GET /api/v1/nodes/{id}` 展示：Index、ID、Type、注册状态、Region、ExternalIP、InternalIP、Inner.Scheme/地址、Service、Access；空字段跳过。合成节点只显示已有字段，不伪造 IP/Region。
 - 不改节点 PUT 写入语义，不在 API 中加密钥字段。
 
 - [ ] **Step 4: 运行测试**

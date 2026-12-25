@@ -55,7 +55,7 @@ func (s *Server) trafficNodeTypes(ctx context.Context) map[uint32]string {
 	if s == nil || s.store == nil {
 		return types
 	}
-	if nodes, err := s.store.ListNodes(ctx, nil); err == nil {
+	if nodes, err := s.store.ListNodes(ctx); err == nil {
 		for _, n := range nodes {
 			types[n.Index] = n.Type
 		}

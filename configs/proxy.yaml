@@ -12,11 +12,6 @@ cert: "/etc/cloudnet/node.pem" # 节点证书路径。
 key: "/etc/cloudnet/node-key.pem" # 节点私钥路径。
 ca: "/etc/cloudnet/ca.pem" # 节点 CA 路径。
 
-label: # 写入节点注册的额外节点标签（可选）。
-  - "provider=${CLOUDNET_PROVIDER}"
-  - "region=${CLOUDNET_REGION}"
-  - "network=${CLOUDNET_NETWORK}"
-
 cloudnet: # 云网流量能力：网外流量和网中流量。
   externalTraffic: [] # 网外流量：本代理可代理的入站服务（可选）。
   internalTraffic: # 网中流量：既写入节点 Access，也决定本机启动哪些监听。

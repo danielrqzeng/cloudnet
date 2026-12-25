@@ -48,10 +48,10 @@ type Registry interface {
 
 	PutNode(ctx context.Context, n model.NodeRegistration) error
 	GetNode(ctx context.Context, id string) (model.NodeRegistration, error)
-	ListNodes(ctx context.Context, labels map[string]string) ([]model.NodeRegistration, error)
+	ListNodes(ctx context.Context) ([]model.NodeRegistration, error)
 	DeleteNode(ctx context.Context, id string) error
 
 	// WatchNodes 先发送当前匹配的节点快照，再持续发送变化。
 	// 调用方不需要自己处理 list+watch 的竞态。
-	WatchNodes(ctx context.Context, labels map[string]string) (<-chan NodeEvent, error)
+	WatchNodes(ctx context.Context) (<-chan NodeEvent, error)
 }

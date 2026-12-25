@@ -232,20 +232,7 @@ func runProxy() error {
 		}()
 	}
 
-	// 3. 节点标签：role/transports 用于发现过滤，额外 label 以 key=value 覆盖。
-	labels := map[string]string{"role": types.RoleProxy}
-	if transports := traffic.Protocols(access); len(transports) > 0 {
-		labels["transports"] = strings.Join(transports, ",")
-	}
-	for _, raw := range viper.GetStringSlice("label") {
-		k, val, ok := strings.Cut(raw, "=")
-		if !ok || k == "" {
-			return fmt.Errorf("invalid label %q", raw)
-		}
-		labels[k] = val
-	}
-
-	// 3.1 组装代理配置；mgr 可用时同时开启会话上报。
+	// 3. 组装代理配置。
 	nodeID := viper.GetUint32("nodeID")
 	if nodeID == 0 {
 		return fmt.Errorf("proxy nodeID is required")
@@ -264,7 +251,7 @@ func runProxy() error {
 		PathProbeInterval: probe.DefaultInterval,
 	}
 
-	reg, err := proxyRegistration(listeners, access, services, labels)
+	reg, err := proxyRegistration(listeners, access, services)
 	if err != nil {
 		return fmt.Errorf("node registration: %w", err)
 	}
@@ -310,7 +297,7 @@ func runProxy() error {
 	cfg.Clock = clk
 	p := proxy.New(cfg)
 	p.SetContext(ctx)
-	go node.NewDiscoveryCandidatesWithRemove(control.Registry(), nodeID, labels, p.AddPeerCandidates, p.RemovePeer).Run(ctx)
+	go node.NewDiscoveryCandidatesWithRemove(control.Registry(), nodeID, p.AddPeerCandidates, p.RemovePeer).Run(ctx)
 	if mgrURL := viper.GetString("mgr"); autoRenew && mgrURL != "" {
 		go renew.Run(ctx, renew.Config{
 			MgrURL:      mgrURL,
@@ -352,7 +339,7 @@ func secondsOr(seconds int64, fallback time.Duration) time.Duration {
 
 // proxyRegistration 将代理配置转换为控制面节点注册记录。
 // 监听能力来自 cloudnet.internalTraffic，externalTraffic 只声明可代理的服务。
-func proxyRegistration(listeners []traffic.Listener, access []types.AccessCapability, services []types.ServiceCapability, labels map[string]string) (model.NodeRegistration, error) {
+func proxyRegistration(listeners []traffic.Listener, access []types.AccessCapability, services []types.ServiceCapability) (model.NodeRegistration, error) {
 	// 1. 校验并补全节点身份。
 	nodeID := viper.GetUint32("nodeID")
 	nodeName := viper.GetString("nodeName")
@@ -369,21 +356,12 @@ func proxyRegistration(listeners []traffic.Listener, access []types.AccessCapabi
 	if nodeName == "" {
 		nodeName = fmt.Sprintf("proxy-%d", nodeID)
 	}
-	if labels == nil {
-		labels = map[string]string{}
-	}
 	region := viper.GetString("region")
-	if region == "" {
-		region = labels["region"]
-	}
-	if region != "" && labels["region"] == "" {
-		labels["region"] = region
-	}
 	if len(access) == 0 {
 		return model.NodeRegistration{}, fmt.Errorf("cloudnet.internalTraffic is required")
 	}
 
-	// 2. 合并 region 标签，选取第一个入站监听作为对外通告的 scheme/地址。
+	// 2. 选取第一个入站监听作为对外通告的 scheme/地址。
 	scheme := access[0].Protocol
 	var inbound *traffic.Listener
 	for i := range listeners {
@@ -413,7 +391,6 @@ func proxyRegistration(listeners []traffic.Listener, access []types.AccessCapabi
 		Region:     region,
 		ExternalIP: viper.GetString("externalIP"),
 		InternalIP: viper.GetString("internalIP"),
-		Labels:     labels,
 		Inner:      inner,
 		Service:    services,
 		Access:     access,

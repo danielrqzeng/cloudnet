@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/danielrqzeng/cloudnet/internal/config"
@@ -41,7 +40,6 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 }
 
 type listNodesRequest struct {
-	Labels []string `json:"labels"`
 }
 
 func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
@@ -49,16 +47,7 @@ func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
 	if !s.readAPI(w, r, &in) {
 		return
 	}
-	filter := map[string]string{}
-	for _, raw := range in.Labels {
-		k, v, ok := strings.Cut(raw, "=")
-		if !ok || k == "" {
-			s.apiError(w, r, http.StatusBadRequest, "label must be key=value")
-			return
-		}
-		filter[k] = v
-	}
-	nodes, err := s.store.ListNodes(r.Context(), filter)
+	nodes, err := s.store.ListNodes(r.Context())
 	if err != nil {
 		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
@@ -67,14 +56,12 @@ func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
 	for _, n := range nodes {
 		registered[n.ID] = true
 	}
-	if len(filter) == 0 {
-		edges, err := s.topologyEdges(r.Context())
-		if err != nil {
-			s.apiError(w, r, http.StatusInternalServerError, err.Error())
-			return
-		}
-		nodes = withTopologySyntheticNodes(nodes, edges)
+	edges, err := s.topologyEdges(r.Context())
+	if err != nil {
+		s.apiError(w, r, http.StatusInternalServerError, err.Error())
+		return
 	}
+	nodes = withTopologySyntheticNodes(nodes, edges)
 	presence := s.controlPresence(r.Context())
 	views := make([]nodeView, 0, len(nodes))
 	for _, n := range nodes {
@@ -109,7 +96,7 @@ func (s *Server) getNode(w http.ResponseWriter, r *http.Request) {
 		s.apiData(w, r, nodeView{NodeRegistration: n, Registered: true, Online: &online, Gateway: n.IsGateway(), Service: n.Type == types.NodeTypeEmbed})
 		return
 	}
-	nodes, err := s.store.ListNodes(r.Context(), nil)
+	nodes, err := s.store.ListNodes(r.Context())
 	if err != nil {
 		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return
@@ -159,9 +146,8 @@ func (s *Server) putNode(w http.ResponseWriter, r *http.Request) {
 }
 
 type issueTokenRequest struct {
-	NodeID     string            `json:"node_id"`
-	TTLSeconds int               `json:"ttl_seconds"`
-	Labels     map[string]string `json:"labels"`
+	NodeID     string `json:"node_id"`
+	TTLSeconds int    `json:"ttl_seconds"`
 }
 
 func (s *Server) issueToken(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +163,7 @@ func (s *Server) issueToken(w http.ResponseWriter, r *http.Request) {
 	if ttl <= 0 || ttl > 24*time.Hour {
 		ttl = time.Hour
 	}
-	token, err := s.tokens.Issue(req.NodeID, req.Labels, ttl)
+	token, err := s.tokens.Issue(req.NodeID, ttl)
 	if err != nil {
 		s.apiError(w, r, http.StatusInternalServerError, err.Error())
 		return

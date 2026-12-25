@@ -43,7 +43,7 @@
 
 mgr 使用本地 SQLite（`controlDB`，默认 `{stateDir}/control.db`）保存：
 
-- `nodes`：`id`（可读名，主键）、`index`（UNIQUE）、`type`、`region`、`external_ip`、`internal_ip`、`labels`（JSON）、`inner`（JSON）、`service`/`access`（JSON）、`cert_serial`（当前证书序列号）、`created_at`、`updated_at`、`revoked_at`。节点 join/metadata sync 时 upsert；`index`/`type` 一经首次注册即绑定节点 ID，不能被后续 sync 修改。
+- `nodes`：`id`（可读名，主键）、`index`（UNIQUE）、`type`、`region`、`external_ip`、`internal_ip`、`inner`（JSON）、`service`/`access`（JSON）、`cert_serial`（当前证书序列号）、`created_at`、`updated_at`、`revoked_at`。节点 join/metadata sync 时 upsert；`index`/`type` 一经首次注册即绑定节点 ID，不能被后续 sync 修改。
 - `node_tokens`：`node_id` 主键、`token_hash`（SHA-256，唯一）、`issued_at`、`revoked_at`、`last_used_at`。明文 token 只在签发响应中出现一次。token 记录同时绑定该节点首次注册的 `index/type`（通过 node_id 引用），rotate/rejoin 时替换该行，旧 token 立即失效。
 - `config`：`key` 主键、`value`、`updated_at`；`meta` 表保存 `config_revision`。
 - `commands`：`id`（request ID）主键、`node_id`、`kind`、`params`（JSON，含 N/close_at/exit_at）、`created_at`、`acked_at`、`result`、`expires_at`。

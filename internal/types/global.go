@@ -54,9 +54,6 @@ const (
 
 // 节点角色与密钥包角色。
 const (
-	RoleProxy = "proxy"
-	RoleEmbed = "embed"
-
 	NodeTypeMgr   = "mgr"
 	NodeTypeProxy = "proxy"
 	NodeTypeEmbed = "embed"

@@ -242,7 +242,7 @@ func (r *controlRegistry) GetNode(ctx context.Context, id string) (model.NodeReg
 	return n.Registration, err
 }
 
-func (r *controlRegistry) ListNodes(ctx context.Context, labels map[string]string) ([]model.NodeRegistration, error) {
+func (r *controlRegistry) ListNodes(ctx context.Context) ([]model.NodeRegistration, error) {
 	nodes, err := r.store.Nodes(ctx)
 	if err != nil {
 		return nil, err
@@ -250,34 +250,22 @@ func (r *controlRegistry) ListNodes(ctx context.Context, labels map[string]strin
 	out := make([]model.NodeRegistration, 0, len(nodes))
 	for _, n := range nodes {
 		reg := n.Registration
-		if !labelsMatch(reg, labels) {
-			continue
-		}
 		out = append(out, reg)
 	}
 	return out, nil
-}
-
-func labelsMatch(n model.NodeRegistration, labels map[string]string) bool {
-	for k, v := range labels {
-		if n.Labels[k] != v {
-			return false
-		}
-	}
-	return true
 }
 
 func (r *controlRegistry) DeleteNode(ctx context.Context, id string) error {
 	return r.store.RevokeNode(ctx, id, "")
 }
 
-func (r *controlRegistry) WatchNodes(ctx context.Context, labels map[string]string) (<-chan registry.NodeEvent, error) {
+func (r *controlRegistry) WatchNodes(ctx context.Context) (<-chan registry.NodeEvent, error) {
 	ch := make(chan registry.NodeEvent, 16)
 	go func() {
 		defer close(ch)
 		var seen map[string]model.NodeRegistration
 		refresh := func() {
-			nodes, err := r.ListNodes(ctx, labels)
+			nodes, err := r.ListNodes(ctx)
 			if err != nil {
 				return
 			}
@@ -366,8 +354,8 @@ func NewControlJoinTokens(store *controlstore.Store, secret []byte) pki.JoinToke
 	return newControlJoinTokens(store, secret)
 }
 
-func (t *controlJoinTokens) Issue(nodeID string, labels map[string]string, ttl time.Duration) (string, error) {
-	token, jti, exp, err := pki.SignJoinToken(t.secret, nodeID, labels, ttl)
+func (t *controlJoinTokens) Issue(nodeID string, ttl time.Duration) (string, error) {
+	token, jti, exp, err := pki.SignJoinToken(t.secret, nodeID, ttl)
 	if err != nil {
 		return "", err
 	}

@@ -208,7 +208,7 @@ func (s *Server) nodeByPath(ctx context.Context, raw string) (model.NodeRegistra
 	if err != nil {
 		return model.NodeRegistration{}, false
 	}
-	nodes, err := s.store.ListNodes(ctx, nil)
+	nodes, err := s.store.ListNodes(ctx)
 	if err != nil {
 		return model.NodeRegistration{}, false
 	}

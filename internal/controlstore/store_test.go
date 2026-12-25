@@ -28,7 +28,6 @@ func testRegistration(id string, index uint32, typ string) model.NodeRegistratio
 		Index:      index,
 		Type:       typ,
 		Region:     "hkg",
-		Labels:     map[string]string{"role": "test"},
 		Inner:      model.Inner{Scheme: "quic", ExternalAddr: "127.0.0.1:1"},
 		ExternalIP: "192.0.2.1",
 	}
@@ -181,7 +180,7 @@ func TestPersistenceAcrossReopen(t *testing.T) {
 	if n.CertSerial != "serial-proxy" || n.CreatedAt == 0 || n.UpdatedAt == 0 || n.RevokedAt != 0 {
 		t.Fatalf("node metadata not persisted: %+v", n)
 	}
-	if n.Registration.Region != "hkg" || n.Registration.Labels["role"] != "test" ||
+	if n.Registration.Region != "hkg" ||
 		n.Registration.Inner.Scheme != "quic" || n.Registration.ExternalIP != "192.0.2.1" {
 		t.Fatalf("registration JSON not round-tripped: %+v", n.Registration)
 	}
@@ -281,7 +280,6 @@ func TestUpsertNodeAndLookup(t *testing.T) {
 
 	reg2 := reg
 	reg2.Region = "deu"
-	reg2.Labels = map[string]string{"role": "updated"}
 	reg2.Inner.ExternalAddr = "10.0.0.1:443"
 	if err := s.UpsertNode(ctx, reg2, ""); err != nil {
 		t.Fatalf("UpsertNode metadata update: %v", err)
@@ -290,7 +288,7 @@ func TestUpsertNodeAndLookup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Node after metadata update: %v", err)
 	}
-	if n2.Registration.Region != "deu" || n2.Registration.Labels["role"] != "updated" ||
+	if n2.Registration.Region != "deu" ||
 		n2.Registration.Inner.ExternalAddr != "10.0.0.1:443" {
 		t.Fatalf("metadata not updated: %+v", n2.Registration)
 	}

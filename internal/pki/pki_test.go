@@ -44,7 +44,7 @@ func TestIssueAndVerifyCert(t *testing.T) {
 
 func TestTokenSingleUse(t *testing.T) {
 	s := NewTokenStore([]byte("test-secret"))
-	raw, err := s.Issue("node-a", map[string]string{"region": "hk"}, time.Minute)
+	raw, err := s.Issue("node-a", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestTokenSingleUse(t *testing.T) {
 
 func TestTokenWrongNode(t *testing.T) {
 	s := NewTokenStore([]byte("test-secret"))
-	raw, err := s.Issue("node-a", nil, time.Minute)
+	raw, err := s.Issue("node-a", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

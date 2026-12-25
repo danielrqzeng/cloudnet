@@ -361,7 +361,6 @@ erDiagram
 ```json
 {
   "id": "ep-hk-01",
-  "labels": {"region": "hk", "env": "prod", "role": "edge"},
   "inner": {
     "scheme": "quic",
     "external_addr": "123.123.123.123:4433",
@@ -377,7 +376,6 @@ erDiagram
 | 字段 | 含义 | 规则 |
 | --- | --- | --- |
 | `id` | 节点唯一 ID | 不填由 mgr 分配；全局唯一 |
-| `labels` | 多维分类标签 | 如 `region`/`env`/`role`；用于选择与策略，不是隔离边界 |
 | `inner.scheme` | 网中网 link 传输 | `quic` / `tcp`；也是节点的首选传输 |
 | `inner.external_addr` | 公网地址（含端口） | IP echo + `public_udp_port/public_tcp_port`；空 = passive |
 | `inner.internal_addr` | 内网地址（含端口） | 同 VPC/同内网直连优先；可为空 |
@@ -387,7 +385,7 @@ erDiagram
 
 语义：
 
-- `labels` 是标签，不是网络：全局时延矩阵覆盖所有节点，跨标签通信默认允许、策略可禁。
+- 全局时延矩阵覆盖所有节点，通信默认允许、策略可禁。
 - `inner` 是网中网连接信息。
 - `service` 同时描述**入站和出站**：
   - 入站：在这些 `scheme + ports` 上 listen，端口由调用方选、endpoint 校验后绑定，计入 `active_ports`；
@@ -610,7 +608,7 @@ mgr
 | PUT | `/nodes/{id}` | 注册/更新节点（4.4 记录） |
 | DELETE | `/nodes/{id}` | 注销节点 |
 | POST | `/nodes/{id}/heartbeat` | 心跳/续约 |
-| GET | `/nodes?label=region=hk&label=role=edge` | 按 labels 过滤节点 |
+| GET | `/nodes` | 节点列表 |
 | POST | `/nodes/{endpoint}/leases` | 申请端口租约（调用方指定端口，endpoint 校验） |
 | GET | `/nodes/{endpoint}/leases` | 当前租约列表 |
 | DELETE | `/nodes/{endpoint}/leases/{id}` | 释放租约 |
@@ -632,7 +630,7 @@ mgr
 | GET | `/networks/{net}/audit` | 审计查询 |
 | GET | `/healthz` `/readyz` `/metrics` | 运维端点 |
 
-> v1 单网络：节点注册/租约接口省略 `/networks/{net}` 前缀；多环境用 `labels.env` 区分。
+> v1 单网络：节点注册/租约接口省略 `/networks/{net}` 前缀；多环境用 `region` 区分。
 
 > v0.13：节点注册/心跳/配置 watch 直连 etcd；下面的 gRPC 仅保留 `Join` 用于签发证书，`Connect` 是 M0 过渡，M1 删除。
 
@@ -679,7 +677,7 @@ message ControlCommand {
 
 1. **对时**：NTP/chrony 同步；上报 `clock_offset`，超过 200ms 告警，超过 1s 拒绝入网。
 2. **发现地址**：调用配置的 **IP echo 服务**（HTTPS + token）获取公网 IP；枚举内网 IPv4/IPv6；公网端口默认取监听端口，或由 `public_port` 静态配置。不做 STUN/NAT 类型探测。
-3. **注册**：组装 4.4 的记录（`id/labels/inner/service`），随 `Join` 提交；mgr 校验地址、端口、labels 后落 etcd。
+3. **注册**：组装 4.4 的记录（`id/inner/service`），随 `Join` 提交；mgr 校验地址、端口后落 etcd。
 4. **接入**：拿到证书后连 etcd，创建 lease、PUT `nodes/{id}`、每 10s keepalive；之后进入探测/矩阵上报。
 
 ```mermaid
@@ -709,7 +707,7 @@ sequenceDiagram
 安全细节：
 
 - **Join 走单向 TLS + token，不需要客户端证书**；签发后节点用证书连 etcd，所有 etcd RPC 都是 mTLS。
-- join token 是 **JWT**（HS256/EdDSA）：claims `{sub=node_id, jti, exp, aud=join, labels}`；mgr 只存 `jti` 的哈希/TTL，Join 时用 etcd 事务消费一次，重放返回 401。
+- join token 是 **JWT**（HS256/EdDSA）：claims `{sub=node_id, jti, exp, aud=join}`；mgr 只存 `jti` 的哈希/TTL，Join 时用 etcd 事务消费一次，重放返回 401。
 - 证书 v1 7d，节点在剩余 1/3 时通过 mgr API 轮转；mgr 不可用则等到恢复，已有证书在到期前继续可用。
 - **Token 是入网许可，证书是节点身份**：token 只用于 Join；证书用于 etcd mTLS 和 proxy 之间的 mTLS。
 - 首次入网可选择"人工审批"模式（`approval: manual`），适合高安全场景。
@@ -1097,7 +1095,7 @@ endpoint 是**外部网络的接入网关**，同时提供入站和出站代理�
 
 **入站端口租约（lease）**：
 
-1. 租用方按 `labels` + `service` 能力 + 时延选 endpoint，并从 `ports` 里选一个具体端口；
+1. 租用方按 `service` 能力 + 时延选 endpoint，并从 `ports` 里选一个具体端口；
 2. `POST /nodes/{endpoint}/leases`，带 `{scheme, port, ttl}`；
 3. endpoint 校验：`scheme` 在 `service` 里、`port` 在 `ports` 区间内、`port` 未被占用、策略允许；
 4. 校验通过 → bind；成功则写 `active_ports` 并返回 lease；失败返回 409 + 原因（`PORT_IN_USE` / `PORT_NOT_ALLOWED` / `SCHEME_NOT_SUPPORTED` / `POLICY_DENIED`）；
@@ -1203,7 +1201,6 @@ spec:
 
 ```yaml
 id: ep-hk-01
-labels: {region: hk}
 inner:
   scheme: quic
   external_addr: auto      # 由 IP echo + public_udp_port/public_tcp_port 填充
@@ -1220,7 +1217,6 @@ service:
 ```yaml
 node:
   id: ep-hk-01
-  labels: {region: hk}
   role: endpoint
 bootstrap:
   mode: join                         # join | static
@@ -1751,7 +1747,6 @@ option go_package = "github.com/danielrqzeng/cloudnet/pkg/cloudnetpb";
 // 注册记录（4.4）；NodeInfo 是 mgr 内部视图
 message NodeRegistration {
   string id = 1;
-  map<string, string> labels = 2;   // region/env/role/...
   Inner inner = 3;
   repeated ServiceCapability service = 4;
 }
@@ -1790,7 +1785,6 @@ message NodeInfo {
   string region = 4;
   string version = 5;
   repeated NodeAddr endpoints = 6;
-  map<string, string> labels = 7;
   Capacity capacity = 8;
   bytes public_key = 9;   // Ed25519，用于校验 OPEN 的身份断言
   Transport transport = 10;
@@ -1993,7 +1987,7 @@ NAT 打洞不是 M1 的前置条件：M1 全部走中间转发也能跨云；打
 - 全对矩阵 200 节点足够；更大规模走 8.6 降采样。
 - relay / anchor 不是角色；附着点复用公网 proxy，不新增组件。
 - passive 只描述入站方式，仍然承接转发。
-- 探测周期默认 10s，放配置中心，可按 labels/节点组覆盖。
+- 探测周期默认 10s，放配置中心，可按节点组覆盖。
 - v1 单租户；节点注册成功即加入网络，不做配额/计费。
 - 裸机/VM 部署为主；不用 K8s。
 - 数据面用 QUIC + quic-go，TCP 回退。
@@ -2088,8 +2082,8 @@ server {
 | v0.5 | 2026-10-28 | 补寻址模型（underlay / node_id / overlay IP / 服务名四层）；节点启动加入网流程（对时→地址发现→注册）；复用现有 etcd 的隔离要求；确认单租户、裸机、QUIC/quic-go |
 | v0.6 | 2026-10-28 | 确认 v1 不做 L3；移除 STUN，改为 HTTPS IP echo 服务取公网 IP；明确 HTTP echo 给不出 UDP 端口映射，公网端口用静态配置/端口保持假设 |
 | v0.7 | 2026-10-28 | 按实际注册 schema 重写注册模型：`{id, group, inner{scheme, external_addr, internal_addr}, service[{scheme, port, port_range}]}`；`inner` 为网中网连接信息，`service` 为对外协议端口；Service/Provider 降为可选别名 |
-| v0.8 | 2026-10-28 | `service` 改为 endpoint 外部代理能力 + `active_ports` 租约；新增端口租约流程、lease API、`ListenVia`；v1 只支持 tcp/udp，HTTP 作为 TCP 载荷；`group` 改为分类标签而非网络边界 |
-| v0.9 | 2026-10-28 | `group` 改为 `labels` 多标签；`ports` 改为闭区间数组 `[[start,end],...]`；`service` 同时描述入站与出站；共享公网 IP 的端口由 mgr 按 `(public_ip, scheme, port)` 全局分配 |
+| v0.8 | 2026-10-28 | `service` 改为 endpoint 外部代理能力 + `active_ports` 租约；新增端口租约流程、lease API、`ListenVia`；v1 只支持 tcp/udp，HTTP 作为 TCP 载荷；分类字段后已删除 |
+| v0.9 | 2026-10-28 | `ports` 改为闭区间数组 `[[start,end],...]`；`service` 同时描述入站与出站；共享公网 IP 的端口由 mgr 按 `(public_ip, scheme, port)` 全局分配 |
 | v0.10 | 2026-10-28 | 明确 `service.ports` 对出站是**源端口**许可范围；出站从范围内选源端口绑定；补充出站并发上限与端口分配待确认项 |
 | v0.11 | 2026-10-28 | 端口选择改为**调用方（embed）选、endpoint 校验**；mgr 不再分配端口，只做鉴权/审计/汇总；源端口不可复用，冲突返回 409 |
 | v0.12 | 2026-10-28 | 确认乐观并发：embed 先读注册快照选端口，endpoint 权威校验，冲突 409 后重试；mgr 不做软校验；快照秒级滞后是已知窗口 |

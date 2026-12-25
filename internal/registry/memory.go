@@ -19,8 +19,7 @@ type Memory struct {
 }
 
 type nodeWatcher struct {
-	labels map[string]string
-	ch     chan NodeEvent
+	ch chan NodeEvent
 }
 
 // NewMemory 创建一个内存注册表。
@@ -96,15 +95,13 @@ func (m *Memory) GetNode(_ context.Context, id string) (model.NodeRegistration, 
 	return n, nil
 }
 
-// ListNodes 返回匹配所有标签的节点。
-func (m *Memory) ListNodes(_ context.Context, labels map[string]string) ([]model.NodeRegistration, error) {
+// ListNodes 返回全部节点。
+func (m *Memory) ListNodes(_ context.Context) ([]model.NodeRegistration, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]model.NodeRegistration, 0, len(m.nodes))
 	for _, n := range m.nodes {
-		if n.MatchLabels(labels) {
-			out = append(out, n)
-		}
+		out = append(out, n)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
@@ -146,16 +143,14 @@ func (m *Memory) release(id string, token uint64) {
 }
 
 // WatchNodes 先发送当前快照，再持续发送变化。
-func (m *Memory) WatchNodes(ctx context.Context, labels map[string]string) (<-chan NodeEvent, error) {
+func (m *Memory) WatchNodes(ctx context.Context) (<-chan NodeEvent, error) {
 	ch := make(chan NodeEvent, 64)
-	w := &nodeWatcher{labels: labels, ch: ch}
+	w := &nodeWatcher{ch: ch}
 
 	m.mu.Lock()
 	snapshot := make([]NodeEvent, 0, len(m.nodes))
 	for _, n := range m.nodes {
-		if n.MatchLabels(labels) {
-			snapshot = append(snapshot, NodeEvent{Type: EventPut, Node: n})
-		}
+		snapshot = append(snapshot, NodeEvent{Type: EventPut, Node: n})
 	}
 	m.watchers[w] = struct{}{}
 	m.mu.Unlock()
@@ -184,9 +179,6 @@ func (m *Memory) WatchNodes(ctx context.Context, labels map[string]string) (<-ch
 
 func (m *Memory) notifyLocked(ev NodeEvent) {
 	for w := range m.watchers {
-		if !ev.Node.MatchLabels(w.labels) {
-			continue
-		}
 		select {
 		case w.ch <- ev:
 		default:
