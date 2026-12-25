@@ -121,6 +121,7 @@ type Proxy struct {
 	probeCancels map[uint32]context.CancelFunc
 	edges        map[uint32]bool
 	pending      map[uint32]bool
+	sessionPeers map[transport.Session]sessionPeer
 	ctx          context.Context
 	probeInt     *probe.Interval
 	pathInt      *probe.Interval
@@ -148,6 +149,14 @@ type boundListener struct {
 type routeEntry struct {
 	path    []uint32
 	expires time.Time
+}
+
+// sessionPeer records the identity claimed by an inbound multiplexed session's
+// Hello. It is used only to reject an embed-originated node call whose
+// SrcNode does not match the link that carried it.
+type sessionPeer struct {
+	id    uint32
+	embed bool
 }
 
 // New 创建 Proxy 并填充可选配置的安全默认值。
@@ -179,6 +188,7 @@ func New(cfg Config) *Proxy {
 		edges:        make(map[uint32]bool),
 		routes:       make(map[uint32]routeEntry),
 		pending:      make(map[uint32]bool),
+		sessionPeers: make(map[transport.Session]sessionPeer),
 		drained:      make(map[uint32]bool),
 		drainDone:    make(chan struct{}),
 		probeInt:     probe.NewInterval(cfg.ProbeInterval),
@@ -706,6 +716,9 @@ func (p *Proxy) serveSession(ctx context.Context, session transport.Session) {
 
 // forgetSession 清理该会话注册的对端链路。
 func (p *Proxy) forgetSession(session transport.Session) {
+	p.mu.Lock()
+	delete(p.sessionPeers, session)
+	p.mu.Unlock()
 	mux, ok := session.(transport.Multiplexed)
 	if !ok {
 		return
@@ -967,6 +980,17 @@ func (p *Proxy) handleStream(ctx context.Context, stream transport.Stream, sessi
 	}
 
 	if open.Type == tunnel.TypeHello {
+		if mux, ok := session.(transport.Multiplexed); ok && open.SrcNode != 0 {
+			nodeType := string(open.Payload)
+			p.mu.Lock()
+			if nodeType == types.NodeTypeEmbed {
+				p.sessionPeers[session] = sessionPeer{id: open.SrcNode, embed: true}
+			} else {
+				delete(p.sessionPeers, session)
+			}
+			p.mu.Unlock()
+			_ = mux
+		}
 		_ = tunnel.WriteFrame(stream, tunnel.Frame{
 			Type:    tunnel.TypeHelloAck,
 			SrcNode: p.cfg.NodeID,
@@ -1056,6 +1080,15 @@ func (p *Proxy) handleStream(ctx context.Context, stream transport.Stream, sessi
 		_ = stream.Close()
 		return
 	}
+	if open.Flags&tunnel.FlagNodeCall != 0 {
+		p.mu.Lock()
+		peer, hasPeer := p.sessionPeers[session]
+		p.mu.Unlock()
+		if hasPeer && peer.embed && (open.SrcNode == 0 || open.SrcNode != peer.id) {
+			_ = stream.Close()
+			return
+		}
+	}
 	p.handleClientOpen(ctx, stream, open)
 }
 
@@ -1080,15 +1113,26 @@ func (p *Proxy) nextHopLink(dst uint32) (transport.Linker, error) {
 // handleClientOpen 处理客户端或上游 peer 送来的 OPEN 帧。
 // TTL 为 0 的逐跳帧先补满，再按源路由转发或投递给本机服务。
 func (p *Proxy) handleClientOpen(ctx context.Context, conn io.ReadWriteCloser, open tunnel.Frame) {
+	nodeCall := open.Flags&tunnel.FlagNodeCall != 0
 	if open.Flags&tunnel.FlagHopByHop != 0 && open.TTL == 0 {
 		open.TTL = topology.MaxHops
 	}
 
 	if open.DstNode == p.cfg.NodeID {
+		if nodeCall {
+			// Embed node calls are delivered by the destination embed, never by
+			// a proxy's external-service listener.
+			_ = conn.Close()
+			return
+		}
 		p.serveLocal(ctx, conn, open)
 		return
 	}
 	if p.isDrained(open.DstNode) {
+		if nodeCall {
+			_ = conn.Close()
+			return
+		}
 		_ = tunnel.WriteFrame(conn, tunnel.Frame{Type: tunnel.TypeRst, Session: open.Session})
 		_ = conn.Close()
 		return
@@ -1144,6 +1188,10 @@ func (p *Proxy) handleClientOpen(ctx context.Context, conn io.ReadWriteCloser, o
 		break
 	}
 	if stream == nil {
+		if nodeCall {
+			_ = conn.Close()
+			return
+		}
 		_ = tunnel.WriteFrame(conn, tunnel.Frame{
 			Type:    tunnel.TypeRst,
 			Session: open.Session,
@@ -1177,7 +1225,9 @@ func (p *Proxy) handleClientOpen(ctx context.Context, conn io.ReadWriteCloser, o
 			}
 		},
 	)
-	p.recordSession(open, start, startMono, inBytes, outBytes, reason)
+	if !nodeCall {
+		p.recordSession(open, start, startMono, inBytes, outBytes, reason)
+	}
 }
 
 func (p *Proxy) forwardFrame(ctx context.Context, stream transport.Stream, open tunnel.Frame) {

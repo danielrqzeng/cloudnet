@@ -236,7 +236,10 @@ func (c *Client) List(_ context.Context, prefix string) (map[string]string, erro
 		c.mu.Lock()
 		edges := make(map[string]controlproto.Edge)
 		for _, e := range c.topology.Edges {
-			edges[fmt.Sprintf("%d/%d", e.From, e.To)] = e
+			edges[fmt.Sprintf("%d/%d", e.From, e.To)] = controlproto.Edge{
+				From: e.From, To: e.To, RTTms: e.RTTms, Loss: e.Loss,
+				Jitter: e.Jitter, Cost: e.Cost, Updated: e.Updated,
+			}
 		}
 		for k, e := range c.localEdges {
 			edges[k] = e

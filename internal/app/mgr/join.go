@@ -20,8 +20,8 @@ func runJoin(args []string) error {
 	token := fs.String("token", os.Getenv("CLOUDNET_JOIN_TOKEN"), "one-time join token")
 	nodeID := fs.String("node-id", "", "node id")
 	var index uint
-	fs.UintVar(&index, "index", 1, "numeric node index")
-	nodeType := fs.String("type", types.NodeTypeProxy, "node type: proxy or embed")
+	fs.UintVar(&index, "index", 0, "numeric node index (embed: 0 lets mgr allocate)")
+	nodeType := fs.String("type", types.NodeTypeProxy, "node type: proxy, embed or mgr")
 	scheme := fs.String("scheme", types.TransportQUIC, "inner transport: quic or tcp")
 	external := fs.String("external", "", "external address (ip:port)")
 	internal := fs.String("internal", "", "internal address (ip:port)")

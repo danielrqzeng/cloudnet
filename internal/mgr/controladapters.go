@@ -373,6 +373,16 @@ func (t *controlJoinTokens) Consume(raw, nodeID string) error {
 	return t.store.ConsumeJoinToken(context.Background(), pki.HashJoinJTI(claims.ID), nodeID)
 }
 
+// HashJoin verifies a join token and returns the JTI hash for atomic
+// consumption by controlstore.JoinNodeWithToken.
+func (t *controlJoinTokens) HashJoin(raw, nodeID string) (string, error) {
+	claims, err := pki.ParseJoinToken(t.secret, raw, nodeID)
+	if err != nil {
+		return "", err
+	}
+	return pki.HashJoinJTI(claims.ID), nil
+}
+
 // compile-time reference to keep types import aligned for node range helpers.
 var _ = types.NodeTypeEmbed
 var _ = strconv.Itoa

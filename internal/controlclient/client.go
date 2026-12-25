@@ -41,11 +41,11 @@ type Client struct {
 	localPaths      map[string]string
 	config          map[string]string
 	configRevision  int64
-	topology        controlproto.TopologySnapshot
+	topology        model.EmbedTopologySnapshot
 	hasTopology     bool
 	topologyVersion string
+	proxyPeers      []model.NodeRegistration
 	draining        []controlproto.Draining
-	nodeSent        bool
 	acks            []controlproto.Ack
 }
 
@@ -126,10 +126,8 @@ func (c *Client) syncOnce(ctx context.Context) (time.Duration, error) {
 		Acks:           append([]controlproto.Ack(nil), c.acks...),
 	}
 	c.acks = nil
-	if !c.nodeSent {
-		n := c.cfg.Node
-		req.Node = &n
-	}
+	n := c.cfg.Node
+	req.Node = &n
 	for _, e := range c.localEdges {
 		req.Edges = append(req.Edges, e)
 	}
@@ -146,7 +144,6 @@ func (c *Client) syncOnce(ctx context.Context) (time.Duration, error) {
 		return 0, err
 	}
 	c.mu.Lock()
-	c.nodeSent = true
 	if resp.Config != nil {
 		c.config = make(map[string]string, len(resp.Config.Values))
 		for k, v := range resp.Config.Values {
@@ -167,6 +164,12 @@ func (c *Client) syncOnce(ctx context.Context) (time.Duration, error) {
 		c.acks = append(c.acks, controlproto.Ack{CommandID: cmd.ID, OK: ok})
 	}
 	c.mu.Unlock()
+
+	if c.cfg.Node.Type == "proxy" {
+		if err := c.fetchProxyPeers(ctx); err != nil {
+			return 0, err
+		}
+	}
 
 	if err := c.uploadStats(ctx); err != nil && ctx.Err() == nil {
 		// Stats remain in the durable outbox and will be retried.
@@ -257,15 +260,40 @@ func clipDiagnostic(body []byte) string {
 	return text
 }
 
-func (c *Client) Snapshot() controlproto.TopologySnapshot {
+func (c *Client) Snapshot() model.EmbedTopologySnapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.topology
 }
 
 func (c *Client) Nodes() []model.NodeRegistration {
-	s := c.Snapshot()
-	return append([]model.NodeRegistration(nil), s.Nodes...)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]model.NodeRegistration(nil), c.proxyPeers...)
+}
+
+func (c *Client) fetchProxyPeers(ctx context.Context) error {
+	var out controlproto.ProxyPeersResponse
+	if err := c.post(ctx, "/cloudnet/node/api/v1/proxy-peers", struct{}{}, &out, 16<<20); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.proxyPeers = append([]model.NodeRegistration(nil), out.Nodes...)
+	c.mu.Unlock()
+	return nil
+}
+
+// EmbedList fetches the node directory and sanitized online topology from the
+// manager.
+func (c *Client) EmbedList(ctx context.Context) (*model.EmbedList, error) {
+	var out model.EmbedList
+	if err := c.post(ctx, "/cloudnet/node/api/v1/embeds/list", struct{}{}, &out, 16<<20); err != nil {
+		return nil, err
+	}
+	if out.Embeds == nil {
+		out.Embeds = []model.EmbedInfo{}
+	}
+	return &out, nil
 }
 
 func (c *Client) ConfigRevision() int64 {

@@ -122,6 +122,8 @@ async function showNode(id){
     add(window.__MGR_LANG__==='en'?'Service':'服务',n.service?(window.__MGR_LANG__==='en'?'Yes':'是'):null);
     add(window.__MGR_LANG__==='en'?'Gateway':'网关',n.gateway?(window.__MGR_LANG__==='en'?'Yes':'是'):null);
     add('Region',n.region);
+    add(window.__MGR_LANG__==='en'?'Description':'说明',n.description);
+    add('Tag list',(n.tag_list||[]).length?n.tag_list:null);
     add('External IP',n.external_ip);
     add('Internal IP',n.internal_ip);
     const inner=n.inner||{};
@@ -153,8 +155,10 @@ async function refreshNodes(){
         else if(x.service)typeLabel=en?'embed · service':'embed · 服务';
       }
       const action=!canDrain?'<span class="hint" style="margin:0">—</span>':(d?'<button class="ghost" onclick="undrain(\''+x.index+'\')">取消</button>':'<button class="ghost" onclick="drain(\''+x.index+'\',\''+esc(x.id)+'\')">下线</button>');
+      const meta=[x.region,(x.tag_list||[]).join(', '),x.description].filter(Boolean).map(esc).join(' · ');
+      const nameCell='<strong>'+esc(x.id)+'</strong>'+(meta?'<div class="hint" style="margin:2px 0 0">'+meta+'</div>':'');
       const tr=document.createElement('tr');
-      tr.innerHTML='<td><strong>'+esc(x.id)+'</strong></td><td>'+esc(typeLabel)+'</td><td class="num">'+x.index+'</td><td class="mono">'+esc((x.inner||{}).external_addr||'—')+'</td><td>'+status+'</td><td>'+action+'</td><td><button class="ghost" onclick="showNode(\''+esc(x.id)+'\')">详情</button></td>';
+      tr.innerHTML='<td>'+nameCell+'</td><td>'+esc(typeLabel)+'</td><td class="num">'+x.index+'</td><td class="mono">'+esc((x.inner||{}).external_addr||'—')+'</td><td>'+status+'</td><td>'+action+'</td><td><button class="ghost" onclick="showNode(\''+esc(x.id)+'\')">详情</button></td>';
       tb.appendChild(tr);
     }
     if(!(n.nodes||[]).length)tb.innerHTML='<tr><td colspan="7" class="empty">暂无节点</td></tr>';

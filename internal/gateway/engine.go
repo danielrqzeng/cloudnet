@@ -63,6 +63,9 @@ type Config struct {
 	// 使用它把外部入口流直接交给本进程业务监听器；为 nil 时按本地
 	// 后端端口投递。
 	IngressHandler func(stream transport.Stream, open tunnel.Frame)
+	// NodeCallHandler 接管带 FlagNodeCall 的 TypeOpen 流。它直接交给
+	// embed SDK 的节点监听器，不经过外部服务监听器。
+	NodeCallHandler func(stream transport.Stream, open tunnel.Frame)
 	// Telemetry 记录本 网关入口会话的逐会话详情；为 nil 时不记录。
 	Telemetry *sessiontelemetry.Recorder
 	// TelemetryHandler 接收 embed 目标回报的对端延迟与路径。

@@ -178,8 +178,11 @@ export CLOUDNET_INTERNAL_IP=10.0.0.10
 
 embed 使用内嵌 SDK 的入参注册，不读取 YAML：设置 `Name` 后以该名称注册，省略时
 名称回退为 `embed-<SelfNodeID>`。名称只允许字母、数字、`-`、`_`、`.`，不能包含
-`/`。embed 注册填名称、编号、类型、实际使用的 `ProxyTransport` 协议，以及
-`ExternalTraffic`/`InternalTraffic` 服务声明；不注册 region、内外网 IP。
+`/`。embed 注册填名称、编号、类型、实际使用的 `ProxyTransport` 协议、
+`Region`/`Description`/`TagList` 业务目录字段，以及 `ExternalTraffic`/`InternalTraffic`
+网络服务声明。`Description` 最长 256 个 Unicode code point，`TagList` 最多 32 项、
+每项 64 个 code point，服务端按 trim、排序、去重后的规范形式保存；它们只用于能力发现，
+不影响路由。
 注册通过 mgr 的节点同步完成；节点在 presence 中保持在线，超过 TTL 未心跳即从拓扑和选路中移除。
 如果同名节点已被其他编号/类型占用，启动失败。
 
@@ -405,6 +408,8 @@ embed 是 SDK，不是独立进程，但作为 leaf 节点参与拓扑；它不�
 - `NodeID`：`Dial` 的目标节点；
 - `Name`：可选注册名称；为空时使用 `embed-<SelfNodeID>`；
 - `SelfNodeID`：embed 自己的节点 ID，`Listen`/`DialVia` 用作 owner/source；
+- `NodeIDFile`：mgr join 分配的节点 ID 文件；`SelfNodeID` 为零且配置了 `ManagerURL` 时读取（默认与 `ControlTokenFile` 同目录的 `node-id`）；
+- `Description` / `TagList` / `Region`：节点目录字段，供 `GetEmbedList` 发现与 mgr 节点页展示；
 - `GatewayNodeID`：承载外部入口能力的网关节点；未配置且声明了 `ExternalTraffic` 时默认使用 `SelfNodeID`；
 - `ExternalTraffic`/`InternalTraffic`：embed 自己作为网关时的服务声明，格式与
   `embed.Config.ExternalTraffic`/`InternalTraffic` 的结构一致；非空时 SDK 在进程内
@@ -421,6 +426,8 @@ embed 是 SDK，不是独立进程，但作为 leaf 节点参与拓扑；它不�
 - `StateDB`：节点本地控制快照与统计 outbox SQLite，默认在 token 同目录的 `node-state.db`；
 - `TelemetryDB` / `Telemetry`：逐会话明细的节点本地 SQLite、可选注入记录器；`ManagerURL` 同时用于把明细上报到 mgr；明细口径见
   [逐会话遥测](session-telemetry.md)。
+- `GetEmbedList`、`ListenNode`、`DialNode` 业务能力接口与参数见
+  [Embed 业务能力发现](embed-discovery.md)。
 
 `Dial`/`DialSession` 仍可直连 proxy 的 TCP `internalTraffic`；`Listen`、
 `ListenPacket`、`DialVia`、`DialPacketVia` 复用 embed 的 `ProxyIngress`。

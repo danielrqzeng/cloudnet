@@ -29,6 +29,7 @@ var (
 	ErrNodeRevoked    = errors.New("node is revoked")
 	ErrSerialRevoked  = errors.New("certificate serial is revoked")
 	ErrSerialMismatch = errors.New("certificate serial does not match the node's current serial")
+	ErrJoinToken      = errors.New("join token already used or expired")
 )
 
 // Store is a SQLite control-plane store. All mutating operations are
@@ -242,8 +243,7 @@ func (s *Store) UpsertNode(ctx context.Context, reg model.NodeRegistration, cert
 	if reg.ID == "" || reg.Index == 0 || reg.Type == "" {
 		return errors.New("node id, index and type are required")
 	}
-	b, err := json.Marshal(reg)
-	if err != nil {
+	if err := reg.NormalizeCatalog(); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -253,6 +253,17 @@ func (s *Store) UpsertNode(ctx context.Context, reg model.NodeRegistration, cert
 		return err
 	}
 	defer tx.Rollback()
+	if err := upsertNodeTx(ctx, tx, reg, certSerial); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func upsertNodeTx(ctx context.Context, tx *sql.Tx, reg model.NodeRegistration, certSerial string) error {
+	b, err := json.Marshal(reg)
+	if err != nil {
+		return err
+	}
 	now := time.Now().Unix()
 	var oldIdx uint32
 	var oldType, oldSerial string
@@ -283,7 +294,113 @@ func (s *Store) UpsertNode(ctx context.Context, reg model.NodeRegistration, cert
 	default:
 		return err
 	}
-	return tx.Commit()
+	return nil
+}
+
+// JoinNode registers a node atomically. For a new embed node with Index == 0,
+// it allocates the smallest free embed index in 1..299. Re-joining an existing
+// name/type reuses its bound index; a conflicting explicit index is rejected.
+func (s *Store) JoinNode(ctx context.Context, reg model.NodeRegistration, certSerial string) (model.NodeRegistration, error) {
+	return s.joinNode(ctx, "", reg, certSerial)
+}
+
+// JoinNodeWithToken consumes a join-token JTI and registers the node in the
+// same SQLite transaction, so a failed allocation does not burn the token.
+func (s *Store) JoinNodeWithToken(ctx context.Context, jtiHash string, reg model.NodeRegistration, certSerial string) (model.NodeRegistration, error) {
+	if jtiHash == "" {
+		return reg, errors.New("join token jti hash is required")
+	}
+	return s.joinNode(ctx, jtiHash, reg, certSerial)
+}
+
+func (s *Store) joinNode(ctx context.Context, jtiHash string, reg model.NodeRegistration, certSerial string) (model.NodeRegistration, error) {
+	if reg.ID == "" || reg.Type == "" {
+		return reg, errors.New("node id and type are required")
+	}
+	if err := reg.NormalizeCatalog(); err != nil {
+		return reg, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return reg, err
+	}
+	defer tx.Rollback()
+	if jtiHash != "" {
+		now := time.Now().Unix()
+		res, err := tx.ExecContext(ctx, `UPDATE join_tokens SET used_at=? WHERE jti_hash=? AND node_id=? AND used_at=0 AND expires_at>?`, now, jtiHash, reg.ID, now)
+		if err != nil {
+			return reg, err
+		}
+		n, _ := res.RowsAffected()
+		if n == 0 {
+			return reg, ErrJoinToken
+		}
+	}
+	var existingIdx uint32
+	var existingType string
+	err = tx.QueryRowContext(ctx, `SELECT idx, type FROM nodes WHERE id=?`, reg.ID).Scan(&existingIdx, &existingType)
+	switch {
+	case err == nil:
+		if existingType != reg.Type || (reg.Index != 0 && reg.Index != existingIdx) {
+			return reg, ErrNodeClaimed
+		}
+		reg.Index = existingIdx
+	case errors.Is(err, sql.ErrNoRows):
+		if reg.Index == 0 {
+			if reg.Type != "embed" {
+				return reg, errors.New("index is required for non-embed nodes")
+			}
+			used := make(map[uint32]bool)
+			rows, qerr := tx.QueryContext(ctx, `SELECT idx FROM nodes WHERE type='embed'`)
+			if qerr != nil {
+				return reg, qerr
+			}
+			for rows.Next() {
+				var idx uint32
+				if scanErr := rows.Scan(&idx); scanErr != nil {
+					rows.Close()
+					return reg, scanErr
+				}
+				used[idx] = true
+			}
+			if scanErr := rows.Err(); scanErr != nil {
+				rows.Close()
+				return reg, scanErr
+			}
+			rows.Close()
+			var chosen uint32
+			for idx := uint32(1); idx <= 299; idx++ {
+				if !used[idx] {
+					chosen = idx
+					break
+				}
+			}
+			if chosen == 0 {
+				return reg, errors.New("embed node id range is exhausted")
+			}
+			reg.Index = chosen
+		} else {
+			var owner string
+			oerr := tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE idx=?`, reg.Index).Scan(&owner)
+			if oerr == nil {
+				return reg, ErrNodeClaimed
+			}
+			if !errors.Is(oerr, sql.ErrNoRows) {
+				return reg, oerr
+			}
+		}
+	default:
+		return reg, err
+	}
+	if err := upsertNodeTx(ctx, tx, reg, certSerial); err != nil {
+		return reg, err
+	}
+	if err := tx.Commit(); err != nil {
+		return reg, err
+	}
+	return reg, nil
 }
 
 func scanNode(sc interface{ Scan(...any) error }) (Node, error) {

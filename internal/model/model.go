@@ -27,6 +27,10 @@ type NodeRegistration struct {
 	Type string `json:"type,omitempty"`
 	// Region 是节点所在地域，例如 hkg、deu。
 	Region string `json:"region,omitempty"`
+	// Description 是面向使用者的节点描述。
+	Description string `json:"description,omitempty"`
+	// TagList 是节点提供的业务能力标签，仅用于发现，不参与路由。
+	TagList []string `json:"tag_list,omitempty"`
 	// ExternalIP 和 InternalIP 是节点的公网/内网 IP。
 	ExternalIP string `json:"external_ip,omitempty"`
 	InternalIP string `json:"internal_ip,omitempty"`
@@ -78,6 +82,9 @@ func (r NodeRegistration) Validate() error {
 	if r.Type != "" && r.Type != types.NodeTypeMgr && r.Type != types.NodeTypeProxy &&
 		r.Type != types.NodeTypeEmbed {
 		return fmt.Errorf("type must be mgr, proxy, or embed")
+	}
+	if _, _, err := NormalizeCatalog(r.Description, r.TagList); err != nil {
+		return err
 	}
 	for name, ip := range map[string]string{
 		"external_ip": r.ExternalIP,

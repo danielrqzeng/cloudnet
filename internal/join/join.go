@@ -52,6 +52,7 @@ type request struct {
 type response struct {
 	Cert                   []byte `json:"cert"`
 	CA                     []byte `json:"ca"`
+	NodeIndex              uint32 `json:"node_index,omitempty"`
 	ControlURL             string `json:"control_url,omitempty"`
 	APIKey                 string `json:"api_key,omitempty"`
 	ControlIntervalSeconds int    `json:"control_interval_seconds,omitempty"`
@@ -166,6 +167,12 @@ func Run(ctx context.Context, cfg Config) error {
 	if out.ControlIntervalSeconds > 0 {
 		if err := os.WriteFile(filepath.Join(cfg.StateDir, "control-interval"),
 			[]byte(fmt.Sprintf("%d", out.ControlIntervalSeconds)), 0o600); err != nil {
+			return err
+		}
+	}
+	if out.NodeIndex != 0 {
+		if err := os.WriteFile(filepath.Join(cfg.StateDir, "node-id"),
+			[]byte(fmt.Sprintf("%d\n", out.NodeIndex)), 0o600); err != nil {
 			return err
 		}
 	}

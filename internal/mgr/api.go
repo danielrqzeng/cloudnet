@@ -180,6 +180,7 @@ type joinRequest struct {
 type joinResponse struct {
 	Cert                   []byte `json:"cert"`
 	CA                     []byte `json:"ca"`
+	NodeIndex              uint32 `json:"node_index,omitempty"`
 	ControlURL             string `json:"control_url,omitempty"`
 	APIKey                 string `json:"api_key,omitempty"`
 	ControlIntervalSeconds int    `json:"control_interval_seconds,omitempty"`
@@ -198,9 +199,34 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		s.apiError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.tokens.Consume(req.Token, req.Node.ID); err != nil {
-		s.apiError(w, r, http.StatusUnauthorized, err.Error())
+	if req.Node.Type != types.NodeTypeEmbed && req.Node.Index == 0 {
+		s.apiError(w, r, http.StatusBadRequest, "index is required for non-embed nodes")
 		return
+	}
+	if req.Node.Index != 0 {
+		if err := types.ValidateNodeID(req.Node.Type, req.Node.Index); err != nil {
+			s.apiError(w, r, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	var joinHash string
+	if s.control != nil {
+		if h, ok := s.tokens.(interface {
+			HashJoin(raw, nodeID string) (string, error)
+		}); ok {
+			var err error
+			joinHash, err = h.HashJoin(req.Token, req.Node.ID)
+			if err != nil {
+				s.apiError(w, r, http.StatusUnauthorized, err.Error())
+				return
+			}
+		}
+	}
+	if joinHash == "" {
+		if err := s.tokens.Consume(req.Token, req.Node.ID); err != nil {
+			s.apiError(w, r, http.StatusUnauthorized, err.Error())
+			return
+		}
 	}
 	certPEM, err := s.ca.Issue(req.CSR, req.Node.ID, 7*24*time.Hour)
 	if err != nil {
@@ -217,12 +243,22 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 			s.apiError(w, r, http.StatusInternalServerError, err.Error())
 			return
 		}
-		if err := s.control.UpsertNode(r.Context(), req.Node, cert.SerialNumber.Text(16)); err != nil {
+		var reg model.NodeRegistration
+		if joinHash != "" {
+			reg, err = s.control.JoinNodeWithToken(r.Context(), joinHash, req.Node, cert.SerialNumber.Text(16))
+		} else {
+			reg, err = s.control.JoinNode(r.Context(), req.Node, cert.SerialNumber.Text(16))
+		}
+		if err != nil {
 			if errors.Is(err, controlstore.ErrNodeClaimed) {
 				s.apiError(w, r, http.StatusConflict, err.Error())
 				return
 			}
-			s.apiError(w, r, http.StatusInternalServerError, err.Error())
+			if errors.Is(err, controlstore.ErrJoinToken) {
+				s.apiError(w, r, http.StatusUnauthorized, err.Error())
+				return
+			}
+			s.apiError(w, r, http.StatusBadRequest, err.Error())
 			return
 		}
 		token, err := s.control.IssueToken(r.Context(), req.Node.ID)
@@ -230,6 +266,7 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 			s.apiError(w, r, http.StatusInternalServerError, err.Error())
 			return
 		}
+		resp.NodeIndex = reg.Index
 		resp.APIKey = token
 		resp.ControlURL = s.controlURL
 		if resp.ControlURL == "" {

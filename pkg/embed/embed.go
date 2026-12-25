@@ -33,6 +33,9 @@ type ServiceCapability = types.ServiceCapability
 type PortRange = types.PortRange
 type AccessCapability = types.AccessCapability
 type EgressPolicy = types.EgressPolicy
+type EmbedList = model.EmbedList
+type EmbedInfo = model.EmbedInfo
+type EmbedTopologySnapshot = model.EmbedTopologySnapshot
 
 // SessionIDInfo describes the external ingress that creates a business
 // SessionID. It is passed to an optional Config.SessionIDGenerator.
@@ -51,6 +54,14 @@ type Config struct {
 	NodeID uint32
 	// Name 是注册到节点列表的可读名称；为空时使用 embed-<SelfNodeID>。
 	Name string
+	// Description 是节点目录中的可读说明，最多 256 个字符。
+	Description string
+	// TagList 是业务自定义标签；与已删除的路由 labels 无关。
+	TagList []string
+	// Region 是节点目录中声明的区域。
+	Region string
+	// NodeIDFile 是 mgr 在 join 时分配的节点 ID 文件；SelfNodeID 为零时读取。
+	NodeIDFile string
 	// ExternalTraffic 声明本 embed 作为网关可承接的网外能力。
 	// 非空时 SDK 会在进程内启动网关，复用同一条 EdgeLink。
 	ExternalTraffic []ServiceCapability
@@ -113,6 +124,7 @@ type Node struct {
 	proxyID   uint32
 	listeners map[string]*listener
 	packets   map[string]*packetListener
+	nodeLn    *nodeListener
 
 	matrix     *matrix.Store
 	probeInt   *probe.Interval
@@ -146,6 +158,14 @@ func New(cfg Config) (*Node, error) {
 	}
 	if err := validateEmbedName(cfg.Name); err != nil {
 		return nil, err
+	}
+	if err := normalizeEmbedCatalog(&cfg); err != nil {
+		return nil, err
+	}
+	if cfg.SelfNodeID == 0 && strings.TrimSpace(cfg.ManagerURL) != "" {
+		if err := loadEmbedNodeID(&cfg); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.Matrix == nil {
 		cfg.Matrix = matrix.New()
@@ -202,12 +222,15 @@ func New(cfg Config) (*Node, error) {
 			return nil, err
 		}
 		reg := model.NodeRegistration{
-			ID:      name,
-			Index:   cfg.SelfNodeID,
-			Type:    types.NodeTypeEmbed,
-			Inner:   model.Inner{Scheme: scheme},
-			Service: append([]types.ServiceCapability(nil), cfg.ExternalTraffic...),
-			Access:  append([]types.AccessCapability(nil), cfg.InternalTraffic...),
+			ID:          name,
+			Index:       cfg.SelfNodeID,
+			Type:        types.NodeTypeEmbed,
+			Region:      cfg.Region,
+			Description: cfg.Description,
+			TagList:     append([]string(nil), cfg.TagList...),
+			Inner:       model.Inner{Scheme: scheme},
+			Service:     append([]types.ServiceCapability(nil), cfg.ExternalTraffic...),
+			Access:      append([]types.AccessCapability(nil), cfg.InternalTraffic...),
 		}
 		interval := cfg.ControlInterval
 		if interval <= 0 {
@@ -384,6 +407,8 @@ func (n *Node) Close() error {
 	n.listeners = make(map[string]*listener)
 	packets := n.packets
 	n.packets = make(map[string]*packetListener)
+	nodeLn := n.nodeLn
+	n.nodeLn = nil
 	ownedTelemetry := n.ownedTelemetry
 	n.ownedTelemetry = nil
 	controlStore := n.controlStore
@@ -402,6 +427,9 @@ func (n *Node) Close() error {
 	}
 	for _, l := range packets {
 		_ = l.Close()
+	}
+	if nodeLn != nil {
+		_ = nodeLn.Close()
 	}
 	if link != nil {
 		_ = link.Close()

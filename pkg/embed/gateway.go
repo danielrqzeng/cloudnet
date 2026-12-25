@@ -68,7 +68,7 @@ func (n *Node) maintainGatewayLink() {
 				link = nil
 			}
 		}
-		if link == nil && n.gatewayEnabled() {
+		if link == nil && (n.gatewayEnabled() || n.nodeListenerActive()) {
 			_ = n.ensureLink(n.runCtx)
 		}
 		select {
@@ -131,6 +131,7 @@ func (n *Node) startGateway() *gatewayRunner {
 		Prefix:             n.cfg.Prefix,
 		ProbeInterval:      n.cfg.ProbeInterval,
 		IngressHandler:     n.dispatchFrame,
+		NodeCallHandler:    n.dispatchFrame,
 		Telemetry:          n.cfg.Telemetry,
 		SessionIDGenerator: generator,
 		SessionStats:       n.sessionStats,

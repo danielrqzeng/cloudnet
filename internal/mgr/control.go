@@ -294,7 +294,7 @@ func (s *Server) nodeSync(w http.ResponseWriter, r *http.Request) {
 	if configRev != req.ConfigRevision {
 		resp.Config = &controlproto.ConfigSnapshot{Revision: configRev, Values: configValues}
 	}
-	topology, err := s.controlTopology(r.Context(), req.TopologyVersion)
+	topology, err := s.controlEmbedTopology(r.Context(), req.TopologyVersion)
 	if err != nil {
 		s.apiError(w, r, http.StatusServiceUnavailable, err.Error())
 		return

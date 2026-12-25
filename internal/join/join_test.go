@@ -57,7 +57,7 @@ func TestJoinWritesCertificates(t *testing.T) {
 		MgrURL: ts.URL,
 		Token:  token,
 		NodeID: "node-a",
-		Index:  1,
+		Index:  300,
 		Type:   "proxy",
 		Inner: model.Inner{
 			Scheme:       "quic",
@@ -71,7 +71,7 @@ func TestJoinWritesCertificates(t *testing.T) {
 	if gotPath != "/cloudnet/node/api/v1/join" {
 		t.Fatalf("join path = %q", gotPath)
 	}
-	if gotReq.Token != token || gotReq.Node.ID != "node-a" || gotReq.Node.Index != 1 || len(gotReq.CSR) == 0 {
+	if gotReq.Token != token || gotReq.Node.ID != "node-a" || gotReq.Node.Index != 300 || len(gotReq.CSR) == 0 {
 		t.Fatalf("join envelope request = %+v", gotReq)
 	}
 
@@ -114,7 +114,7 @@ func TestJoinTLS(t *testing.T) {
 		MgrURL:     ts.URL,
 		Token:      token,
 		NodeID:     "node-tls",
-		Index:      2,
+		Index:      301,
 		Type:       "proxy",
 		StateDir:   dir,
 		HTTPClient: ts.Client(),
@@ -155,7 +155,7 @@ func TestJoinReadsAPIKeyAndWritesControlCredentialFiles(t *testing.T) {
 
 	dir := filepath.Join(t.TempDir(), "state")
 	err := Run(context.Background(), Config{
-		MgrURL: ts.URL, Token: "join-token", NodeID: "node-a", Index: 3, Type: "proxy", StateDir: dir,
+		MgrURL: ts.URL, Token: "join-token", NodeID: "node-a", Index: 302, Type: "proxy", StateDir: dir,
 		Inner: model.Inner{Scheme: "quic", ExternalAddr: "127.0.0.1:4433"},
 	})
 	if err != nil {
@@ -200,7 +200,7 @@ func TestJoinReportsEnvelopeError(t *testing.T) {
 
 	dir := filepath.Join(t.TempDir(), "state")
 	err := Run(context.Background(), Config{
-		MgrURL: ts.URL, Token: "join-token", NodeID: "node-a", Index: 3, Type: "proxy", StateDir: dir,
+		MgrURL: ts.URL, Token: "join-token", NodeID: "node-a", Index: 302, Type: "proxy", StateDir: dir,
 	})
 	if err == nil || !strings.Contains(err.Error(), "join token expired") {
 		t.Fatalf("join error = %v, want server msg", err)
@@ -216,7 +216,7 @@ func TestJoinRejectsResponseWithoutEnvelopeMetadata(t *testing.T) {
 
 	dir := filepath.Join(t.TempDir(), "state")
 	err := Run(context.Background(), Config{
-		MgrURL: ts.URL, Token: "join-token", NodeID: "node-a", Index: 3, Type: "proxy", StateDir: dir,
+		MgrURL: ts.URL, Token: "join-token", NodeID: "node-a", Index: 302, Type: "proxy", StateDir: dir,
 	})
 	if err == nil || !strings.Contains(err.Error(), "request_id is required") {
 		t.Fatalf("join error = %v, want envelope metadata error", err)

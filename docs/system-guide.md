@@ -119,7 +119,9 @@ Redis presence：在线租约，默认约 45 秒未心跳即从拓扑/选路中�
 | `id` | 可读节点名 | 控制面记录的名称；不是数值 ID |
 | `index` | 数值节点 ID | 路由、拓扑、流量、会话中的节点编号 |
 | `type` | `mgr` / `proxy` / `embed` | 角色；embed 不能伪装成 proxy |
-| `region` | 地域标签，如 `hkg` | 环境相关，embed 不填写 |
+| `region` | 地域，如 `hkg` | proxy/mgr 由配置注入；embed 由 `embed.Config.Region` 声明 |
+| `description` | 节点说明 | embed 目录字段，最长 256 字符，发现与页面展示 |
+| `tag_list` | 业务标签列表 | embed 目录字段；最多 32 项、每项 64 字符；仅供发现，不参与路由或准入 |
 | `external_ip` / `internal_ip` | 公网/内网 IP | proxy/mgr 用于生成拨号地址；embed 不填写 |
 | `inner.scheme` | 底层传输：`quic` / `tcp` / `ws` | 节点实际使用的拨号协议 |
 | `inner.external_addr` / `inner.internal_addr` | 供其他节点拨号的地址 | 用 IP + 对应 `internalTraffic` 端口推导；通配地址不发布 |
@@ -153,6 +155,8 @@ embed 没有 YAML，配置来自 `embed.Config`。主要字段：
 | --- | --- |
 | `SelfNodeID` | embed 自己的节点 ID（`Listen` 的 owner、帧的源节点） |
 | `Name` | 注册名称；为空时 `embed-<SelfNodeID>` |
+| `Description` / `TagList` / `Region` | 业务目录字段，供 `GetEmbedList` 发现 |
+| `NodeIDFile` | mgr join 分配 embed ID 后写出的节点 ID 文件 |
 | `GatewayNodeID` | `Listen`/`Connect` 请求要访问的入口网关节点 ID |
 | `NodeID` | `Dial` 调用的目标节点 ID（注意与 `SelfNodeID` 不同） |
 | `ExternalTraffic` | 本 embed 声明的网外能力（`mode` 在这里配置） |
@@ -165,6 +169,22 @@ embed 没有 YAML，配置来自 `embed.Config`。主要字段：
 | `ProbeInterval` | 对 proxy 的探测间隔；0 用内置默认（30 秒） |
 | `Telemetry` / `TelemetryDB` / `ManagerURL` | 逐会话记录、本地 SQLite、上报管理面的地址 |
 | `SessionIDGenerator` | 自定义业务 SessionID；返回 0 时使用默认生成器 |
+
+### 业务能力发现与节点间调用
+
+`externalTraffic` 描述的是**网络能力**（协议、端口、`mode`），不是业务能力。
+embed 的业务能力用节点级 `tag_list` 和 `description` 表达，例如 TTS/ASR/SIP；
+CloudNet 不解释这些字符串。
+
+- `Node.GetEmbedList(ctx)` 返回所有已注册 embed（含离线节点）的名称、描述、地域、
+  业务标签、在线状态和脱敏在线拓扑；也可由节点 token 调用
+  `POST /cloudnet/node/api/v1/embeds/list`，管理页调用
+  `POST /cloudnet/mgr/api/v1/embeds/list`。选择目标由调用方自行完成，不做“最近节点”等自动选择。
+- `Node.ListenNode()` / `Node.DialNode(ctx, targetNodeID)` 在两个 embed 之间建立不透明字节流。
+  调用方只提供目标节点 ID 和数据；不传 service、port、protocol，也不关心目标内部如何实现业务。
+  业务协议由两个 embed 自行约定，CloudNet 只经节点 EdgeLink 和 proxy 转发字节。
+- 控制面 `join --type embed --index 0`（或不传 `--index`）由 mgr 分配 1–299 的稳定 ID；join 将分配结果写入状态目录的 `node-id`，SDK 可由 `NodeIDFile`/`SelfNodeID` 读取。
+- `tag_list` 只用于节点目录发现，不参与任何路由、过滤或准入逻辑。
 
 ## 4. 网外能力：`externalTraffic`
 
@@ -517,4 +537,5 @@ sequenceDiagram
 - 配置字段权威说明：[configuration.md](configuration.md)
 - 下线与流量统计：[mgr-operations.md](mgr-operations.md)
 - 逐会话字段/API：[session-telemetry.md](session-telemetry.md)
+- Embed 业务能力发现与节点间调用：[embed-discovery.md](embed-discovery.md)
 - 拓扑页与 Mermaid：[mgr-topology.md](mgr-topology.md)

@@ -73,13 +73,22 @@ type Command struct {
 }
 
 // SyncResponse is the data object for POST /cloudnet/node/api/v1/sync.
+// Topology is a sanitized projection: it never contains service/access,
+// inner transport, or IP fields.
 type SyncResponse struct {
-	ServerTime       int64             `json:"server_time"`
-	SyncAfterSeconds int               `json:"sync_after_seconds"`
-	Config           *ConfigSnapshot   `json:"config,omitempty"`
-	Topology         *TopologySnapshot `json:"topology,omitempty"`
-	Draining         []Draining        `json:"draining"`
-	Commands         []Command         `json:"commands"`
+	ServerTime       int64                        `json:"server_time"`
+	SyncAfterSeconds int                          `json:"sync_after_seconds"`
+	Config           *ConfigSnapshot              `json:"config,omitempty"`
+	Topology         *model.EmbedTopologySnapshot `json:"topology,omitempty"`
+	Draining         []Draining                   `json:"draining"`
+	Commands         []Command                    `json:"commands"`
+}
+
+// ProxyPeersResponse is the data object for POST
+// /cloudnet/node/api/v1/proxy-peers. It contains only network discovery
+// fields for proxy nodes.
+type ProxyPeersResponse struct {
+	Nodes []model.NodeRegistration `json:"nodes"`
 }
 
 // StatRow is a traffic or session aggregate outbox row.

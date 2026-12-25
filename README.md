@@ -150,7 +150,7 @@ cloudnet:
 
 ## 节点发现
 
-- 所有注册为 proxy 且有可用地址的节点都参与数据面发现，不按 region 或标签过滤；
+- 所有注册为 proxy 且有可用地址的节点都参与数据面发现，不按 region 过滤；
 - 节点按 `internalTraffic` 生成候选地址，`internalIP` 优先、`externalIP` 回退；
 - `region` 只作为节点位置元数据，不参与候选过滤；
 - presence 过期或节点移除后会触发 `RemovePeer`，不再保留死节点；
@@ -268,7 +268,11 @@ embed 网关按会话创建时间汇总到 UTC 5 分钟桶，经节点 outbox �
 import "github.com/danielrqzeng/cloudnet/pkg/embed"
 
 node, _ := embed.New(embed.Config{
-    NodeID:       1,
+    SelfNodeID:   12, // 由 mgr 在 join 时分配；也可用 NodeIDFile 读取
+    Name:         "tts-hkg-1",
+    Description:  "TTS service",
+    Region:       "hkg",
+    TagList:      []string{"tts", "asr"},
     ProxyIngress: "127.0.0.1:17000",
     ManagerURL:   "https://mgr.internal:8443",
     ControlTokenFile: "/etc/cloudnet/control-token",
@@ -278,6 +282,9 @@ node, _ := embed.New(embed.Config{
 
 - `Dial` / `DialPacket` / `DialSession`：通过 proxy 的 internalTraffic 入口访问目标节点；
 - `ExternalTraffic` / `InternalTraffic`：可选；非空时在 embed 进程内启动网关，复用同一条 EdgeLink 接收外部入口或发起出口访问；其他 embed 把 `GatewayNodeID` 指向该网关后即可用 `Listen` 使用它的能力，无需单独部署网关进程；
+- `GetEmbedList`：发现所有已注册 embed 的描述、地域、业务标签（`TagList`）与在线拓扑；`ListenNode` / `DialNode` 只凭目标 embed 的节点 ID 建立不透明字节流，不暴露 service、端口或传输细节。业务协议由两个 embed 自行约定，CloudNet 只负责代理转发。见 [Embed 业务能力发现与节点间调用](docs/embed-discovery.md)；
+- `Description` / `TagList` / `Region`：节点目录字段，仅用于发现与展示；`TagList` 不参与路由或准入；
+- `NodeIDFile`：mgr `join` 为 embed 自动分配 ID 后写出的 `node-id` 文件；`SelfNodeID` 为零时读取它；
 - Go 示例见 [examples/embed](examples/embed/main.go)；
 - 模块路径目前是 `github.com/danielrqzeng/cloudnet`，发布前替换为自己的模块路径。
 

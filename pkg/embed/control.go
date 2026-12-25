@@ -327,6 +327,14 @@ func (n *Node) dispatchFrame(stream transport.Stream, f tunnel.Frame) {
 		_ = stream.Close()
 		return
 	}
+	if f.Type == tunnel.TypeOpen && f.Flags&tunnel.FlagNodeCall != 0 {
+		if f.DstNode != n.cfg.SelfNodeID {
+			_ = stream.Close()
+			return
+		}
+		n.handleNodeCall(stream, f)
+		return
+	}
 	if f.Type != tunnel.TypeOpen || f.Flags&tunnel.FlagIngress == 0 {
 		_ = stream.Close()
 		return

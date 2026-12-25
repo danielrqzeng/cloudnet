@@ -340,6 +340,14 @@ func (e *Engine) handleEdgeStream(ctx context.Context, el *edgeLink, stream tran
 			_ = stream.Close()
 			return
 		}
+		if f.Flags&tunnel.FlagNodeCall != 0 {
+			if e.cfg.NodeCallHandler != nil {
+				e.cfg.NodeCallHandler(stream, f)
+				return
+			}
+			_ = stream.Close()
+			return
+		}
 		if f.Flags&tunnel.FlagIngress != 0 && e.cfg.IngressHandler != nil {
 			e.cfg.IngressHandler(stream, f)
 			return

@@ -42,6 +42,9 @@ const (
 	FlagSession uint16 = 4
 	// FlagEgress 标记 embed 通过网关 发起的外部出口会话。
 	FlagEgress uint16 = 8
+	// FlagNodeCall 标记 embed 到 embed 的不透明节点业务流；
+	// 该流不携带服务端口，到达目标后直接交给节点监听器。
+	FlagNodeCall uint16 = 32
 	// FlagHopByHop 允许每个代理根据自己的视图重新计算下一跳。
 	FlagHopByHop uint16 = 128
 )
