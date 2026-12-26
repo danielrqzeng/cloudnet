@@ -109,11 +109,11 @@ func loginPage(lang Lang) string {
 	}
 	sub := "登录后查看节点、拓扑与流量。"
 	hero := "管理你的 overlay mesh。"
-	hint := "使用 mgr 账号登录；生产环境请覆盖默认密码。"
+	hint := "使用 mgr 账号登录。"
 	if lang == LangEN {
 		sub = "Nodes, topology, and traffic behind one sign-in."
 		hero = "Operate your overlay mesh."
-		hint = "Use a mgr account. Override the default passwords in production."
+		hint = "Use a mgr account."
 	}
 	r := strings.NewReplacer(
 		"{{LANG}}", string(lang), "{{TITLE}}", T(lang, "login_title"),

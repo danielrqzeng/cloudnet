@@ -10,8 +10,19 @@ externalIP: "${CLOUDNET_EXTERNAL_IP}" # 公网 IP；由环境变量注入。
 internalIP: "${CLOUDNET_INTERNAL_IP}" # 内网 IP；由环境变量注入。
 
 adminToken: "${CLOUDNET_ADMIN_TOKEN}" # 管理员 Bearer Token；必须非空，供命令行/自动化使用。
-mgrAccounts: [] # 登录账号；空=内置 admin/operator/viewer；非空=完全替换。
-disableDefaultAccounts: false # true 时必须配置 mgrAccounts，否则启动失败。
+# 登录账号；必须显式配置，不能留空（留空启动失败），至少一个 admin。
+# 角色权限：viewer=只读；operator=只读 + 节点优雅下线/恢复；admin=全部管理（节点、join token、配置、证书吊销）。
+# password 与 passwordHash 只能二选一；密码只保存 bcrypt hash。以下为示例账密，生产环境请修改。
+mgrAccounts:
+  - username: "admin"
+    password: "admin123"
+    role: "admin"
+  - username: "operator"
+    password: "operator123"
+    role: "operator"
+  - username: "viewer"
+    password: "viewer123"
+    role: "viewer"
 mgrTrustedProxies: [] # 只有这些 CIDR 的 X-Forwarded-For 才可信；为空时用 RemoteAddr。
 stateDir: "/var/lib/cloudnet/mgr" # CA 状态目录。
 sessionTelemetryDB: "/var/lib/cloudnet/mgr/session-telemetry.db" # SQLite 逐会话统计存储路径；为空时尝试 stateDir/session-telemetry.db。

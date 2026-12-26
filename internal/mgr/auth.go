@@ -80,44 +80,20 @@ type LoginSessionStore struct {
 	now      func() time.Time
 }
 
-var defaultAccountsOnce struct {
-	sync.Once
-	accounts []Account
-	err      error
-}
-
-func defaultAccounts() ([]Account, error) {
-	defaultAccountsOnce.Do(func() {
-		plain := []struct {
-			username string
-			password string
-			role     Role
-		}{
-			{"admin", "admin123", RoleAdmin},
-			{"operator", "operator123", RoleOperator},
-			{"viewer", "viewer123", RoleViewer},
-		}
-		for _, p := range plain {
-			hash, err := bcrypt.GenerateFromPassword([]byte(p.password), bcrypt.DefaultCost)
-			if err != nil {
-				defaultAccountsOnce.err = err
-				return
-			}
-			defaultAccountsOnce.accounts = append(defaultAccountsOnce.accounts, Account{Username: p.username, Hash: hash, Role: p.role})
-		}
-	})
-	return defaultAccountsOnce.accounts, defaultAccountsOnce.err
-}
+var dummyPasswordHash = func() []byte {
+	hash, err := bcrypt.GenerateFromPassword([]byte("cloudnet-invalid-account"), bcrypt.DefaultCost)
+	if err != nil {
+		panic(err)
+	}
+	return hash
+}()
 
 type mgrAccountConfig = MgrAccountConfig
 
-// LoadAccounts 校验并构建账号表。cfg 非空时完全替换默认账号。
-func LoadAccounts(cfg []MgrAccountConfig, allowDefaults bool) ([]Account, error) {
+// LoadAccounts 校验并构建账号表。mgrAccounts 必须显式配置，不使用内置账号。
+func LoadAccounts(cfg []MgrAccountConfig) ([]Account, error) {
 	if len(cfg) == 0 {
-		if !allowDefaults {
-			return nil, errors.New("mgrAccounts is required when disableDefaultAccounts is true")
-		}
-		return defaultAccounts()
+		return nil, errors.New("mgrAccounts is required")
 	}
 	seen := make(map[string]bool, len(cfg))
 	accounts := make([]Account, 0, len(cfg))
@@ -185,9 +161,7 @@ func (m *LoginSessionStore) login(username, password string) (string, LoginSessi
 	m.mu.Unlock()
 	if !ok {
 		// 仍执行一次 bcrypt，避免通过响应时间枚举用户名。
-		if defaults, err := defaultAccounts(); err == nil && len(defaults) > 0 {
-			_ = bcrypt.CompareHashAndPassword(defaults[0].Hash, []byte(password))
-		}
+		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, []byte(password))
 		return "", LoginSession{}, errors.New("invalid username or password")
 	}
 	if err := bcrypt.CompareHashAndPassword(acc.Hash, []byte(password)); err != nil {

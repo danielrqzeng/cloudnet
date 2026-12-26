@@ -26,6 +26,13 @@ func authServer(t *testing.T) (*Server, *httptest.Server) {
 		t.Fatal(err)
 	}
 	s := NewServer(registry.NewMemory(), "admin-token", ca, pki.NewTokenStore([]byte("secret")))
+	if err := s.SetAuthConfig([]MgrAccountConfig{
+		{Username: "admin", Password: "admin123", Role: RoleAdmin},
+		{Username: "operator", Password: "operator123", Role: RoleOperator},
+		{Username: "viewer", Password: "viewer123", Role: RoleViewer},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
 	s.SetTopology(configstore.NewMemoryKV(), "/cloudnet")
 	s.SetDrain(configstore.NewMemoryKV(), "/cloudnet")
 	s.SetTraffic(configstore.NewMemoryKV(), "/cloudnet")
@@ -52,8 +59,8 @@ func loginClient(t *testing.T, base, username, password string) *http.Client {
 }
 
 func TestLoadAccountsRejectsInvalid(t *testing.T) {
-	if _, err := LoadAccounts(nil, false); err == nil {
-		t.Fatal("defaults must be disabled")
+	if _, err := LoadAccounts(nil); err == nil {
+		t.Fatal("empty mgrAccounts must fail")
 	}
 	bad := [][]MgrAccountConfig{
 		{{Username: "a", Password: "x", Role: "root"}},
@@ -62,12 +69,12 @@ func TestLoadAccountsRejectsInvalid(t *testing.T) {
 		{{Username: "a", Password: "x", Role: "admin"}, {Username: "a", Password: "y", Role: "viewer"}},
 	}
 	for _, cfg := range bad {
-		if _, err := LoadAccounts(cfg, false); err == nil {
+		if _, err := LoadAccounts(cfg); err == nil {
 			t.Fatalf("accepted %+v", cfg)
 		}
 	}
 	ok := []MgrAccountConfig{{Username: "root", Password: "secret", Role: "admin"}}
-	if accounts, err := LoadAccounts(ok, false); err != nil || len(accounts) != 1 {
+	if accounts, err := LoadAccounts(ok); err != nil || len(accounts) != 1 {
 		t.Fatalf("valid config: %v %+v", err, accounts)
 	}
 }

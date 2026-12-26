@@ -62,16 +62,8 @@ func NewServer(store registry.Registry, adminToken string, ca *pki.CA, tokens pk
 		started:    time.Now(),
 		now:        time.Now,
 	}
-	s.auth = newAuthManager(mustDefaultAccounts(), sessionTTL)
+	// 账号必须由运行入口通过 SetAuthConfig 显式配置；未配置时禁止登录。
 	return s
-}
-
-func mustDefaultAccounts() []Account {
-	accounts, err := defaultAccounts()
-	if err != nil {
-		panic(err)
-	}
-	return accounts
 }
 
 // SetConfig 挂载动态配置存储。

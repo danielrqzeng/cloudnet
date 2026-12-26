@@ -38,14 +38,14 @@ func langCookie(w http.ResponseWriter, r *http.Request, l Lang) {
 var translations = map[Lang]map[string]string{
 	LangZH: {
 		"login_title": "CloudNet · 登录", "login_sub": "管理平面", "login_user": "用户名", "login_password": "密码",
-		"login_submit": "登录", "login_hint": "使用 mgr 账号登录；默认 admin / admin123。",
+		"login_submit": "登录", "login_hint": "使用 mgr 账号登录。",
 		"invalid_credentials": "用户名或密码错误", "too_many_attempts": "尝试过多，请稍后再试",
 		"overview": "概况", "nodes": "节点", "sessions": "会话", "topology": "拓扑", "traffic": "流量", "config": "配置", "admin": "管理", "logout": "退出",
 		"language": "语言", "timezone": "时区",
 	},
 	LangEN: {
 		"login_title": "CloudNet · Sign in", "login_sub": "Management plane", "login_user": "Username", "login_password": "Password",
-		"login_submit": "Sign in", "login_hint": "Sign in with a mgr account. Default: admin / admin123.",
+		"login_submit": "Sign in", "login_hint": "Sign in with a mgr account.",
 		"invalid_credentials": "Invalid username or password", "too_many_attempts": "Too many attempts. Try again later.",
 		"overview": "Overview", "nodes": "Nodes", "sessions": "Sessions", "topology": "Topology", "traffic": "Traffic", "config": "Config", "admin": "Admin", "logout": "Sign out",
 		"language": "Language", "timezone": "Timezone",

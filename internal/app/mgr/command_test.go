@@ -3,7 +3,10 @@ package appmgr
 import (
 	"testing"
 
+	"github.com/spf13/viper"
+
 	"github.com/danielrqzeng/cloudnet/internal/configfile"
+	"github.com/danielrqzeng/cloudnet/internal/mgr"
 	"github.com/danielrqzeng/cloudnet/internal/types"
 )
 
@@ -37,6 +40,21 @@ func TestExampleConfigParses(t *testing.T) {
 	}
 	if _, err := mgrRegistration("0.0.0.0:8443", access, services); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExampleConfigAccounts(t *testing.T) {
+	setExampleNodeEnv(t)
+	loadMgrConfig(t, "../../../configs/mgr.yaml")
+	var accounts []mgr.MgrAccountConfig
+	if err := viper.UnmarshalKey("mgrAccounts", &accounts); err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts) == 0 {
+		t.Fatal("example config must define mgrAccounts explicitly")
+	}
+	if _, err := mgr.LoadAccounts(accounts); err != nil {
+		t.Fatalf("example mgrAccounts invalid: %v", err)
 	}
 }
 

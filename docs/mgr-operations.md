@@ -4,15 +4,22 @@ mgr 提供两个运维能力：节点优雅下线、按 5 分钟桶查看流量�
 
 ## 登录与权限
 
-浏览器登录 `/cloudnet/mgr/login`，会话保存在 HttpOnly cookie 中，有效期 12 小时。账号在 `configs/mgr.yaml` 的 `mgrAccounts` 配置；未配置时使用内置账号：
+浏览器登录 `/cloudnet/mgr/login`，会话保存在 HttpOnly cookie 中，有效期 12 小时。账号在 `configs/mgr.yaml` 的 `mgrAccounts` 中显式配置，留空启动失败：
 
-| 账号 | 初始密码 | 角色 |
-|---|---|---|
-| `admin` | `admin123` | admin |
-| `operator` | `operator123` | operator |
-| `viewer` | `viewer123` | viewer |
+```yaml
+mgrAccounts:
+  - username: "admin"
+    password: "admin123"       # 示例账密，生产环境请修改；或使用 passwordHash（二选一）
+    role: "admin"
+  - username: "operator"
+    password: "operator123"
+    role: "operator"
+  - username: "viewer"
+    password: "viewer123"
+    role: "viewer"
+```
 
-生产环境必须用 `mgrAccounts` 覆盖密码，或设置 `disableDefaultAccounts: true` 强制配置账号。密码只保存 bcrypt hash。
+密码只保存 bcrypt hash；至少配置一个 admin；用户名唯一。
 
 权限：
 

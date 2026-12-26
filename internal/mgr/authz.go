@@ -14,8 +14,8 @@ type ctxKey string
 const sessionContextKey ctxKey = "mgr-session"
 
 // SetAuthConfig 安装账号、可信代理和测试时钟。
-func (s *Server) SetAuthConfig(cfg []MgrAccountConfig, allowDefaults bool, trusted []string) error {
-	accounts, err := LoadAccounts(cfg, allowDefaults)
+func (s *Server) SetAuthConfig(cfg []MgrAccountConfig, trusted []string) error {
+	accounts, err := LoadAccounts(cfg)
 	if err != nil {
 		return err
 	}

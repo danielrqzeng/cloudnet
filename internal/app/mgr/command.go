@@ -182,12 +182,8 @@ func serve() error {
 	if err := viper.UnmarshalKey("mgrAccounts", &accounts); err != nil {
 		return fmt.Errorf("mgrAccounts: %w", err)
 	}
-	allowDefaults := !viper.GetBool("disableDefaultAccounts")
-	if err := srv.SetAuthConfig(accounts, allowDefaults, viper.GetStringSlice("mgrTrustedProxies")); err != nil {
+	if err := srv.SetAuthConfig(accounts, viper.GetStringSlice("mgrTrustedProxies")); err != nil {
 		return fmt.Errorf("mgr auth: %w", err)
-	}
-	if len(accounts) == 0 && allowDefaults {
-		log.Printf("warning: using built-in mgr accounts; set mgrAccounts before production use")
 	}
 	telemetryDB := viper.GetString("sessionTelemetryDB")
 	if telemetryDB == "" {

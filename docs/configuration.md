@@ -45,19 +45,19 @@ controlURL: "https://mgr.internal:8443"
 ```yaml
 mgrAccounts:
   - username: "admin"
-    password: "replace-me"     # 或 passwordHash，只能二选一
+    password: "admin123"       # 示例密码，生产替换；或 passwordHash，只能二选一
     role: "admin"              # viewer / operator / admin
   - username: "ops"
     passwordHash: "$2a$10$..." # bcrypt
     role: "operator"
-disableDefaultAccounts: false  # true 时必须配置 mgrAccounts
 mgrTrustedProxies: ["10.0.0.0/8"] # 只信任这些代理的 X-Forwarded-For
 ```
 
-- `mgrAccounts` 为空时使用内置 `admin/operator/viewer`；非空时**完全替换**默认账号；
+- `mgrAccounts` 必须显式配置，为空时启动失败；不存在内置账号或“空=默认账号”的回退；
 - 至少一个 admin；用户名唯一；每个账号必须且只能设置 `password`/`passwordHash`；
+- 角色权限：`viewer` 只读；`operator` 额外可做节点 drain/undrain；`admin` 可管理节点、签发 join token、修改配置和吊销证书；
 - 浏览器登录后会话 12 小时，cookie 为 HttpOnly/SameSite=Lax；`adminToken` 仍供 CLI/自动化使用；
-- 生产必须覆盖默认密码，建议启用 `disableDefaultAccounts`。
+- 示例中的账密仅用于首装演示，生产环境必须修改。
 
 ## 时区与语言
 
@@ -67,8 +67,10 @@ mgrTrustedProxies: ["10.0.0.0/8"] # 只信任这些代理的 X-Forwarded-For
 
 ```yaml
 adminToken: "${CLOUDNET_ADMIN_TOKEN}"   # 命令行/自动化的管理员 Bearer Token
-mgrAccounts: []                          # 空=内置账号；非空=替换默认列表
-disableDefaultAccounts: false            # true 时必须配置 mgrAccounts
+mgrAccounts:                             # 必须显式配置；至少一个 admin
+  - username: "admin"
+    password: "${CLOUDNET_MGR_ADMIN_PASSWORD}"
+    role: "admin"
 mgrTrustedProxies: []                    # 例如 ["10.0.0.0/8"]
 ntpServer: "${CLOUDNET_NTP_SERVER}"
 externalIP: "${CLOUDNET_EXTERNAL_IP}"
