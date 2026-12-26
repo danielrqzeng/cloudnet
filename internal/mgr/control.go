@@ -44,19 +44,15 @@ func (s *Server) notifyOnline(ctx context.Context, reason string) {
 	if f == nil || s.control == nil || s.controlRedis == nil {
 		return
 	}
-	presence, err := s.controlRedis.ListPresence(ctx)
-	if err != nil {
-		return
-	}
-	nodes, err := s.control.Nodes(ctx)
+	nodes, err := s.controlRedis.ListNodes(ctx)
 	if err != nil {
 		return
 	}
 	for _, n := range nodes {
-		if n.Registration.Type == types.NodeTypeMgr || !presence[n.Registration.Index] {
+		if n.Type == types.NodeTypeMgr {
 			continue
 		}
-		f(n.Registration.Index, reason)
+		f(n.Index, reason)
 	}
 }
 
@@ -145,20 +141,11 @@ func (s *Server) controlTopology(ctx context.Context, clientVersion string) (*co
 	if s.controlRedis == nil {
 		return nil, errors.New("redis control store not configured")
 	}
-	presence, err := s.controlRedis.ListPresence(ctx)
+	nodes, err := s.controlRedis.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := s.control.Nodes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	snapshot := &controlproto.TopologySnapshot{}
-	for _, n := range nodes {
-		if presence[n.Registration.Index] {
-			snapshot.Nodes = append(snapshot.Nodes, n.Registration)
-		}
-	}
+	snapshot := &controlproto.TopologySnapshot{Nodes: nodes}
 	edges, err := s.controlRedis.ListEdges(ctx)
 	if err != nil {
 		return nil, err
@@ -220,8 +207,9 @@ func (s *Server) nodeSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	node := controlNode(r)
+	reg := node.Registration
 	if req.Node != nil {
-		reg := *req.Node
+		reg = *req.Node
 		if reg.ID != node.Registration.ID || reg.Index != node.Registration.Index || reg.Type != node.Registration.Type {
 			s.apiError(w, r, http.StatusConflict, "node identity does not match token")
 			return
@@ -230,20 +218,6 @@ func (s *Server) nodeSync(w http.ResponseWriter, r *http.Request) {
 			s.apiError(w, r, http.StatusBadRequest, err.Error())
 			return
 		}
-		if err := s.control.UpsertNode(r.Context(), reg, ""); err != nil {
-			if errors.Is(err, controlstore.ErrNodeClaimed) {
-				s.apiError(w, r, http.StatusConflict, err.Error())
-				return
-			}
-			s.apiError(w, r, http.StatusInternalServerError, err.Error())
-			return
-		}
-		updated, err := s.control.Node(r.Context(), reg.ID)
-		if err != nil {
-			s.apiError(w, r, http.StatusInternalServerError, err.Error())
-			return
-		}
-		node = updated
 	}
 	if s.controlRedis == nil {
 		s.apiError(w, r, http.StatusServiceUnavailable, "redis control store not configured")
@@ -259,18 +233,18 @@ func (s *Server) nodeSync(w http.ResponseWriter, r *http.Request) {
 	if edgeTTL > 10*time.Minute {
 		edgeTTL = 10 * time.Minute
 	}
-	if err := s.controlRedis.TouchPresence(r.Context(), node.Registration.Index, controlNodeTTL); err != nil {
+	if err := s.controlRedis.UpsertNode(r.Context(), reg, controlNodeTTL); err != nil {
 		s.apiError(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	edges := make([]controlredis.Edge, 0, len(req.Edges))
 	for _, e := range req.Edges {
 		edges = append(edges, controlredis.Edge{
-			From: node.Registration.Index, To: e.To, RTTms: e.RTTms,
+			From: reg.Index, To: e.To, RTTms: e.RTTms,
 			Loss: e.Loss, Jitter: e.Jitter, Cost: e.Cost, Updated: e.Updated,
 		})
 	}
-	if err := s.controlRedis.ReplaceEdges(r.Context(), node.Registration.Index, edges, edgeTTL); err != nil {
+	if err := s.controlRedis.ReplaceEdges(r.Context(), reg.Index, edges, edgeTTL); err != nil {
 		s.apiError(w, r, http.StatusServiceUnavailable, err.Error())
 		return
 	}

@@ -17,13 +17,13 @@ CloudNet 的 service、端口和协议既增加了注册负担，也把两个 em
 - 调用方只把目标 node ID 和业务数据交给 CloudNet，两个 embed 自行约定数据协议；
 - CloudNet 仍负责发现、路由和字节流转发，不解析业务协议，不暴露 service/端口/传输方式。
 
-本设计的 `tag_list` 是业务目录字段，只供调用方发现，
+本设计的 `tags` 是业务目录字段，只供调用方发现，
 不参与代理选路、探测或拓扑过滤。
 
 ## 2. 已确认的交互语义
 
 1. 业务能力由每个 embed 自己定义，CloudNet 不维护业务 capability 类型枚举；节点使用
-   `tag_list`（字符串数组）表达自己提供的业务，例如 `["sip", "rtp", "tts"]`。
+   `tags`（字符串数组）表达自己提供的业务，例如 `["sip", "rtp", "tts"]`。
 2. 调用方拿到 embed 列表后自行选择目标，CloudNet 不自动选“最近/最优”的 embed。
 3. `get_embed_list` 返回 embed 节点信息（node ID、名称、描述、地域、在线状态、业务标签）和
    在线拓扑（节点、边及现有 RTT/loss/jitter/cost 指标）。
@@ -43,21 +43,21 @@ CloudNet 的 service、端口和协议既增加了注册负担，也把两个 em
 
 ```go
 Description string   `json:"description,omitempty"`
-TagList     []string `json:"tag_list,omitempty"`
+Tags     []string `json:"tags,omitempty"`
 ```
 
 - `Region` 继续使用现有字段，作为位置元数据。
-- `Description` 最长 256 个 Unicode code point（rune）；`TagList` 最多 32 项，每项 trim 后
+- `Description` 最长 256 个 Unicode code point（rune）；`Tags` 最多 32 项，每项 trim 后
   非空、最长 64 个 rune、不允许重复（重复直接拒绝，不静默去重）；校验通过后按 trim 后的
   字典序排序保存。
 - 校验在节点注册/同步和 mgr 更新入口统一执行。
-- 不增加任何基于 `tag_list` 的路由或准入逻辑。
+- 不增加任何基于 `tags` 的路由或准入逻辑。
 
 `pkg/embed.Config` 增加：
 
 ```go
 Description string
-TagList     []string
+Tags     []string
 Region      string
 ```
 
@@ -71,7 +71,7 @@ IP 和目录字段以节点上报为准，因此 embed 重启或修改 `external
 （列表至少名称、描述和标签，详情完整展示）。
 
 `POST /cloudnet/mgr/api/v1/nodes/update` 仍是全量替换语义：请求中省略
-`Description`/`TagList`/`Region` 会按零值清空，调用方必须重发这些字段。节点下一次 sync
+`Description`/`Tags`/`Region` 会按零值清空，调用方必须重发这些字段。节点下一次 sync
 会以节点本地上报的目录字段覆盖 mgr 的目录值，因此目录字段以节点配置为准；mgr 修改只作为
 临时状态或需同时修改节点配置。
 
@@ -92,7 +92,7 @@ type EmbedInfo struct {
     Description string   `json:"description,omitempty"`
     Region      string   `json:"region,omitempty"`
     Online      bool     `json:"online"`
-    TagList     []string `json:"tag_list,omitempty"`
+    Tags     []string `json:"tags,omitempty"`
 }
 
 type EmbedTopologyNode struct {
@@ -126,8 +126,8 @@ type EmbedList struct {
 - `topology` 包含全部在线节点（embed、proxy、mgr，包括没有任何
   `externalTraffic`/`internalTraffic` 的普通 embed）以及两端都在该集合内的在线有向边；
   不复用管理拓扑页的可见性过滤。节点只含目录字段，不包含 `service`/`access`/`Inner`/IP。
-- `embeds` 中的 `TagList` 为空时省略或返回 `[]` 均可，但 SDK 反序列化后为空切片。
-- 无鉴权参数不做自动过滤；调用方在本地按 `tag_list`/`region`/`online` 筛选。
+- `embeds` 中的 `Tags` 为空时省略或返回 `[]` 均可，但 SDK 反序列化后为空切片。
+- 无鉴权参数不做自动过滤；调用方在本地按 `tags`/`region`/`online` 筛选。
 
 ## 4. mgr 分配节点 ID 与注册
 
@@ -289,7 +289,7 @@ func (n *Node) GetEmbedList(ctx context.Context) (*EmbedList, error)
 - 依赖 `ManagerURL` + 节点控制 token（与 `controlclient` 同源）；未配置控制面时返回明确错误。
 - 通过 `internal/controlclient` 发 POST 请求并解码信封；返回完整 `EmbedList`。
 - 该调用不修改本节点注册，不自动重试到无限循环；遵循现有 HTTP 超时/错误返回。
-- 调用方流程：`GetEmbedList` → 按 `Online`、`Region`、`TagList` 选目标 → `DialNode` →
+- 调用方流程：`GetEmbedList` → 按 `Online`、`Region`、`Tags` 选目标 → `DialNode` →
   在返回的 `net.Conn` 上运行双方约定的协议。
 
 ## 7. 失败与边界
@@ -314,15 +314,15 @@ func (n *Node) GetEmbedList(ctx context.Context) (*EmbedList, error)
 ## 8. 文档与标签清理
 
 - 用户文档（`docs/configuration.md`、`docs/system-guide.md`、`docs/deploy-single-mgr.md`）、
-  新增能力文档：说明 `tag_list`、`description`、`region`、mgr 分配 ID、`get_embed_list`、
+  新增能力文档：说明 `tags`、`description`、`region`、mgr 分配 ID、`get_embed_list`、
   `DialNode`/`ListenNode`，并明确 `externalTraffic`/`ServiceCapability` 仅是网络能力。
 - 删除文档中与节点目录无关的旧标签设计与示例。
-- README/客户端示例改用 `tag_list`，不出现 service/端口作为业务发现方式。
+- README/客户端示例改用 `tags`，不出现 service/端口作为业务发现方式。
 
 ## 9. 非目标
 
 - 不做 mgr 集中式业务 RPC、负载均衡器或“最近节点”自动选择；
-- 不做业务 capability 的强类型 schema/注册中心；tag_list 由应用约定；
+- 不做业务 capability 的强类型 schema/注册中心；tags 由应用约定；
 - 不把业务协议放进代理解析或路由；
 - 不恢复旧的 `provider/region/network/transit` 等路由语义；
 - 不改变现有 `Listen/Dial/DialSession/DialVia` 网关/外部入口的数据面行为（除新增节点流
@@ -331,7 +331,7 @@ func (n *Node) GetEmbedList(ctx context.Context) (*EmbedList, error)
 ## 10. 实施拆分与验收
 
 1. **模型与控制面目录**
-   - `NodeRegistration`/`embed.Config` 增加 `Description`/`TagList`/`Region`；校验和 mgr
+   - `NodeRegistration`/`embed.Config` 增加 `Description`/`Tags`/`Region`；校验和 mgr
      节点展示；`controlstore`/`controlproto` 同步。
    - 对外投影类型、节点/管理两个 `embeds/list` 接口及测试；确保响应不含
       `service/access/inner/IP`。
@@ -349,7 +349,7 @@ func (n *Node) GetEmbedList(ctx context.Context) (*EmbedList, error)
    - `controlclient` 节点目录调用、`Node.GetEmbedList`；README/配置/系统说明和能力目录文档；
      真实本地栈验证和 `make verify`/race。
 
-验收必须覆盖：用户文档与当前示例与能力目录一致；embed 注册 tag_list/description；
+验收必须覆盖：用户文档与当前示例与能力目录一致；embed 注册 tags/description；
 mgr 自动分配 ID 且重启后稳定；`get_embed_list` 与节点 `/sync`/`/proxy-peers` 的投影边界符合
 §3.2/§6.1；`DialNode` 只凭目标 node ID 在普通 embed 与网关 embed 间完成字节流；无监听器、
 队列满、无路由和伪造 SrcNode 均失败；现有服务/网关/流量/会话功能回归通过。

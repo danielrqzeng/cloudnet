@@ -165,7 +165,7 @@ func (c *Client) syncOnce(ctx context.Context) (time.Duration, error) {
 	}
 	c.mu.Unlock()
 
-	if c.cfg.Node.Type == "proxy" {
+	if c.cfg.Node.Type == "proxy" || c.cfg.Node.Type == "embed" {
 		if err := c.fetchProxyPeers(ctx); err != nil {
 			return 0, err
 		}
@@ -270,6 +270,12 @@ func (c *Client) Nodes() []model.NodeRegistration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]model.NodeRegistration(nil), c.proxyPeers...)
+}
+
+// RefreshProxyPeers fetches the manager's current proxy candidate list now.
+// Sync also refreshes it periodically for proxy and embed nodes.
+func (c *Client) RefreshProxyPeers(ctx context.Context) error {
+	return c.fetchProxyPeers(ctx)
 }
 
 func (c *Client) fetchProxyPeers(ctx context.Context) error {

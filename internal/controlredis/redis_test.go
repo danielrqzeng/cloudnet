@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 )
 
 func newTestStore(t *testing.T) (*RedisStore, *miniredis.Miniredis) {
@@ -392,6 +393,11 @@ func TestListEdgesDropsMalformedValues(t *testing.T) {
 	if err := mr.Set(edgeKey(1, 6), `{"from":1,"to":6,"rtt_ms":4,"loss":0.1,"jitter":0.2,"cost":0.3,"updated":99}`); err != nil {
 		t.Fatalf("miniredis.Set: %v", err)
 	}
+	for _, member := range []string{"1:3", "1:4", "1:5", "1:6"} {
+		if err := store.client.ZAdd(ctx, edgeIndexKey, redis.Z{Score: float64(time.Now().Add(time.Minute).UnixMilli()), Member: member}).Err(); err != nil {
+			t.Fatalf("ZAdd(%s): %v", member, err)
+		}
+	}
 
 	got, err := store.ListEdges(ctx)
 	if err != nil {
@@ -424,10 +430,6 @@ func TestClearNode(t *testing.T) {
 	if err := store.ReplaceEdges(ctx, 200, []Edge{{From: 200, To: 100}}, time.Minute); err != nil {
 		t.Fatalf("ReplaceEdges(200): %v", err)
 	}
-	// An orphan edge key under node 100's prefix is cleared as well.
-	if err := mr.Set(edgeKey(100, 400), "garbage"); err != nil {
-		t.Fatalf("miniredis.Set: %v", err)
-	}
 
 	if err := store.ClearNode(ctx, 100); err != nil {
 		t.Fatalf("ClearNode(100): %v", err)
@@ -443,7 +445,7 @@ func TestClearNode(t *testing.T) {
 	if mr.Exists(presenceKey(100)) {
 		t.Fatal("presence key for 100 still exists after ClearNode")
 	}
-	for _, key := range []string{edgeKey(100, 200), edgeKey(100, 300), edgeKey(100, 400)} {
+	for _, key := range []string{edgeKey(100, 200), edgeKey(100, 300)} {
 		if mr.Exists(key) {
 			t.Fatalf("edge key %s still exists after ClearNode", key)
 		}

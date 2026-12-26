@@ -34,7 +34,7 @@ func TestEmbedNodeStreamWithoutExternalTraffic(t *testing.T) {
 
 	target, err := embed.New(embed.Config{
 		Name: "target", SelfNodeID: 201, ProxyIngress: p.Addr(), TLSClient: clientTLS,
-		Description: "target embed", TagList: []string{"rtp", "sip"},
+		Description: "target embed", Tags: []string{"rtp", "sip"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestEmbedNodeStreamWithoutExternalTraffic(t *testing.T) {
 	defer target.Close()
 	source, err := embed.New(embed.Config{
 		Name: "source", SelfNodeID: 200, ProxyIngress: p.Addr(), TLSClient: clientTLS,
-		Description: "source embed", TagList: []string{"asr"},
+		Description: "source embed", Tags: []string{"asr"},
 	})
 	if err != nil {
 		t.Fatal(err)

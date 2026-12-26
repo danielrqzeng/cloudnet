@@ -95,6 +95,62 @@ func TestNotifyWakesSyncLoop(t *testing.T) {
 	}
 }
 
+func TestEmbedSyncFetchesProxyPeers(t *testing.T) {
+	var syncCalls, peerCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+			return
+		}
+		var env api.Request
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Errorf("decode envelope: %v", err)
+			return
+		}
+		switch r.URL.Path {
+		case "/cloudnet/node/api/v1/sync":
+			syncCalls.Add(1)
+			writeTestAPIResponse(t, w, env.RequestID, http.StatusOK, 0, "", controlproto.SyncResponse{SyncAfterSeconds: 3600})
+		case "/cloudnet/node/api/v1/proxy-peers":
+			peerCalls.Add(1)
+			writeTestAPIResponse(t, w, env.RequestID, http.StatusOK, 0, "", controlproto.ProxyPeersResponse{
+				Nodes: []model.NodeRegistration{{
+					ID: "proxy-300", Index: 300, Type: "proxy",
+					Inner: model.Inner{Scheme: "quic", InternalAddr: "10.0.0.3:18020"},
+				}},
+			})
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := New(Config{
+		BaseURL: srv.URL,
+		Token:   "embed-token",
+		Node:    model.NodeRegistration{ID: "embed-1", Index: 1, Type: "embed"},
+	})
+	if _, err := c.syncOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := syncCalls.Load(); got != 1 {
+		t.Fatalf("sync calls = %d", got)
+	}
+	if got := peerCalls.Load(); got != 1 {
+		t.Fatalf("proxy-peer calls = %d", got)
+	}
+	nodes := c.Nodes()
+	if len(nodes) != 1 || nodes[0].Index != 300 {
+		t.Fatalf("proxy peers = %+v", nodes)
+	}
+}
+
 func TestUploadStatsUsesEnvelopeAndAcks(t *testing.T) {
 	st, err := controlstore.Open(filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {

@@ -14,7 +14,7 @@ import (
 
 // DialPacket 通过 overlay 打开一个类 UDP 连接。
 func (n *Node) DialPacket(ctx context.Context, nodeID uint32, port uint16) (net.PacketConn, error) {
-	return n.DialPacketMulti(ctx, nodeID, port, n.ingresses())
+	return n.DialPacketMulti(ctx, nodeID, port, n.tcpProxyIngresses(ctx))
 }
 
 // DialPacketMulti 以第一个可达入口为主用、其余入口为

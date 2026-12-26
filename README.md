@@ -53,7 +53,7 @@ make race
 
 | 组件 | 角色 |
 | --- | --- |
-| mgr | 控制面与权威数据面：SQLite 保存节点/证书/配置/命令/统计，Redis 保存 presence/拓扑边/队列；提供入网、鉴权、Web/API |
+| mgr | 控制面：SQLite 保存节点持久身份/token/证书序列号、join token、配置/命令/统计；Redis 保存在线节点目录（sorted set，TTL 45s）、presence、拓扑边；提供入网、鉴权、Web/API |
 | 节点控制面 | proxy/embed 通过 mgr HTTPS 短轮询同步；节点本地 SQLite 保存 outbox；mgr 可选通过云网发轻量刷新提示 |
 | proxy | 数据面：TCP/QUIC/WS mesh、中继、探测、源路由 |
 | embed | SDK + 进程内网关：externalTraffic/internalTraffic 声明入口/出口能力，按需监听或以服务名收发 |
@@ -61,7 +61,7 @@ make race
 三条核心判断：
 
 1. 控制面不暴露中心数据库：节点只连 mgr HTTPS，Redis 只给 mgr 使用；
-2. 节点心跳、配置、命令和 per-edge 探测由节点短轮询同步；mgr 保存权威记录，Redis 仅存可重建状态；
+2. 节点心跳、配置、命令和 per-edge 探测由节点短轮询同步；mgr SQLite 保存权威持久记录，Redis 仅存可重建的在线节点目录/presence/拓扑边（枚举走 sorted set，不用 SCAN）；
 3. 拓扑快照 + 入口源路由，中间节点无状态转发；mgr/Redis 临时不可用不影响已建立数据面。
 
 ## 模块化编译
@@ -83,7 +83,7 @@ make build-all
 
 ## 当前实现状态
 
-- 控制面：mgr SQLite 权威记录（节点、证书序列号、join token、配置、drain 命令、流量/会话统计）、Redis presence/拓扑边/唤醒队列；节点仅通过 mgr 控制同步，不再依赖 etcd。
+- 控制面：mgr SQLite 权威记录（节点身份、控制 token、证书序列号、join token、配置、drain 命令、流量/会话统计）、Redis 在线节点目录（sorted set，TTL 45s）/presence/拓扑边/唤醒队列；节点仅通过 mgr 控制同步，不再依赖 etcd。
 - 数据面：QUIC/TCP/WS mTLS mesh、多流 EdgeLink、源路由、多跳转发、探测与有向拓扑、优雅下线。
 - 网关：embed SDK 内嵌网关，`externalTraffic` 用 `mode: listen|capability` 区分实际网关与服务能力声明；`Listen`/`DialVia` 按租约绑定端口或访问出口。
 - 观测：节点本地流量 collector + SQLite outbox；逐会话方向 telemetry（SessionID、路径、TP、5 秒稳定性、包/字节）；mgr 六页导航（概况/配置/节点/拓扑/流量/会话）。
@@ -272,8 +272,7 @@ node, _ := embed.New(embed.Config{
     Name:         "tts-hkg-1",
     Description:  "TTS service",
     Region:       "hkg",
-    TagList:      []string{"tts", "asr"},
-    ProxyIngress: "127.0.0.1:17000",
+    Tags:         []string{"tts", "asr"},
     ManagerURL:   "https://mgr.internal:8443",
     ControlTokenFile: "/etc/cloudnet/control-token",
     StateDB:      "/var/lib/cloudnet/node/node-state.db",
@@ -282,8 +281,9 @@ node, _ := embed.New(embed.Config{
 
 - `Dial` / `DialPacket` / `DialSession`：通过 proxy 的 internalTraffic 入口访问目标节点；
 - `ExternalTraffic` / `InternalTraffic`：可选；非空时在 embed 进程内启动网关，复用同一条 EdgeLink 接收外部入口或发起出口访问；其他 embed 把 `GatewayNodeID` 指向该网关后即可用 `Listen` 使用它的能力，无需单独部署网关进程；
-- `GetEmbedList`：发现所有已注册 embed 的描述、地域、业务标签（`TagList`）与在线拓扑；`ListenNode` / `DialNode` 只凭目标 embed 的节点 ID 建立不透明字节流，不暴露 service、端口或传输细节。业务协议由两个 embed 自行约定，CloudNet 只负责代理转发。见 [Embed 业务能力发现与节点间调用](docs/embed-discovery.md)；
-- `Description` / `TagList` / `Region`：节点目录字段，仅用于发现与展示；`TagList` 不参与路由或准入；
+- `GetEmbedList`：发现当前在线的 embed 的描述、地域、业务标签（`Tags`）与在线拓扑（离线节点不返回）；`ListenNode` / `DialNode` 只凭目标 embed 的节点 ID 建立不透明字节流，不暴露 service、端口或传输细节。业务协议由两个 embed 自行约定，CloudNet 只负责代理转发。见 [Embed 业务能力发现与节点间调用](docs/embed-discovery.md)；
+- 配置 `ManagerURL` 后，embed 在 sync 中自动获得在线 proxy 候选列表，`ProxyIngress`/`ProxyIngresses` 仅作为本地回退；
+- `Description` / `Tags` / `Region`：节点目录字段，仅用于发现与展示；`Tags` 不参与路由或准入；
 - `NodeIDFile`：mgr `join` 为 embed 自动分配 ID 后写出的 `node-id` 文件；`SelfNodeID` 为零时读取它；
 - Go 示例见 [examples/embed](examples/embed/main.go)；
 - 模块路径目前是 `github.com/danielrqzeng/cloudnet`，发布前替换为自己的模块路径。

@@ -19,6 +19,9 @@ import (
 // 每个数据块会在每条路径上发送；任一 ACK 即可释放该块。
 func (n *Node) DialSession(ctx context.Context, nodeID uint32, port uint16, ingresses []string) (net.Conn, error) {
 	if len(ingresses) == 0 {
+		ingresses = n.tcpProxyIngresses(ctx)
+	}
+	if len(ingresses) == 0 {
 		return nil, fmt.Errorf("no proxy ingress")
 	}
 	id := uint64(time.Now().UnixNano())

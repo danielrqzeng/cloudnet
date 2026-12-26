@@ -117,12 +117,12 @@ func (l *nodeListener) Close() error {
 func (l *nodeListener) Addr() net.Addr { return nodeAddr("node-listener") }
 
 func normalizeEmbedCatalog(cfg *Config) error {
-	desc, tags, err := model.NormalizeCatalog(cfg.Description, cfg.TagList)
+	desc, tags, err := model.NormalizeCatalog(cfg.Description, cfg.Tags)
 	if err != nil {
 		return err
 	}
 	cfg.Description = desc
-	cfg.TagList = tags
+	cfg.Tags = tags
 	return nil
 }
 

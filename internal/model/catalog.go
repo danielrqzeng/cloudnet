@@ -9,7 +9,7 @@ import (
 
 const (
 	MaxDescriptionRunes = 256
-	MaxTagListItems     = 32
+	MaxTagsItems     = 32
 	MaxTagRunes         = 64
 )
 
@@ -20,21 +20,21 @@ func NormalizeCatalog(description string, tags []string) (string, []string, erro
 	if utf8.RuneCountInString(description) > MaxDescriptionRunes {
 		return "", nil, fmt.Errorf("description must be at most %d characters", MaxDescriptionRunes)
 	}
-	if len(tags) > MaxTagListItems {
-		return "", nil, fmt.Errorf("tag_list must contain at most %d items", MaxTagListItems)
+	if len(tags) > MaxTagsItems {
+		return "", nil, fmt.Errorf("tags must contain at most %d items", MaxTagsItems)
 	}
 	seen := make(map[string]struct{}, len(tags))
 	out := make([]string, 0, len(tags))
 	for i, tag := range tags {
 		tag = strings.TrimSpace(tag)
 		if tag == "" {
-			return "", nil, fmt.Errorf("tag_list[%d] must not be empty", i)
+			return "", nil, fmt.Errorf("tags[%d] must not be empty", i)
 		}
 		if utf8.RuneCountInString(tag) > MaxTagRunes {
-			return "", nil, fmt.Errorf("tag_list[%d] must be at most %d characters", i, MaxTagRunes)
+			return "", nil, fmt.Errorf("tags[%d] must be at most %d characters", i, MaxTagRunes)
 		}
 		if _, ok := seen[tag]; ok {
-			return "", nil, fmt.Errorf("tag_list[%d] %q is duplicated", i, tag)
+			return "", nil, fmt.Errorf("tags[%d] %q is duplicated", i, tag)
 		}
 		seen[tag] = struct{}{}
 		out = append(out, tag)
@@ -46,12 +46,12 @@ func NormalizeCatalog(description string, tags []string) (string, []string, erro
 // NormalizeCatalog validates and canonicalizes the node catalog fields in
 // place.
 func (r *NodeRegistration) NormalizeCatalog() error {
-	description, tags, err := NormalizeCatalog(r.Description, r.TagList)
+	description, tags, err := NormalizeCatalog(r.Description, r.Tags)
 	if err != nil {
 		return err
 	}
 	r.Description = description
-	r.TagList = tags
+	r.Tags = tags
 	return nil
 }
 
@@ -62,7 +62,7 @@ type EmbedInfo struct {
 	Description string   `json:"description,omitempty"`
 	Region      string   `json:"region,omitempty"`
 	Online      bool     `json:"online"`
-	TagList     []string `json:"tag_list,omitempty"`
+	Tags     []string `json:"tags,omitempty"`
 }
 
 // EmbedTopologyNode is the public projection of a node in embed discovery.

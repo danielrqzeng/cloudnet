@@ -56,8 +56,8 @@ type Config struct {
 	Name string
 	// Description 是节点目录中的可读说明，最多 256 个字符。
 	Description string
-	// TagList 是业务自定义标签；与已删除的路由 labels 无关。
-	TagList []string
+	// Tags 是业务自定义标签；与已删除的路由 labels 无关。
+	Tags []string
 	// Region 是节点目录中声明的区域。
 	Region string
 	// NodeIDFile 是 mgr 在 join 时分配的节点 ID 文件；SelfNodeID 为零时读取。
@@ -148,9 +148,6 @@ type Node struct {
 
 // New 创建 embed SDK 客户端。
 func New(cfg Config) (*Node, error) {
-	if cfg.ProxyIngress == "" {
-		return nil, fmt.Errorf("proxy ingress is required")
-	}
 	if cfg.SelfNodeID != 0 {
 		if err := types.ValidateNodeID(types.NodeTypeEmbed, cfg.SelfNodeID); err != nil {
 			return nil, err
@@ -227,7 +224,7 @@ func New(cfg Config) (*Node, error) {
 			Type:        types.NodeTypeEmbed,
 			Region:      cfg.Region,
 			Description: cfg.Description,
-			TagList:     append([]string(nil), cfg.TagList...),
+			Tags:        append([]string(nil), cfg.Tags...),
 			Inner:       model.Inner{Scheme: scheme},
 			Service:     append([]types.ServiceCapability(nil), cfg.ExternalTraffic...),
 			Access:      append([]types.AccessCapability(nil), cfg.InternalTraffic...),
@@ -362,21 +359,19 @@ func (n *Node) ProbeInterval() time.Duration {
 
 // Dial 打开到 nodeID:port 的可靠 overlay 连接。
 func (n *Node) Dial(ctx context.Context, nodeID uint32, port uint16) (net.Conn, error) {
-	if n.cfg.ProxyIngress == "" {
-		return nil, fmt.Errorf("proxy ingress is not configured")
-	}
-	conn, err := n.dialProxy(ctx, n.cfg.ProxyIngress)
+	conn, err := n.dialTCPProxy(ctx, func(conn net.Conn) (net.Conn, error) {
+		open := tunnel.Frame{
+			Type:    tunnel.TypeOpen,
+			Session: uint64(time.Now().UnixNano()),
+			DstNode: nodeID,
+			Payload: tunnel.PortPayload(port),
+		}
+		if err := tunnel.WriteFrame(conn, open); err != nil {
+			return nil, err
+		}
+		return conn, nil
+	})
 	if err != nil {
-		return nil, err
-	}
-	open := tunnel.Frame{
-		Type:    tunnel.TypeOpen,
-		Session: uint64(time.Now().UnixNano()),
-		DstNode: nodeID,
-		Payload: tunnel.PortPayload(port),
-	}
-	if err := tunnel.WriteFrame(conn, open); err != nil {
-		_ = conn.Close()
 		return nil, err
 	}
 	return conn, nil

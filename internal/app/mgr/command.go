@@ -171,7 +171,7 @@ func serve() error {
 	defer redisStore.Close()
 
 	tokens := mgr.NewControlJoinTokens(controlStore, secret)
-	srv := mgr.NewServer(mgr.NewControlRegistry(controlStore), adminToken, ca, tokens)
+	srv := mgr.NewServer(mgr.NewControlRegistry(controlStore, redisStore), adminToken, ca, tokens)
 	controlInterval := secondsOr(viper.GetInt64("controlIntervalSecond"), 10*time.Second)
 	srv.SetControl(controlStore, redisStore, strings.TrimSpace(viper.GetString("controlURL")), controlInterval)
 	srv.SetTopology(mgr.NewControlKV(controlStore, redisStore, types.DefaultPrefix), types.DefaultPrefix)
@@ -234,7 +234,7 @@ func serve() error {
 		}
 	}
 
-	// 可选初始化：管理节点在 SQLite 注册并写 Redis presence，用于拓扑展示。
+	// 可选初始化：管理节点写入 Redis 在线节点目录，用于拓扑/节点展示。
 	if viper.GetUint32("nodeID") != 0 {
 		if err := types.ValidateNodeID(types.NodeTypeMgr, viper.GetUint32("nodeID")); err != nil {
 			return err
@@ -243,14 +243,14 @@ func serve() error {
 		if err != nil {
 			return fmt.Errorf("node registration: %w", err)
 		}
-		if err := controlStore.UpsertNode(ctx, reg, ""); err != nil {
-			return fmt.Errorf("register mgr node: %w", err)
+		if err := redisStore.UpsertNode(ctx, reg, 45*time.Second); err != nil {
+			log.Printf("warning: register mgr node: %v", err)
 		}
 		go func() {
 			ticker := time.NewTicker(15 * time.Second)
 			defer ticker.Stop()
 			for {
-				_ = redisStore.TouchPresence(ctx, reg.Index, 45*time.Second)
+				_ = redisStore.UpsertNode(ctx, reg, 45*time.Second)
 				select {
 				case <-ctx.Done():
 					return

@@ -37,29 +37,26 @@ func (s *Server) controlEmbedTopology(ctx context.Context, clientVersion string)
 	return out, nil
 }
 
-// embedList returns all registered embed nodes (including offline ones) and
-// the sanitized online topology.
+// embedList returns the online embed nodes and the sanitized online topology.
 func (s *Server) embedList(ctx context.Context) (*model.EmbedList, error) {
-	if s.control == nil {
-		return nil, errors.New("control store not configured")
+	if s.controlRedis == nil {
+		return nil, errors.New("redis control store not configured")
 	}
-	all, err := s.control.Nodes(ctx)
+	all, err := s.controlRedis.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
-	presence := s.controlPresence(ctx)
 	out := &model.EmbedList{
 		Embeds: make([]model.EmbedInfo, 0),
 	}
-	for _, n := range all {
-		reg := n.Registration
+	for _, reg := range all {
 		if reg.Type != types.NodeTypeEmbed {
 			continue
 		}
 		_ = reg.NormalizeCatalog()
 		out.Embeds = append(out.Embeds, model.EmbedInfo{
 			NodeID: reg.Index, Name: reg.ID, Description: reg.Description,
-			Region: reg.Region, Online: presence[reg.Index], TagList: reg.TagList,
+			Region: reg.Region, Online: true, Tags: reg.Tags,
 		})
 	}
 	sort.Slice(out.Embeds, func(i, j int) bool { return out.Embeds[i].NodeID < out.Embeds[j].NodeID })
@@ -88,8 +85,8 @@ func (s *Server) embedsList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) proxyPeers(w http.ResponseWriter, r *http.Request) {
 	node := controlNode(r)
-	if node.Registration.Type != types.NodeTypeProxy {
-		s.apiError(w, r, http.StatusForbidden, "proxy node token required")
+	if node.Registration.Type != types.NodeTypeProxy && node.Registration.Type != types.NodeTypeEmbed {
+		s.apiError(w, r, http.StatusForbidden, "proxy or embed node token required")
 		return
 	}
 	var req struct{}

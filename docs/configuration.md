@@ -21,8 +21,8 @@ cloudnet-proxy    --config /etc/cloudnet/proxy.yaml
 
 当前控制面由 **mgr 统一承载**：节点只通过 mgr HTTPS 短轮询（`controlIntervalSecond`，默认 10 秒）同步节点快照、配置版本、命令和统计上传；节点不需要、也不应该收到 etcd/Redis 地址。
 
-- **mgr SQLite（`controlDB`）**：节点注册、证书序列号、join token、配置、drain 命令、流量/会话统计等权威记录；
-- **Redis（仅 mgr）**：presence、拓扑边、队列/唤醒状态等临时数据；清空后可从节点下一次同步重建；
+- **mgr SQLite（`controlDB`）**：节点持久身份（名称/ID/类型、控制 token、证书序列号）、join token、动态配置、drain 命令、流量/会话统计等权威记录；
+- **Redis（仅 mgr）**：在线节点目录（完整注册信息：地址、描述、标签、region、service/access）、presence、拓扑边、队列/唤醒状态等临时数据；使用 sorted set 索引，TTL 45 秒，节点每次同步刷新；清空后可从节点下一次同步重建，不使用 SCAN；
 - **节点 SQLite（`stateDB`）**：本地待上传 outbox 和上次控制面快照，断网期间不丢统计；
 - **可选 mesh 通知**：mgr 通过现有云网发“尽快刷新”的轻量提示；它不是可靠通道，节点短轮询仍是保底。
 
@@ -179,8 +179,8 @@ export CLOUDNET_INTERNAL_IP=10.0.0.10
 embed 使用内嵌 SDK 的入参注册，不读取 YAML：设置 `Name` 后以该名称注册，省略时
 名称回退为 `embed-<SelfNodeID>`。名称只允许字母、数字、`-`、`_`、`.`，不能包含
 `/`。embed 注册填名称、编号、类型、实际使用的 `ProxyTransport` 协议、
-`Region`/`Description`/`TagList` 业务目录字段，以及 `ExternalTraffic`/`InternalTraffic`
-网络服务声明。`Description` 最长 256 个 Unicode code point，`TagList` 最多 32 项、
+`Region`/`Description`/`Tags` 业务目录字段，以及 `ExternalTraffic`/`InternalTraffic`
+网络服务声明。`Description` 最长 256 个 Unicode code point，`Tags` 最多 32 项、
 每项 64 个 code point，服务端按 trim、排序、去重后的规范形式保存；它们只用于能力发现，
 不影响路由。
 注册通过 mgr 的节点同步完成；节点在 presence 中保持在线，超过 TTL 未心跳即从拓扑和选路中移除。
@@ -409,7 +409,7 @@ embed 是 SDK，不是独立进程，但作为 leaf 节点参与拓扑；它不�
 - `Name`：可选注册名称；为空时使用 `embed-<SelfNodeID>`；
 - `SelfNodeID`：embed 自己的节点 ID，`Listen`/`DialVia` 用作 owner/source；
 - `NodeIDFile`：mgr join 分配的节点 ID 文件；`SelfNodeID` 为零且配置了 `ManagerURL` 时读取（默认与 `ControlTokenFile` 同目录的 `node-id`）；
-- `Description` / `TagList` / `Region`：节点目录字段，供 `GetEmbedList` 发现与 mgr 节点页展示；
+- `Description` / `Tags` / `Region`：节点目录字段，供 `GetEmbedList` 发现与 mgr 节点页展示；
 - `GatewayNodeID`：承载外部入口能力的网关节点；未配置且声明了 `ExternalTraffic` 时默认使用 `SelfNodeID`；
 - `ExternalTraffic`/`InternalTraffic`：embed 自己作为网关时的服务声明，格式与
   `embed.Config.ExternalTraffic`/`InternalTraffic` 的结构一致；非空时 SDK 在进程内
@@ -417,10 +417,10 @@ embed 是 SDK，不是独立进程，但作为 leaf 节点参与拓扑；它不�
   配置了 `ExternalTraffic` 且未指定 `GatewayNodeID` 时，默认使用 `SelfNodeID`；
   其他 embed 可以把 `GatewayNodeID` 指向这个网关，再通过 `Listen` 申请服务监听。
 - `EgressPolicy`：网关节点上 `CONNECT` 的出口策略。
-- `ProxyIngress`/`ProxyIngresses`、`TLSClient`；
+- `ProxyIngress`/`ProxyIngresses`、`TLSClient`：手动首跳地址仅作为配置回退，不配置时由 `ManagerURL` 从 mgr 同步在线 proxy 列表后自动选择；
 - `ProxyTransport`：`quic`（默认）、`tcp` 或 `ws`，决定 `Listen` 使用的常驻
-  多流 EdgeLink；
-- `ManagerURL`：mgr 控制面地址（例如 `https://mgr.internal:8443`）；节点通过短轮询同步节点/配置/命令并上传统计；
+  多流 EdgeLink；为空时按 manager 下发的候选协议尝试；
+- `ManagerURL`：mgr 控制面地址（例如 `https://mgr.internal:8443`）；节点通过短轮询同步节点/配置/命令/在线 proxy 候选并上传统计；
 - `ControlToken` / `ControlTokenFile`：join 签发的节点控制 token（明文只在 join 响应出现一次）；
 - `ControlInterval`：同步间隔，默认 10 秒；mgr 可在 sync 响应中下发；
 - `StateDB`：节点本地控制快照与统计 outbox SQLite，默认在 token 同目录的 `node-state.db`；
@@ -429,8 +429,9 @@ embed 是 SDK，不是独立进程，但作为 leaf 节点参与拓扑；它不�
 - `GetEmbedList`、`ListenNode`、`DialNode` 业务能力接口与参数见
   [Embed 业务能力发现](embed-discovery.md)。
 
-`Dial`/`DialSession` 仍可直连 proxy 的 TCP `internalTraffic`；`Listen`、
-`ListenPacket`、`DialVia`、`DialPacketVia` 复用 embed 的 `ProxyIngress`。
+`Dial`/`DialSession`、`Listen`、`ListenPacket`、`DialVia`、`DialPacketVia` 会优先使用
+从 `ManagerURL` 同步到的在线 proxy 地址；配置了 `ProxyIngress`/`ProxyIngresses` 时仅作为
+manager 不可用或独立运行的显式回退。
 作为网关的 embed 启动后会主动保持到 proxy 的 EdgeLink，不依赖第一次 `Listen`。
 embed 网关在 `LISTEN` 前不绑定任何外部端口。TCP/WS 使用 CNMUX 多流复用，
 TCP 在 accept 侧自动识别 `CNMUX1` 魔数，WebSocket 使用

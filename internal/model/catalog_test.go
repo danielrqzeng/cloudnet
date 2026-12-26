@@ -27,7 +27,7 @@ func TestNormalizeCatalogRejectsInvalid(t *testing.T) {
 			t.Fatalf("NormalizeCatalog(%q, %v) succeeded", tc.desc, tc.tags)
 		}
 	}
-	tooMany := make([]string, MaxTagListItems+1)
+	tooMany := make([]string, MaxTagsItems+1)
 	for i := range tooMany {
 		tooMany[i] = string(rune('a' + i%26))
 	}

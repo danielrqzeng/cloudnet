@@ -27,9 +27,9 @@ func TestEmbedCatalogListsRegisteredAndSanitizedTopology(t *testing.T) {
 	_, cs, rs, ts := controlTestServer(t)
 	embeds := []model.NodeRegistration{
 		{ID: "embed-online", Index: 200, Type: "embed", Region: "hkg", Description: "target",
-			TagList: []string{"tts", "asr"}, ExternalIP: "10.0.0.2", InternalIP: "10.0.1.2",
+			Tags: []string{"tts", "asr"}, ExternalIP: "10.0.0.2", InternalIP: "10.0.1.2",
 			Service: []types.ServiceCapability{{ID: "web", Protocol: "tcp", Direction: "in", Mode: types.ServiceModeListen}}},
-		{ID: "embed-offline", Index: 201, Type: "embed", Region: "sin", TagList: []string{"sip"}},
+		{ID: "embed-offline", Index: 201, Type: "embed", Region: "sin", Tags: []string{"sip"}},
 	}
 	for _, e := range embeds {
 		if err := cs.UpsertNode(t.Context(), e, "aa"); err != nil {
@@ -42,10 +42,10 @@ func TestEmbedCatalogListsRegisteredAndSanitizedTopology(t *testing.T) {
 	if err := cs.UpsertNode(t.Context(), proxy, "bb"); err != nil {
 		t.Fatal(err)
 	}
-	if err := rs.TouchPresence(t.Context(), 200, time.Minute); err != nil {
+	if err := rs.UpsertNode(t.Context(), embeds[0], time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := rs.TouchPresence(t.Context(), 300, time.Minute); err != nil {
+	if err := rs.UpsertNode(t.Context(), proxy, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if err := rs.ReplaceEdges(t.Context(), 200, []controlredis.Edge{{To: 300, RTTms: 1.2}}, time.Minute); err != nil {
@@ -67,10 +67,10 @@ func TestEmbedCatalogListsRegisteredAndSanitizedTopology(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Data.Embeds) != 2 {
+	if len(out.Data.Embeds) != 1 {
 		t.Fatalf("embeds = %+v", out.Data.Embeds)
 	}
-	if out.Data.Embeds[0].NodeID != 200 || !out.Data.Embeds[0].Online || out.Data.Embeds[1].Online {
+	if out.Data.Embeds[0].NodeID != 200 || !out.Data.Embeds[0].Online {
 		t.Fatalf("embed presence = %+v", out.Data.Embeds)
 	}
 	if len(out.Data.Topology.Nodes) != 2 || len(out.Data.Topology.Edges) != 1 {
@@ -105,7 +105,7 @@ func TestEmbedCatalogListsRegisteredAndSanitizedTopology(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp = doAPI(t, ts.URL+"/cloudnet/node/api/v1/proxy-peers", embedToken, nil)
-	if resp.StatusCode != http.StatusForbidden {
+	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		t.Fatalf("embed proxy-peers status %d", resp.StatusCode)
 	}

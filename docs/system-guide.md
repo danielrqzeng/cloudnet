@@ -45,8 +45,8 @@ flowchart LR
     M -.->|"HTTPS 短轮询 / 云网提示"| P1
     M -.->|"同步"| S
     subgraph CP["mgr 控制面"]
-        N["SQLite：节点/配置/命令/统计"]
-        R["Redis：presence / 拓扑边"]
+        N["SQLite：节点身份/配置/命令/统计"]
+        R["Redis：在线节点 / presence / 拓扑边"]
     end
     G -.->|"节点快照/配置/拓扑/流量/会话"| CP
     P1 -.->|"节点快照/配置/拓扑/流量/会话"| CP
@@ -106,11 +106,12 @@ flowchart LR
 proxy、mgr 和 embed 都通过 mgr 控制面注册：
 
 ```text
-SQLite nodes 表：持久记录（名称、ID、类型、地址、service/access、cert_serial）
-Redis presence：在线租约，默认约 45 秒未心跳即从拓扑/选路中移除
+SQLite nodes 表：持久身份（名称、ID、类型、cert_serial）；供控制 token 鉴权、join/ID 分配和吊销
+Redis 在线目录：sorted set `cloudnet:nodes` 索引节点 ID；`cloudnet:node:<id>` 保存完整在线注册信息，TTL 45 秒
+Redis 拓扑边：sorted set `cloudnet:topology:edges` 索引有向边；边 key 按 TTL 过期
 ```
 
-节点通过控制 token 短轮询同步（默认 10 秒），崩溃后 presence 自动过期；节点注册记录保留，节点页可标记为离线。Redis 清空后下一次心跳会重建 presence 和拓扑边。
+节点通过控制 token 短轮询同步（默认 10 秒）写入在线注册和拓扑边，并刷新 TTL。节点崩溃后约 45 秒从在线目录、拓扑和 `GetEmbedList` 中消失；SQLite 只保留身份、token/证书和审计数据，便于重新 join、鉴权和吊销。Redis 清空后下一次同步会重建在线节点和拓扑边。所有枚举都走 sorted set + 批量读取，不使用 `SCAN`。
 
 一条节点注册记录（`model.NodeRegistration`）的字段：
 
@@ -121,7 +122,7 @@ Redis presence：在线租约，默认约 45 秒未心跳即从拓扑/选路中�
 | `type` | `mgr` / `proxy` / `embed` | 角色；embed 不能伪装成 proxy |
 | `region` | 地域，如 `hkg` | proxy/mgr 由配置注入；embed 由 `embed.Config.Region` 声明 |
 | `description` | 节点说明 | embed 目录字段，最长 256 字符，发现与页面展示 |
-| `tag_list` | 业务标签列表 | embed 目录字段；最多 32 项、每项 64 字符；仅供发现，不参与路由或准入 |
+| `tags` | 业务标签列表 | embed 目录字段；最多 32 项、每项 64 字符；仅供发现，不参与路由或准入 |
 | `external_ip` / `internal_ip` | 公网/内网 IP | proxy/mgr 用于生成拨号地址；embed 不填写 |
 | `inner.scheme` | 底层传输：`quic` / `tcp` / `ws` | 节点实际使用的拨号协议 |
 | `inner.external_addr` / `inner.internal_addr` | 供其他节点拨号的地址 | 用 IP + 对应 `internalTraffic` 端口推导；通配地址不发布 |
@@ -155,17 +156,17 @@ embed 没有 YAML，配置来自 `embed.Config`。主要字段：
 | --- | --- |
 | `SelfNodeID` | embed 自己的节点 ID（`Listen` 的 owner、帧的源节点） |
 | `Name` | 注册名称；为空时 `embed-<SelfNodeID>` |
-| `Description` / `TagList` / `Region` | 业务目录字段，供 `GetEmbedList` 发现 |
+| `Description` / `Tags` / `Region` | 业务目录字段，供 `GetEmbedList` 发现 |
 | `NodeIDFile` | mgr join 分配 embed ID 后写出的节点 ID 文件 |
 | `GatewayNodeID` | `Listen`/`Connect` 请求要访问的入口网关节点 ID |
 | `NodeID` | `Dial` 调用的目标节点 ID（注意与 `SelfNodeID` 不同） |
 | `ExternalTraffic` | 本 embed 声明的网外能力（`mode` 在这里配置） |
 | `InternalTraffic` | 本 embed 的网中访问能力 |
 | `EgressPolicy` | 网关 `CONNECT` 出口白/黑名单（IP/CIDR/IP:port/CIDR:port；deny 优先；allow 为空不限制） |
-| `ProxyIngress` / `ProxyIngresses` | 首跳代理地址 |
+| `ProxyIngress` / `ProxyIngresses` | 可选的首跳代理回退地址；配置 `ManagerURL` 后会在 sync 中自动发现在线 proxy |
 | `ProxyTransport` | `quic`（默认）/ `tcp` / `ws` |
 | `TLSClient` | 连接 proxy 的 mTLS 配置 |
-| `ManagerURL` / `ControlTokenFile` / `StateDB` | mgr 控制面地址、join 签发的节点控制 token、节点本地 SQLite 快照与统计 outbox |
+| `ManagerURL` / `ControlTokenFile` / `StateDB` | mgr 控制面地址、join 签发的节点控制 token、节点本地 SQLite 快照与统计 outbox；sync 同时下发在线 proxy 列表 |
 | `ProbeInterval` | 对 proxy 的探测间隔；0 用内置默认（30 秒） |
 | `Telemetry` / `TelemetryDB` / `ManagerURL` | 逐会话记录、本地 SQLite、上报管理面的地址 |
 | `SessionIDGenerator` | 自定义业务 SessionID；返回 0 时使用默认生成器 |
@@ -173,18 +174,18 @@ embed 没有 YAML，配置来自 `embed.Config`。主要字段：
 ### 业务能力发现与节点间调用
 
 `externalTraffic` 描述的是**网络能力**（协议、端口、`mode`），不是业务能力。
-embed 的业务能力用节点级 `tag_list` 和 `description` 表达，例如 TTS/ASR/SIP；
+embed 的业务能力用节点级 `tags` 和 `description` 表达，例如 TTS/ASR/SIP；
 CloudNet 不解释这些字符串。
 
-- `Node.GetEmbedList(ctx)` 返回所有已注册 embed（含离线节点）的名称、描述、地域、
-  业务标签、在线状态和脱敏在线拓扑；也可由节点 token 调用
+- `Node.GetEmbedList(ctx)` 只返回当前在线的 embed（Redis 在线目录）的名称、描述、地域、
+  业务标签和脱敏在线拓扑；离线节点不再返回（无 `online:false` 条目）；也可由节点 token 调用
   `POST /cloudnet/node/api/v1/embeds/list`，管理页调用
   `POST /cloudnet/mgr/api/v1/embeds/list`。选择目标由调用方自行完成，不做“最近节点”等自动选择。
 - `Node.ListenNode()` / `Node.DialNode(ctx, targetNodeID)` 在两个 embed 之间建立不透明字节流。
   调用方只提供目标节点 ID 和数据；不传 service、port、protocol，也不关心目标内部如何实现业务。
   业务协议由两个 embed 自行约定，CloudNet 只经节点 EdgeLink 和 proxy 转发字节。
 - 控制面 `join --type embed --index 0`（或不传 `--index`）由 mgr 分配 1–299 的稳定 ID；join 将分配结果写入状态目录的 `node-id`，SDK 可由 `NodeIDFile`/`SelfNodeID` 读取。
-- `tag_list` 只用于节点目录发现，不参与任何路由、过滤或准入逻辑。
+- `tags` 只用于节点目录发现，不参与任何路由、过滤或准入逻辑。
 
 ## 4. 网外能力：`externalTraffic`
 
@@ -503,7 +504,7 @@ sequenceDiagram
 
 | 问题 | 看哪个 | 关键字段 | 采集位置 | 变化方式 |
 | --- | --- | --- | --- | --- |
-| 集群里有哪些节点、它们声明了什么能力 | 节点 | `id`、`index`、`type`、`service[]`、`access[]` | 节点通过控制面注册到 mgr SQLite | 进程启动/注册；Redis presence 过期判离线 |
+| 集群里有哪些节点、它们声明了什么能力 | 节点 | `id`、`index`、`type`、`service[]`、`access[]` | 节点同步到 mgr Redis 在线目录；SQLite 保存持久身份 | 每次 sync 写入在线注册；Redis TTL/45 秒过期 |
 | 哪些节点能作为网关、谁在监听 | 节点 + 拓扑 + 会话 | `externalTraffic[].mode`、`gateway/service`、拓扑角色 | 节点注册 / `Listen` lease 流程 | 配置变化、Listen/lease、drain |
 | 节点间 RTT/丢包如何、谁被选作下一跳 | 拓扑 | `rtt_ms`、`loss`、`jitter`、`cost`、`from/to` | 各节点本机探测后随控制面上报 mgr/Redis | 每个探测周期；mgr TTL 过期 |
 | 某节点某小时/5 分钟搬了多少字节、和哪个邻居 | 流量 | `node`、`bucket`、`direction`、`from/to`、`packets/bytes` | proxy/网关本地 collector → 节点 outbox → mgr SQLite | 每 5 分钟 flush；按保留策略清理 |

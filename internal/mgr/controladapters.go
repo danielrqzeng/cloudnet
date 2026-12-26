@@ -202,6 +202,7 @@ func (k *controlKV) Watch(ctx context.Context, key string) (<-chan string, error
 // manager's read/write APIs.
 type controlRegistry struct {
 	store *controlstore.Store
+	redis controlredis.Store
 }
 
 var _ registry.Registry = (*controlRegistry)(nil)
@@ -212,15 +213,21 @@ func (r *controlRegistration) Close() error          { return nil }
 func (r *controlRegistration) Done() <-chan struct{} { return r.done }
 func (r *controlRegistration) Err() error            { return nil }
 
-func (r *controlRegistry) upsert(ctx context.Context, n model.NodeRegistration) error {
+func (r *controlRegistry) upsert(ctx context.Context, n model.NodeRegistration, ttl time.Duration) error {
 	if err := n.Validate(); err != nil {
 		return err
 	}
-	return r.store.UpsertNode(ctx, n, "")
+	if r.redis == nil {
+		return fmt.Errorf("redis control store not configured")
+	}
+	if ttl <= 0 {
+		ttl = controlNodeTTL
+	}
+	return r.redis.UpsertNode(ctx, n, ttl)
 }
 
-func (r *controlRegistry) Register(ctx context.Context, n model.NodeRegistration, _ time.Duration) (registry.Registration, error) {
-	if err := r.upsert(ctx, n); err != nil {
+func (r *controlRegistry) Register(ctx context.Context, n model.NodeRegistration, ttl time.Duration) (registry.Registration, error) {
+	if err := r.upsert(ctx, n, ttl); err != nil {
 		return nil, err
 	}
 	return &controlRegistration{done: make(chan struct{})}, nil
@@ -231,31 +238,43 @@ func (r *controlRegistry) Claim(ctx context.Context, n model.NodeRegistration, _
 }
 
 func (r *controlRegistry) PutNode(ctx context.Context, n model.NodeRegistration) error {
-	return r.upsert(ctx, n)
+	return r.upsert(ctx, n, controlNodeTTL)
 }
 
 func (r *controlRegistry) GetNode(ctx context.Context, id string) (model.NodeRegistration, error) {
-	n, err := r.store.Node(ctx, id)
-	if errors.Is(err, controlstore.ErrNotFound) {
-		return model.NodeRegistration{}, registry.ErrNotFound
+	if r.redis == nil {
+		return model.NodeRegistration{}, errors.New("redis control store not configured")
 	}
-	return n.Registration, err
+	nodes, err := r.redis.ListNodes(ctx)
+	if err != nil {
+		return model.NodeRegistration{}, err
+	}
+	for _, n := range nodes {
+		if n.ID == id {
+			return n, nil
+		}
+	}
+	return model.NodeRegistration{}, registry.ErrNotFound
 }
 
 func (r *controlRegistry) ListNodes(ctx context.Context) ([]model.NodeRegistration, error) {
-	nodes, err := r.store.Nodes(ctx)
-	if err != nil {
-		return nil, err
+	if r.redis == nil {
+		return []model.NodeRegistration{}, nil
 	}
-	out := make([]model.NodeRegistration, 0, len(nodes))
-	for _, n := range nodes {
-		reg := n.Registration
-		out = append(out, reg)
-	}
-	return out, nil
+	return r.redis.ListNodes(ctx)
 }
 
 func (r *controlRegistry) DeleteNode(ctx context.Context, id string) error {
+	if r.redis != nil {
+		if nodes, err := r.redis.ListNodes(ctx); err == nil {
+			for _, n := range nodes {
+				if n.ID == id {
+					_ = r.redis.ClearNode(ctx, n.Index)
+					break
+				}
+			}
+		}
+	}
 	return r.store.RevokeNode(ctx, id, "")
 }
 
@@ -339,9 +358,10 @@ func NewControlKV(store *controlstore.Store, redis controlredis.Store, prefix st
 	return newControlKV(store, redis, prefix)
 }
 
-// NewControlRegistry exposes the SQLite node table as the manager registry.
-func NewControlRegistry(store *controlstore.Store) registry.Registry {
-	return &controlRegistry{store: store}
+// NewControlRegistry exposes live Redis node registrations as the manager
+// registry while using SQLite for durable identity and revocations.
+func NewControlRegistry(store *controlstore.Store, redis controlredis.Store) registry.Registry {
+	return &controlRegistry{store: store, redis: redis}
 }
 
 // NewControlRevocations exposes SQLite revocations to the PKI/CRL handlers.

@@ -91,7 +91,7 @@ controlURL: "https://mgr.internal:8443" # 下发节点使用的管理面地址
 controlIntervalSecond: 10
 ```
 
-- `control.db` 保存节点注册、证书序列号、join token、配置版本、控制命令、流量/会话统计（包括 outbox 上传）；备份它即可恢复 mgr 控制面；
+- `control.db` 保存节点身份记录（名称/ID/类型、控制 token、证书序列号）、join token、动态配置版本、控制命令（含 drain/undrain 与 ack）、流量/会话统计（包括 outbox 上传）；这些是权威持久数据。Redis 只保存可重建的在线节点目录、presence 和拓扑边，TTL 45 秒；备份 SQLite 和 CA 即可恢复 mgr 控制面；
 - `meshProxyAddress`/`meshCert` 等可选：mgr 通过云网给节点发“尽快同步”的提示，提示不是可靠通道；没有它节点仍按 `controlIntervalSecond` 轮询；
 - mgr 挂掉时数据面继续；恢复后节点自动追上最新配置/命令。
 
@@ -167,7 +167,9 @@ node, _ := embed.New(embed.Config{
         ID: "web-8445", Protocol: "tcp", Direction: "in",
         Ports: []embed.PortRange{{Start: 8445, End: 8445}}, Mode: embed.ServiceModeListen,
     }},
-    // ... TLSClient / ProxyIngress ...
+    // ProxyIngress 可省略：sync 会从 manager 获取在线 proxy 列表；
+    // 仅在独立运行或 manager 不可用时配置为本地回退。
+    TLSClient: clientTLS,
 })
 ```
 
@@ -190,7 +192,7 @@ cloudnet-mgr ctl --mgr https://127.0.0.1:8443 --token "$ADMIN" nodes
 
 数据面：启动 proxy 与 embed 网关后，使用 `curl`/应用连接 `externalTraffic` 声明的端口；在 mgr 页面确认：
 
-- `/cloudnet/mgr/nodes`：节点 `ONLINE/OFFLINE` 与服务/网关标签；
+- `/cloudnet/mgr/nodes`：节点页只展示当前在线的在线目录节点，以及服务/网关标签；离线节点保留在 SQLite 身份表中用于 join/吊销，但不出现在在线目录；
 - `/cloudnet/mgr/topology`：只有在线节点的有向边；
 - `/cloudnet/mgr/traffic`：节点级流量桶；
 - `/cloudnet/mgr/sessions`：逐会话方向记录和统计。
@@ -200,7 +202,7 @@ cloudnet-mgr ctl --mgr https://127.0.0.1:8443 --token "$ADMIN" nodes
 ## 9. 单 mgr 的边界
 
 - **管理面单点**：mgr 挂掉不影响已建立的数据面，但新 join/续期/管理页不可用；恢复后节点自动重新同步；
-- **Redis 非权威**：清空或重启 Redis 会暂时丢失 presence/拓扑边；节点下一次心跳恢复 presence，探测边重新发布；
+- **Redis 非权威**：清空或重启 Redis 会暂时丢失在线节点目录、presence 和拓扑边；节点下一次 sync 会重新写入注册，探测边重新发布；SQLite 中的身份、token、证书序列号、join token、配置、命令和统计不受影响；
 - **CA 只有一份**：必须备份 `stateDir` 里的 CA 私钥；
 - **Join Token**：保存在 mgr SQLite，重启不丢；一次性使用后失效；
 - **mgr HTTPS 证书**：需要单独轮转，不随节点证书自动续；
@@ -212,7 +214,7 @@ cloudnet-mgr ctl --mgr https://127.0.0.1:8443 --token "$ADMIN" nodes
 # CA（最重要）
 tar czf cloudnet-ca-$(date +%F).tgz -C /var/lib/cloudnet/mgr ca.pem ca-key.pem
 
-# 控制面权威数据（节点、配置、命令、统计）
+# 控制面权威数据（节点身份、token/证书序列号、join token、配置、命令、统计）
 sqlite3 /var/lib/cloudnet/mgr/control.db ".backup '/var/backups/control-$(date +%F).db'"
 
 # 逐会话 telemetry（可选）

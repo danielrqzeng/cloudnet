@@ -37,7 +37,7 @@ func controlTestServer(t *testing.T) (*Server, *controlstore.Store, *controlredi
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(NewControlRegistry(cs), "admin-token", ca, NewControlJoinTokens(cs, []byte("secret")))
+	s := NewServer(NewControlRegistry(cs, rs), "admin-token", ca, NewControlJoinTokens(cs, []byte("secret")))
 	s.testBypassAuth = true
 	s.SetControl(cs, rs, "http://127.0.0.1:18443", 10*time.Second)
 	ts := httptest.NewServer(s.Handler())
@@ -51,14 +51,14 @@ func TestControlNodeOnlineAndNotifier(t *testing.T) {
 	if err := cs.UpsertNode(t.Context(), reg, "aa"); err != nil {
 		t.Fatal(err)
 	}
-	if err := rs.TouchPresence(t.Context(), 300, time.Minute); err != nil {
+	if err := rs.UpsertNode(t.Context(), reg, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	mgrReg := model.NodeRegistration{ID: "mgr-400", Index: 400, Type: "mgr"}
 	if err := cs.UpsertNode(t.Context(), mgrReg, "bb"); err != nil {
 		t.Fatal(err)
 	}
-	if err := rs.TouchPresence(t.Context(), 400, time.Minute); err != nil {
+	if err := rs.UpsertNode(t.Context(), mgrReg, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 

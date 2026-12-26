@@ -394,7 +394,10 @@ func (s *Store) joinNode(ctx context.Context, jtiHash string, reg model.NodeRegi
 	default:
 		return reg, err
 	}
-	if err := upsertNodeTx(ctx, tx, reg, certSerial); err != nil {
+	// SQLite keeps only the durable identity record. Live registration data
+	// (addresses, tags, presence) is written to Redis on each node sync.
+	stored := model.NodeRegistration{ID: reg.ID, Index: reg.Index, Type: reg.Type}
+	if err := upsertNodeTx(ctx, tx, stored, certSerial); err != nil {
 		return reg, err
 	}
 	if err := tx.Commit(); err != nil {

@@ -185,48 +185,72 @@ func (n *Node) ensureLink(ctx context.Context) error {
 		n.mu.Unlock()
 		return nil
 	}
-	addr := n.cfg.ProxyIngress
 	tlsConf := n.cfg.TLSClient
 	n.mu.Unlock()
 	if tlsConf == nil {
 		return fmt.Errorf("embed Listen requires TLSClient")
 	}
-	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	var link transport.Multiplexed
-	var err error
-	switch n.cfg.ProxyTransport {
-	case "", types.TransportQUIC:
-		link, err = transport.Dial(dctx, addr, tlsConf)
-	case types.TransportTCP:
-		link, err = transport.DialMuxTCP(dctx, addr, tlsConf)
-	case types.TransportWS:
-		link, err = transport.DialMuxWS(dctx, addr, tlsConf)
-	default:
+	if n.cfg.ProxyTransport != "" && n.cfg.ProxyTransport != types.TransportQUIC &&
+		n.cfg.ProxyTransport != types.TransportTCP && n.cfg.ProxyTransport != types.TransportWS {
 		return fmt.Errorf("unsupported embed proxy transport %q", n.cfg.ProxyTransport)
 	}
-	if err != nil {
-		return fmt.Errorf("embed edge link: %w", err)
+	endpoints := n.proxyLinkEndpoints(ctx)
+	if len(endpoints) == 0 {
+		return fmt.Errorf("embed edge link: no proxy candidate available")
 	}
-	stream, err := link.Open(dctx)
-	if err != nil {
-		_ = link.Close()
-		return err
-	}
-	if err := tunnel.WriteFrame(stream, tunnel.Frame{
-		Type:    tunnel.TypeHello,
-		SrcNode: n.cfg.SelfNodeID,
-		Payload: []byte(types.NodeTypeEmbed),
-	}); err != nil {
+	var (
+		link    transport.Multiplexed
+		ack     tunnel.Frame
+		addr    string
+		lastErr error
+	)
+	for _, ep := range endpoints {
+		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		candidate, err := dialEmbedProxy(dctx, ep, tlsConf)
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		stream, err := candidate.Open(dctx)
+		if err != nil {
+			cancel()
+			_ = candidate.Close()
+			lastErr = err
+			continue
+		}
+		if err := tunnel.WriteFrame(stream, tunnel.Frame{
+			Type:    tunnel.TypeHello,
+			SrcNode: n.cfg.SelfNodeID,
+			Payload: []byte(types.NodeTypeEmbed),
+		}); err != nil {
+			_ = stream.Close()
+			cancel()
+			_ = candidate.Close()
+			lastErr = err
+			continue
+		}
+		got, err := tunnel.ReadFrame(stream)
 		_ = stream.Close()
-		_ = link.Close()
-		return err
+		cancel()
+		if err != nil {
+			_ = candidate.Close()
+			lastErr = err
+			continue
+		}
+		if got.Type != tunnel.TypeHelloAck || got.SrcNode == 0 {
+			_ = candidate.Close()
+			lastErr = fmt.Errorf("embed hello: unexpected reply type %d from node %d", got.Type, got.SrcNode)
+			continue
+		}
+		link, ack, addr = candidate, got, ep.Addr
+		break
 	}
-	ack, err := tunnel.ReadFrame(stream)
-	_ = stream.Close()
-	if err != nil || ack.Type != tunnel.TypeHelloAck || ack.SrcNode == 0 {
-		_ = link.Close()
-		return fmt.Errorf("embed hello: %w", err)
+	if link == nil {
+		if lastErr == nil {
+			lastErr = fmt.Errorf("no proxy candidate reachable")
+		}
+		return fmt.Errorf("embed edge link: %w", lastErr)
 	}
 	n.mu.Lock()
 	if n.closing {

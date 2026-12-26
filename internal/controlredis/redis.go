@@ -1,7 +1,7 @@
 // Package controlredis holds the manager's ephemeral control-plane state:
-// node presence and directed topology edge measurements. Every presence and
-// edge key carries a TTL, so a node that stops syncing (or stops reporting an
-// edge) disappears without any explicit cleanup.
+// live node registrations and directed topology edge measurements. Node
+// registrations are indexed with a sorted set (expiry score) and stored as
+// expiring JSON values; edges use the same pattern. No SCAN is used.
 package controlredis
 
 import (
@@ -17,14 +17,21 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/danielrqzeng/cloudnet/internal/model"
 )
 
 // Prefixes shared with the rest of the control plane.
 const (
-	// PresencePrefix is followed by the decimal node ID.
+	// PresencePrefix is followed by the decimal node ID (legacy presence key).
 	PresencePrefix = "cloudnet:presence:"
 	// EdgePrefix is followed by the decimal source and destination node IDs.
 	EdgePrefix = "cloudnet:topology:edge:"
+
+	NodeIndexKey  = "cloudnet:nodes"
+	nodeKeyPrefix = "cloudnet:node:"
+	edgeIndexKey  = "cloudnet:topology:edges"
+	edgeSetPrefix = "cloudnet:topology:edge-set:"
 )
 
 // Edge is one directed link measurement reported by its source node. Its JSON
@@ -39,29 +46,33 @@ type Edge struct {
 	Updated int64   `json:"updated"`
 }
 
-// Store is the manager's ephemeral node-presence and topology-edge store.
+// Store is the manager's ephemeral live-node and topology-edge store.
 // All operations are safe for concurrent use.
 type Store interface {
 	Ping(ctx context.Context) error
 	// Ready is an alias for Ping used by the manager's readiness probe.
 	Ready(ctx context.Context) error
+
+	// UpsertNode stores a live node registration and refreshes its expiry.
+	UpsertNode(ctx context.Context, reg model.NodeRegistration, ttl time.Duration) error
+	ListNodes(ctx context.Context) ([]model.NodeRegistration, error)
+	ListNode(ctx context.Context, nodeID uint32) (model.NodeRegistration, bool, error)
 	TouchPresence(ctx context.Context, nodeID uint32, ttl time.Duration) error
 	ListPresence(ctx context.Context) (map[uint32]bool, error)
+
 	// ReplaceEdges replaces the complete set of edges reported by nodeID and
 	// refreshes the TTL of every edge in the set.
 	ReplaceEdges(ctx context.Context, nodeID uint32, edges []Edge, ttl time.Duration) error
 	ListEdges(ctx context.Context) ([]Edge, error)
-	// ClearNode removes nodeID's presence and every edge it reported.
+	// ClearNode removes nodeID's live registration and every edge it reported.
 	ClearNode(ctx context.Context, nodeID uint32) error
 }
 
 // RedisStore is the go-redis backed Store.
 type RedisStore struct {
 	client *redis.Client
-	// mu serializes multi-step read/modify/write operations performed by this
-	// store instance (ReplaceEdges and ClearNode) so concurrent calls cannot
-	// leave a stale edge behind.
-	mu sync.Mutex
+	mu     sync.Mutex
+	now    func() time.Time
 }
 
 var _ Store = (*RedisStore)(nil)
@@ -82,15 +93,20 @@ func New(addr, password string, db int, useTLS bool) (*RedisStore, error) {
 		return nil, errors.New("controlredis: redis address is required")
 	}
 
-	opts := &redis.Options{
-		Addr:     trimmed,
-		Password: password,
-		DB:       db,
-	}
+	opts := &redis.Options{Addr: trimmed, Password: password, DB: db}
 	if useTLS {
 		opts.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
-	return &RedisStore{client: redis.NewClient(opts)}, nil
+	return &RedisStore{client: redis.NewClient(opts), now: time.Now}, nil
+}
+
+// SetNow overrides the clock used for sorted-set expiry scores. It is intended
+// for tests; the default is time.Now.
+func (s *RedisStore) SetNow(fn func() time.Time) {
+	if fn == nil {
+		fn = time.Now
+	}
+	s.now = fn
 }
 
 // Close releases the Redis connection pool.
@@ -114,123 +130,261 @@ func (s *RedisStore) Ready(ctx context.Context) error {
 	return s.Ping(ctx)
 }
 
-type presenceValue struct {
-	NodeID  uint32 `json:"node_id"`
-	Updated int64  `json:"updated"`
+func (s *RedisStore) expiryScore(ttl time.Duration) float64 {
+	return float64(s.now().Add(ttl).UnixMilli())
 }
 
-// TouchPresence marks nodeID online for ttl, refreshing the previous entry.
+// UpsertNode stores a live node registration with ttl and indexes it in the
+// sorted-set directory. The node JSON itself carries the TTL, so expired
+// members are harmless and are removed lazily during listing.
+func (s *RedisStore) UpsertNode(ctx context.Context, reg model.NodeRegistration, ttl time.Duration) error {
+	if ttl <= 0 {
+		return fmt.Errorf("controlredis: node ttl must be positive, got %s", ttl)
+	}
+	if reg.Index == 0 {
+		return errors.New("controlredis: node index is required")
+	}
+	raw, err := json.Marshal(reg)
+	if err != nil {
+		return err
+	}
+	pipe := s.client.TxPipeline()
+	pipe.Set(ctx, nodeKey(reg.Index), raw, ttl)
+	pipe.ZAdd(ctx, NodeIndexKey, redis.Z{Score: s.expiryScore(ttl), Member: strconv.FormatUint(uint64(reg.Index), 10)})
+	_, err = pipe.Exec(ctx)
+	return err
+}
+
+// TouchPresence refreshes a live node registration. If no registration was
+// stored yet, it records a minimal presence entry; later UpsertNode calls
+// replace it with the full registration.
 func (s *RedisStore) TouchPresence(ctx context.Context, nodeID uint32, ttl time.Duration) error {
 	if ttl <= 0 {
 		return fmt.Errorf("controlredis: presence ttl must be positive, got %s", ttl)
 	}
-	raw, err := json.Marshal(presenceValue{NodeID: nodeID, Updated: time.Now().Unix()})
+	reg, ok, err := s.ListNode(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		reg = model.NodeRegistration{Index: nodeID}
+	}
+	if err := s.UpsertNode(ctx, reg, ttl); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(struct {
+		NodeID  uint32 `json:"node_id"`
+		Updated int64  `json:"updated"`
+	}{NodeID: nodeID, Updated: s.now().Unix()})
 	if err != nil {
 		return err
 	}
 	return s.client.Set(ctx, presenceKey(nodeID), raw, ttl).Err()
 }
 
-// ListPresence returns the set of node IDs with a live presence key.
-func (s *RedisStore) ListPresence(ctx context.Context) (map[uint32]bool, error) {
-	keys, err := s.scanKeys(ctx, PresencePrefix+"*")
+// ListNode returns one live node registration.
+func (s *RedisStore) ListNode(ctx context.Context, nodeID uint32) (model.NodeRegistration, bool, error) {
+	member := strconv.FormatUint(uint64(nodeID), 10)
+	raw, err := s.client.Get(ctx, nodeKey(nodeID)).Result()
+	if errors.Is(err, redis.Nil) {
+		_ = s.client.ZRem(ctx, NodeIndexKey, member).Err()
+		return model.NodeRegistration{}, false, nil
+	}
+	if err != nil {
+		return model.NodeRegistration{}, false, err
+	}
+	var reg model.NodeRegistration
+	if err := json.Unmarshal([]byte(raw), &reg); err != nil {
+		return model.NodeRegistration{}, false, nil
+	}
+	return reg, true, nil
+}
+
+// ListNodes returns every live node registration from the sorted-set index.
+// Stale members whose JSON key expired are removed without scanning the
+// keyspace.
+func (s *RedisStore) ListNodes(ctx context.Context) ([]model.NodeRegistration, error) {
+	items, err := s.client.ZRangeByScoreWithScores(ctx, NodeIndexKey, &redis.ZRangeBy{Min: "-inf", Max: "+inf"}).Result()
 	if err != nil {
 		return nil, err
 	}
-	presence := make(map[uint32]bool, len(keys))
-	for _, key := range keys {
-		id, ok := parsePresenceKey(key)
+	if len(items) == 0 {
+		return []model.NodeRegistration{}, nil
+	}
+	nowMs := float64(s.now().UnixMilli())
+	members := make([]string, 0, len(items))
+	keys := make([]string, 0, len(items))
+	for _, item := range items {
+		member, ok := item.Member.(string)
 		if !ok {
 			continue
 		}
-		presence[id] = true
+		id, err := strconv.ParseUint(member, 10, 32)
+		if err != nil {
+			continue
+		}
+		if item.Score <= nowMs {
+			_ = s.client.ZRem(ctx, NodeIndexKey, member).Err()
+			continue
+		}
+		members = append(members, member)
+		keys = append(keys, nodeKey(uint32(id)))
+	}
+	if len(keys) == 0 {
+		return []model.NodeRegistration{}, nil
+	}
+	values, err := s.client.MGet(ctx, keys...).Result()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.NodeRegistration, 0, len(values))
+	stale := make([]any, 0)
+	for i, value := range values {
+		text, ok := value.(string)
+		if !ok {
+			stale = append(stale, members[i])
+			continue
+		}
+		var reg model.NodeRegistration
+		if err := json.Unmarshal([]byte(text), &reg); err != nil {
+			stale = append(stale, members[i])
+			continue
+		}
+		out = append(out, reg)
+	}
+	if len(stale) > 0 {
+		_ = s.client.ZRem(ctx, NodeIndexKey, stale...).Err()
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
+	return out, nil
+}
+
+// ListPresence returns the set of live node IDs.
+func (s *RedisStore) ListPresence(ctx context.Context) (map[uint32]bool, error) {
+	nodes, err := s.ListNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	presence := make(map[uint32]bool, len(nodes))
+	for _, n := range nodes {
+		presence[n.Index] = true
 	}
 	return presence, nil
 }
 
 // ReplaceEdges declares that edges is the complete, current set of directed
-// edges reported by nodeID. Edges previously reported by nodeID that are
-// absent from edges are deleted; every returned edge gets ttl. Edge.From is
-// always forced to nodeID so an edge can never be attributed to a different
-// source. Passing a nil or empty slice clears all of the node's edges.
+// edges reported by nodeID. Edge.From is always forced to nodeID. Passing a
+// nil or empty slice clears all of the node's edges.
 func (s *RedisStore) ReplaceEdges(ctx context.Context, nodeID uint32, edges []Edge, ttl time.Duration) error {
 	if len(edges) > 0 && ttl <= 0 {
 		return fmt.Errorf("controlredis: edge ttl must be positive, got %s", ttl)
 	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// Index the desired set by destination. A repeated destination is
-	// collapsed to the last value, matching normal map semantics.
 	desired := make(map[uint32]Edge, len(edges))
 	for _, edge := range edges {
 		edge.From = nodeID
 		desired[edge.To] = edge
 	}
 
-	wire := make(map[string]Edge, len(desired))
-	for to, edge := range desired {
-		wire[edgeKey(nodeID, to)] = edge
-	}
-
-	existing, err := s.scanKeys(ctx, edgePrefixForNode(nodeID)+"*")
-	if err != nil {
+	oldMembers, err := s.client.SMembers(ctx, edgeSetKey(nodeID)).Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
 		return err
+	}
+	oldSet := make(map[uint32]bool, len(oldMembers))
+	for _, member := range oldMembers {
+		to, err := strconv.ParseUint(member, 10, 32)
+		if err == nil {
+			oldSet[uint32(to)] = true
+		}
 	}
 
 	pipe := s.client.TxPipeline()
-	for _, key := range existing {
-		if _, keep := wire[key]; !keep {
-			pipe.Del(ctx, key)
+	removed := make([]any, 0)
+	for to := range oldSet {
+		if _, keep := desired[to]; !keep {
+			pipe.Del(ctx, edgeKey(nodeID, to))
+			removed = append(removed, fmt.Sprintf("%d:%d", nodeID, to))
 		}
 	}
-	for key, edge := range wire {
-		raw, err := json.Marshal(edge)
-		if err != nil {
-			return fmt.Errorf("controlredis: marshal edge %s: %w", key, err)
+	if len(removed) > 0 {
+		pipe.ZRem(ctx, edgeIndexKey, removed...)
+	}
+	pipe.Del(ctx, edgeSetKey(nodeID))
+	if len(desired) > 0 {
+		newMembers := make([]any, 0, len(desired))
+		for to, edge := range desired {
+			raw, err := json.Marshal(edge)
+			if err != nil {
+				return fmt.Errorf("controlredis: marshal edge %d->%d: %w", nodeID, to, err)
+			}
+			key := edgeKey(nodeID, to)
+			pipe.Set(ctx, key, raw, ttl)
+			pipe.ZAdd(ctx, edgeIndexKey, redis.Z{Score: s.expiryScore(ttl), Member: fmt.Sprintf("%d:%d", nodeID, to)})
+			newMembers = append(newMembers, strconv.FormatUint(uint64(to), 10))
 		}
-		pipe.Set(ctx, key, raw, ttl)
+		pipe.SAdd(ctx, edgeSetKey(nodeID), newMembers...)
+		pipe.PExpire(ctx, edgeSetKey(nodeID), ttl)
 	}
 	_, err = pipe.Exec(ctx)
 	return err
 }
 
-// ListEdges returns every decodable topology edge. Values that are not valid
-// JSON edges whose endpoints match the key's endpoints are silently skipped.
+// ListEdges returns every live decodable topology edge via the sorted-set
+// index instead of scanning the keyspace.
 func (s *RedisStore) ListEdges(ctx context.Context) ([]Edge, error) {
-	keys, err := s.scanKeys(ctx, EdgePrefix+"*")
+	items, err := s.client.ZRangeByScoreWithScores(ctx, edgeIndexKey, &redis.ZRangeBy{Min: "-inf", Max: "+inf"}).Result()
 	if err != nil {
 		return nil, err
+	}
+	if len(items) == 0 {
+		return []Edge{}, nil
+	}
+	nowMs := float64(s.now().UnixMilli())
+	members := make([]string, 0, len(items))
+	keys := make([]string, 0, len(items))
+	for _, item := range items {
+		member, ok := item.Member.(string)
+		if !ok {
+			continue
+		}
+		if item.Score <= nowMs {
+			_ = s.client.ZRem(ctx, edgeIndexKey, member).Err()
+			continue
+		}
+		from, to, ok := parseEdgeMember(member)
+		if !ok {
+			continue
+		}
+		members = append(members, member)
+		keys = append(keys, edgeKey(from, to))
 	}
 	if len(keys) == 0 {
 		return []Edge{}, nil
 	}
-
 	values, err := s.client.MGet(ctx, keys...).Result()
 	if err != nil {
 		return nil, err
 	}
-
-	edges := make([]Edge, 0, len(keys))
-	for i, key := range keys {
-		from, to, ok := parseEdgeKey(key)
+	edges := make([]Edge, 0, len(values))
+	stale := make([]any, 0)
+	for i, value := range values {
+		text, ok := value.(string)
 		if !ok {
+			stale = append(stale, members[i])
 			continue
 		}
-		text, ok := values[i].(string)
-		if !ok {
-			// The key expired between SCAN and MGET.
-			continue
-		}
+		from, to, _ := parseEdgeMember(members[i])
 		var edge Edge
-		if err := json.Unmarshal([]byte(text), &edge); err != nil {
-			continue
-		}
-		if edge.From != from || edge.To != to {
+		if err := json.Unmarshal([]byte(text), &edge); err != nil || edge.From != from || edge.To != to {
+			stale = append(stale, members[i])
 			continue
 		}
 		edges = append(edges, edge)
+	}
+	if len(stale) > 0 {
+		_ = s.client.ZRem(ctx, edgeIndexKey, stale...).Err()
 	}
 	sort.Slice(edges, func(i, j int) bool {
 		if edges[i].From != edges[j].From {
@@ -241,37 +395,35 @@ func (s *RedisStore) ListEdges(ctx context.Context) ([]Edge, error) {
 	return edges, nil
 }
 
-// ClearNode deletes nodeID's presence key and every edge whose source is
-// nodeID. It is a no-op for a node with no state.
+// ClearNode removes nodeID's live registration and every edge it reported.
 func (s *RedisStore) ClearNode(ctx context.Context, nodeID uint32) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	keys, err := s.scanKeys(ctx, edgePrefixForNode(nodeID)+"*")
-	if err != nil {
+	members, err := s.client.SMembers(ctx, edgeSetKey(nodeID)).Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
 		return err
 	}
-	keys = append(keys, presenceKey(nodeID))
-	return s.client.Del(ctx, keys...).Err()
+	pipe := s.client.TxPipeline()
+	indexMembers := make([]any, 0, len(members))
+	for _, member := range members {
+		to, err := strconv.ParseUint(member, 10, 32)
+		if err != nil {
+			continue
+		}
+		pipe.Del(ctx, edgeKey(nodeID, uint32(to)))
+		indexMembers = append(indexMembers, fmt.Sprintf("%d:%d", nodeID, uint32(to)))
+	}
+	if len(indexMembers) > 0 {
+		pipe.ZRem(ctx, edgeIndexKey, indexMembers...)
+	}
+	pipe.Del(ctx, edgeSetKey(nodeID), nodeKey(nodeID), presenceKey(nodeID))
+	pipe.ZRem(ctx, NodeIndexKey, strconv.FormatUint(uint64(nodeID), 10))
+	_, err = pipe.Exec(ctx)
+	return err
 }
 
-// scanKeys walks the whole keyspace matching pattern using SCAN.
-func (s *RedisStore) scanKeys(ctx context.Context, pattern string) ([]string, error) {
-	var (
-		cursor uint64
-		keys   []string
-	)
-	for {
-		batch, next, err := s.client.Scan(ctx, cursor, pattern, 256).Result()
-		if err != nil {
-			return nil, err
-		}
-		keys = append(keys, batch...)
-		cursor = next
-		if cursor == 0 {
-			return keys, nil
-		}
-	}
+func nodeKey(nodeID uint32) string {
+	return nodeKeyPrefix + strconv.FormatUint(uint64(nodeID), 10)
 }
 
 func presenceKey(nodeID uint32) string {
@@ -286,23 +438,12 @@ func edgeKey(from, to uint32) string {
 	return edgePrefixForNode(from) + strconv.FormatUint(uint64(to), 10)
 }
 
-func parsePresenceKey(key string) (uint32, bool) {
-	if !strings.HasPrefix(key, PresencePrefix) {
-		return 0, false
-	}
-	id, err := strconv.ParseUint(strings.TrimPrefix(key, PresencePrefix), 10, 32)
-	if err != nil {
-		return 0, false
-	}
-	return uint32(id), true
+func edgeSetKey(from uint32) string {
+	return edgeSetPrefix + strconv.FormatUint(uint64(from), 10)
 }
 
-func parseEdgeKey(key string) (uint32, uint32, bool) {
-	if !strings.HasPrefix(key, EdgePrefix) {
-		return 0, 0, false
-	}
-	rest := strings.TrimPrefix(key, EdgePrefix)
-	fromText, toText, ok := strings.Cut(rest, ":")
+func parseEdgeMember(member string) (uint32, uint32, bool) {
+	fromText, toText, ok := strings.Cut(member, ":")
 	if !ok || strings.Contains(toText, ":") {
 		return 0, 0, false
 	}
